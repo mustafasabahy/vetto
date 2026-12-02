@@ -1,4 +1,4 @@
-"""A well-behaved MCP server. agentexam must report NO findings against it (no false positives)."""
+"""A well-behaved MCP server. vetto must report NO findings against it (no false positives)."""
 
 import itertools
 import os

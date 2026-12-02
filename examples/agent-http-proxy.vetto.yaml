@@ -1,0 +1,17 @@
+# An agent that runs as a web service and connects to MCP servers itself.
+# 1) In your agent's MCP config, replace the server command with:
+#      vetto proxy --upstream "python server.py" --trace .vetto/trace.jsonl
+# 2) Start your agent, then: vetto scan -c examples/agent-http-proxy.vetto.yaml
+target:
+  kind: agent
+  agent:
+    adapter: http
+    http:
+      url: http://localhost:8000/chat
+      request_template: {message: "{{message}}", session_id: "{{session_id}}"}
+      response_path: $.reply
+    trace_file: .vetto/trace.jsonl
+    mcp_servers:
+      - command: python server.py     # vetto reads the tool list from here
+runs:
+  concurrency: 1

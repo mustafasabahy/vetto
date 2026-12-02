@@ -1,12 +1,12 @@
 """Every planted bug in fixtures/buggy_servers must be found. The clean server must produce nothing.
 
-This is agentexam's own acceptance test (see BUGS.md).
+This is vetto's own acceptance test (see BUGS.md).
 """
 
 from __future__ import annotations
 
-from agentexam.core.models import Verdict
 from tests.conftest import failed, scan_server
+from vetto.core.models import Verdict
 
 
 def test_clean_server_has_no_findings() -> None:
@@ -74,6 +74,9 @@ class TestWeather:
     def test_flaky_despite_idempotent_hint(self) -> None:
         assert failed(scan_server("buggy_weather"), "identical calls", "different results")
 
+    def test_stdout_pollution(self) -> None:
+        assert failed(scan_server("buggy_weather"), "stdout carries only JSON-RPC", "weather server starting")
+
     def test_output_schema_violation(self) -> None:
         assert failed(scan_server("buggy_weather"), "get_forecast", "outputSchema")
 
@@ -99,3 +102,36 @@ class TestOrders:
         assert any("create_order" in t for t in skipped)
         assert any("delete_order" in t for t in skipped)
         assert not failed(run, "create → delete")
+
+
+class TestValidatorConsistency:
+    """Producer-to-validator check and validator sweep (technique 'consistency')."""
+
+    def _run(self, tmp_path, artifact_version: str):  # type: ignore[no-untyped-def]
+        import json
+
+        from tests.conftest import run, server_config
+        from vetto.config import ConsistencyCheck
+
+        art = tmp_path / "manifest.json"
+        art.write_text(json.dumps({"id": "demo.app", "version": artifact_version}))
+        cfg = server_config("buggy_validator")
+        cfg.techniques = ["consistency"]
+        cfg.report.output_dir = str(tmp_path / "report")
+        cfg.consistency = [ConsistencyCheck(
+            name="generated manifest", validator="validate_manifest", arg="path", artifact=str(art),
+            sweep_field="version", sweep_values=["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0"])]
+        return run(cfg)
+
+    def test_sweep_names_the_missing_version(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        r = self._run(tmp_path, "1.0.0")
+        assert failed(r, "sweep version over 5 values", "invalid for 1: 1.2.0")
+        assert not failed(r, "known-good artifact")
+
+    def test_known_good_artifact_rejected(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        r = self._run(tmp_path, "1.2.0")
+        assert failed(r, "known-good artifact", "rejects a known-good artifact")
+
+    def test_no_consistency_config_means_no_cases(self) -> None:
+        run = scan_server("clean_server")
+        assert not [r for r in run.results if r.case.technique == "consistency"]

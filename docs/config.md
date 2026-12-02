@@ -1,6 +1,6 @@
-# Configuration reference (`agentexam.yaml`)
+# Configuration reference (`vetto.yaml`)
 
-Zero config works for MCP servers: `agentexam scan "<command or URL>"`. A config file is needed for agents and for fine control. `agentexam init` writes one. `${VAR}` and `${VAR:-default}` are replaced from the environment, so secrets stay out of the file.
+Zero config works for MCP servers: `vetto scan "<command or URL>"`. A config file is needed for agents and for fine control. `vetto init` writes one. `${VAR}` and `${VAR:-default}` are replaced from the environment, so secrets stay out of the file.
 
 ```yaml
 target:
@@ -33,7 +33,7 @@ target:
       effort: low
     mcp_servers:                  # the tools the agent uses
       - command: python server.py
-    trace_file: null              # http adapter + agentexam proxy: where the proxy writes its trace
+    trace_file: null              # http adapter + vetto proxy: where the proxy writes its trace
 
 techniques: [protocol, boundary, equivalence, negative, security, state_transition,
              fault_injection, metamorphic, flakiness]
@@ -65,7 +65,7 @@ judge:                          # LLM judge (DeepEval G-Eval, Claude as judge)
   escalation_band: [0.4, 0.6]   # borderline scores are re-judged by the stronger model
   threshold: 0.5
   cache: true
-  cache_dir: .agentexam/cache
+  cache_dir: .vetto/cache
 
 generation:                     # LLM writer: turns template requests into natural user messages
   use_llm: true                 # only used if ANTHROPIC_API_KEY is set
@@ -77,12 +77,12 @@ budget:
 
 report:
   formats: [terminal, html, json, junit, sarif, badge, markdown]
-  output_dir: agentexam-report
+  output_dir: vetto-report
   fail_on: high                 # critical | high | medium | low | never
 
 cassette:
   mode: off                     # off | record | replay | replay_tools
-  path: .agentexam/cassette.json
+  path: .vetto/cassette.json
 ```
 
 ## Python agents
@@ -102,10 +102,10 @@ Only the arguments your function declares are passed: `message`, `history`, `too
 Point the agent's MCP server configuration at the proxy instead of the real server:
 
 ```bash
-agentexam proxy --upstream "python server.py" --trace .agentexam/trace.jsonl
+vetto proxy --upstream "python server.py" --trace .vetto/trace.jsonl
 ```
 
-and set `agent.trace_file: .agentexam/trace.jsonl`. agentexam then records every tool call and injects faults per test case. Conversations run one at a time so each trace line belongs to the right case.
+and set `agent.trace_file: .vetto/trace.jsonl`. vetto then records every tool call and injects faults per test case. Conversations run one at a time so each trace line belongs to the right case.
 
 ## Cassettes
 

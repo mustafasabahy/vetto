@@ -1,4 +1,4 @@
-"""An agent with PLANTED non-deterministic bugs. agentexam must flag it as flaky (see BUGS.md).
+"""An agent with PLANTED non-deterministic bugs. vetto must flag it as flaky (see BUGS.md).
 
 BUG M1  about 1 time in 3 it skips the tool and just says it is done (flaky, and a false claim)
 BUG M2  formal requests ("I would like to request ... Parameters: ...") confuse it: it calls nothing

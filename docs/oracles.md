@@ -1,6 +1,6 @@
 # Oracles
 
-An oracle decides whether a test passed. agentexam prefers deterministic oracles and only uses an LLM where meaning has to be judged.
+An oracle decides whether a test passed. vetto prefers deterministic oracles and only uses an LLM where meaning has to be judged.
 
 | Oracle | Target | Decides |
 |---|---|---|

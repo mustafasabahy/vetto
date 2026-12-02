@@ -1,9 +1,9 @@
 __pycache__/
 *.py[cod]
 .venv/
-.agentexam/
-agentexam-report/
-benchmark/
+.vetto/
+vetto-report/
+/benchmark/
 dist/
 .pytest_cache/
 .ruff_cache/

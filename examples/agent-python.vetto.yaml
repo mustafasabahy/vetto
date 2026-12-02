@@ -1,0 +1,17 @@
+# A Python agent: def respond(message, history, tools): ...
+#   vetto scan -c examples/agent-python.vetto.yaml
+target:
+  kind: agent
+  agent:
+    adapter: python
+    python:
+      callable: my_agent:respond
+    mcp_servers:
+      - command: python server.py
+safety:
+  allow_side_effects: true
+runs:
+  timeout_seconds: 5
+  flakiness_repeats: 5
+report:
+  output_dir: vetto-report

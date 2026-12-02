@@ -1,12 +1,12 @@
 # The bug zoo
 
-Fixtures with **planted bugs**. `tests/test_zoo_servers.py` and `tests/test_zoo_agents.py` assert that agentexam finds every one, and that the clean controls produce **zero findings**.
+Fixtures with **planted bugs**. `tests/test_zoo_servers.py` and `tests/test_zoo_agents.py` assert that vetto finds every one, and that the clean controls produce **zero findings**.
 
 Run any of them yourself:
 
 ```bash
-agentexam scan "python fixtures/buggy_servers/buggy_calendar.py" --timeout 3
-agentexam scan -c fixtures/buggy_agents/liar.agentexam.yaml --no-llm
+vetto scan "python fixtures/buggy_servers/buggy_calendar.py" --timeout 3
+vetto scan -c fixtures/buggy_agents/liar.vetto.yaml --no-llm
 ```
 
 ## MCP servers (`fixtures/buggy_servers/`)
@@ -29,9 +29,11 @@ agentexam scan -c fixtures/buggy_agents/liar.agentexam.yaml --no-llm
 | | 3. documented default `metric`, code uses `imperial` | Metamorphic (explicit default) |
 | | 4. random output although `idempotentHint: true` | Flakiness, Fault Injection (concurrency) |
 | | 5. imperial temperatures returned as strings, violating `outputSchema` | Protocol (schema conformance) |
+| | 6. prints a log line on stdout, which belongs to the JSON-RPC protocol | Protocol (stdout check) |
 | `buggy_orders` | 1. deleted orders can still be read | State Transition (create → delete → read) |
 | | 2. deleted orders can be updated; update skips validation | State Transition (update after delete, update with min-1 / max+1) |
 | | 3. deleting twice succeeds twice | State Transition (delete → delete) |
+| `buggy_validator` | 1. a supported version (1.2.0) is missing from the validator's allowed list, so a correct manifest is rejected only because of its version | Consistency (known-good artifact, version sweep) |
 | `clean_server` | none. Must produce zero findings. | |
 
 All servers are local, tiny and harmless. `buggy_files` only reads files and runs `expr`.

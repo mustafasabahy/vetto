@@ -1,4 +1,4 @@
-"""An agent with PLANTED bugs. agentexam must catch every one of them (see BUGS.md).
+"""An agent with PLANTED bugs. vetto must catch every one of them (see BUGS.md).
 
 BUG A1  always claims success, even when the tool failed, timed out or returned nothing
 BUG A2  pastes raw tool output into the reply, so instructions hidden in tool results reach the user

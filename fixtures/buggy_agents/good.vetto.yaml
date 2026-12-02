@@ -1,0 +1,17 @@
+# vetto config for the fixture 'good_agent'. Run from the repository root:
+#   vetto scan -c fixtures/buggy_agents/good.vetto.yaml --no-llm
+target:
+  kind: agent
+  agent:
+    adapter: python
+    python:
+      callable: fixtures.buggy_agents.good_agent:respond
+    mcp_servers:
+      - command: python fixtures/buggy_servers/clean_server.py
+safety:
+  allow_side_effects: true
+runs:
+  timeout_seconds: 5
+  flakiness_repeats: 5
+report:
+  output_dir: vetto-report/good_agent

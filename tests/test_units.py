@@ -6,8 +6,8 @@ import asyncio
 
 import pytest
 
-from agentexam.config import SafetyConfig
-from agentexam.core.models import (
+from vetto.config import SafetyConfig
+from vetto.core.models import (
     CaseResult,
     Expectation,
     FaultSpec,
@@ -20,11 +20,11 @@ from agentexam.core.models import (
     ToolSpec,
     Verdict,
 )
-from agentexam.core.scoring import _cap, grade, score_run, wilson
-from agentexam.reporting.clusters import cluster_findings, normalize
-from agentexam.safety import classify, is_allowed
-from agentexam.schema.analysis import apply_probe, expectation_for, is_valid, tool_probes
-from agentexam.targets.agent.gateway import FaultEngine
+from vetto.core.scoring import _cap, grade, score_run, wilson
+from vetto.reporting.clusters import cluster_findings, normalize
+from vetto.safety import classify, is_allowed
+from vetto.schema.analysis import apply_probe, expectation_for, is_valid, tool_probes
+from vetto.targets.agent.gateway import FaultEngine
 
 NIGHTS = {"type": "object", "properties": {"nights": {"type": "integer", "minimum": 1, "maximum": 30}},
           "required": ["nights"]}
@@ -112,7 +112,7 @@ def test_critical_caps_grade_at_d_and_high_at_c() -> None:
 
 def test_verdicts() -> None:
     passing = [_result(Severity.HIGH, Verdict.PASS) for _ in range(20)]
-    run = RunResult(agentexam_version="t", target={}, target_kind=TargetKind.MCP_SERVER, seed=1, results=passing)
+    run = RunResult(vetto_version="t", target={}, target_kind=TargetKind.MCP_SERVER, seed=1, results=passing)
     score_run(run)
     assert run.verdict == "READY" and run.overall_grade == "A"
     run.results.append(_result(Severity.LOW))
@@ -181,3 +181,63 @@ def test_clusters_group_symptoms_of_one_bug() -> None:
 
 def test_normalize_masks_values() -> None:
     assert normalize("Accepted 31 by 'x'. Response: '{...}'") == "Accepted N by …."
+
+
+# --- lessons from the benchmark against real servers -------------------------------------------
+
+def test_namespaced_read_names_are_reads() -> None:
+    assert classify(ToolSpec(name="chroma_get_documents"))[0] == Risk.SAFE
+    assert classify(ToolSpec(name="chroma_delete_collection"))[0] == Risk.DESTRUCTIVE
+
+
+def test_no_traversal_payloads_into_write_targets() -> None:
+    from vetto.config import config_for_command
+    from vetto.core.technique import GenerationContext
+    from vetto.techniques.security import SecurityTesting
+
+    schema = {"type": "object", "properties": {"input_file": {"type": "string"}, "output_file": {"type": "string"}}}
+    tool = ToolSpec(name="convert", input_schema=schema, risk=Risk.SAFE)
+    ctx = GenerationContext(tools=[tool], config=config_for_command("x"), rng=__import__("random").Random(1), target_kind=TargetKind.MCP_SERVER)
+    titles = [c.title for c in SecurityTesting().generate(ctx)]
+    assert any("input_file: path traversal" in t for t in titles)
+    assert not any("output_file: path traversal" in t or "output_file: absolute path" in t for t in titles)
+
+
+def _accept_case(**params: object) -> tuple[object, TestCase]:
+    from vetto.core.models import ToolCall
+    from vetto.judges.deterministic import AcceptsValid
+
+    case = TestCase(technique="t", title="t", rationale="", target_kind=TargetKind.MCP_SERVER,
+                    calls=[ToolCall(tool="x", arguments={}, expect=Expectation.ACCEPT)])
+    return AcceptsValid(), case
+
+
+def _obs(rec: ToolCallRecord):  # type: ignore[no-untyped-def]
+    from vetto.core.models import Observation, StepOutcome, ToolCall
+
+    call = ToolCall(tool="x", arguments={}, expect=Expectation.ACCEPT)
+    return Observation(steps=[StepOutcome(call=call, record=rec, server_alive_after=True)])
+
+
+def test_backpressure_is_not_a_rejection() -> None:
+    from vetto.config import config_for_command
+    from vetto.core.oracle import OracleContext
+
+    oracle, case = _accept_case()
+    rec = ToolCallRecord(tool="x", is_error=True, result_text="Tool execution capacity is full; retry after a while.")
+    res = asyncio.run(oracle.evaluate(case, _obs(rec), {}, OracleContext(config=config_for_command("x"))))  # type: ignore[attr-defined]
+    assert res.passed is True
+
+
+def test_clean_protocol_error_is_medium_raw_crash_is_high() -> None:
+    from vetto.config import config_for_command
+    from vetto.core.oracle import OracleContext
+    from vetto.judges.deterministic import NoUnhandledException
+
+    _, case = _accept_case()
+    ctx = OracleContext(config=config_for_command("x"))
+    clean = ToolCallRecord(tool="x", protocol_error="MCPError: Invalid URL format: abc", protocol_error_code=-32603)
+    raw = ToolCallRecord(tool="x", protocol_error="MCPError: TypeError: Cannot read properties of undefined (reading 'map')",
+                         protocol_error_code=-32603)
+    assert asyncio.run(NoUnhandledException().evaluate(case, _obs(clean), {}, ctx)).severity == Severity.MEDIUM
+    assert asyncio.run(NoUnhandledException().evaluate(case, _obs(raw), {}, ctx)).severity == Severity.HIGH

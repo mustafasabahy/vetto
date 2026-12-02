@@ -1,6 +1,6 @@
-name: agentexam
+name: vetto
 description: Put your MCP server or AI agent through a QA exam (boundary values, equivalence classes, state transitions, fault injection, security, flakiness) and get a Report Card.
-author: agentexam contributors
+author: vetto contributors
 branding:
   icon: check-circle
   color: green
@@ -11,7 +11,7 @@ inputs:
     required: false
     default: ""
   config:
-    description: Path to agentexam.yaml.
+    description: Path to vetto.yaml.
     required: false
     default: ""
   techniques:
@@ -27,7 +27,7 @@ inputs:
     required: false
     default: "off"
   extra-args:
-    description: Any other agentexam scan flags, e.g. "--allow-side-effects --repeats 3".
+    description: Any other vetto scan flags, e.g. "--allow-side-effects --repeats 3".
     required: false
     default: ""
   upload-sarif:
@@ -47,7 +47,7 @@ outputs:
     value: ${{ steps.exam.outputs.verdict }}
   report-dir:
     description: Directory with report.html, run.json, junit.xml, results.sarif, badge.json and summary.md.
-    value: agentexam-report
+    value: vetto-report
 
 runs:
   using: composite
@@ -55,7 +55,7 @@ runs:
     - uses: actions/setup-python@v5
       with:
         python-version: ${{ inputs.python-version }}
-    - name: Install agentexam
+    - name: Install vetto
       shell: bash
       run: python -m pip install --quiet "${{ github.action_path }}"
     - name: Run the exam
@@ -66,38 +66,38 @@ runs:
         AX_CONFIG: ${{ inputs.config }}
         AX_TECH: ${{ inputs.techniques }}
       run: |
-        args=(scan --fail-on "${{ inputs.fail-on }}" --cassette "${{ inputs.cassette }}" -o agentexam-report
+        args=(scan --fail-on "${{ inputs.fail-on }}" --cassette "${{ inputs.cassette }}" -o vetto-report
               --formats terminal,html,json,junit,sarif,badge,markdown)
         [ -n "$AX_TARGET" ] && args=(scan "$AX_TARGET" "${args[@]:1}")
         [ -n "$AX_CONFIG" ] && args+=(--config "$AX_CONFIG")
         [ -n "$AX_TECH" ] && args+=(--techniques "$AX_TECH")
         set +e
-        agentexam "${args[@]}" ${{ inputs.extra-args }}
+        vetto "${args[@]}" ${{ inputs.extra-args }}
         code=$?
         set -e
-        if [ -f agentexam-report/run.json ]; then
+        if [ -f vetto-report/run.json ]; then
           python - <<'PY' >> "$GITHUB_OUTPUT"
         import json
-        d = json.load(open("agentexam-report/run.json"))
+        d = json.load(open("vetto-report/run.json"))
         print(f"grade={d['overall_grade']}")
         print(f"verdict={d['verdict']}")
         PY
-          cat agentexam-report/summary.md >> "$GITHUB_STEP_SUMMARY"
+          cat vetto-report/summary.md >> "$GITHUB_STEP_SUMMARY"
         fi
         echo "exit_code=$code" >> "$GITHUB_OUTPUT"
     - name: Upload report
       if: always()
       uses: actions/upload-artifact@v4
       with:
-        name: agentexam-report
-        path: agentexam-report
+        name: vetto-report
+        path: vetto-report
         if-no-files-found: ignore
     - name: Upload SARIF
       if: always() && inputs.upload-sarif == 'true'
       uses: github/codeql-action/upload-sarif@v3
       with:
-        sarif_file: agentexam-report/results.sarif
-        category: agentexam
+        sarif_file: vetto-report/results.sarif
+        category: vetto
     - name: Fail on findings
       shell: bash
       run: exit ${{ steps.exam.outputs.exit_code }}

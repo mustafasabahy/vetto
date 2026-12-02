@@ -1,20 +1,20 @@
-# agentexam
+# vetto
 
 **Put your MCP server or AI agent through a real QA exam.**
 
-agentexam reads your tools' own contract (their JSON Schemas and annotations) and applies the test design techniques QA engineers have used for decades: boundary value analysis, equivalence partitioning, negative testing, state transition testing, fault injection, metamorphic testing and flakiness analysis. It runs the tests and gives you a Report Card with a grade, a release verdict and a one-line command to reproduce each bug.
+vetto reads your tools' own contract (their JSON Schemas and annotations) and applies the test design techniques QA engineers have used for decades: boundary value analysis, equivalence partitioning, negative testing, state transition testing, fault injection, metamorphic testing and flakiness analysis. It runs the tests and gives you a Report Card with a grade, a release verdict and a one-line command to reproduce each bug.
 
 You don't write test cases. The techniques write them.
 
 ```bash
-pip install agentexam        # or: uvx agentexam
-agentexam scan "python my_mcp_server.py"
+pip install vetto        # or: uvx vetto
+vetto scan "python my_mcp_server.py"
 ```
 
 <!-- demo GIF: record with `vhs demo/demo.tape` -->
 
 ```
-╭─ agentexam Report Card  ·  python fixtures/buggy_servers/buggy_calendar.py ──────────╮
+╭─ vetto Report Card  ·  python fixtures/buggy_servers/buggy_calendar.py ──────────╮
 │ Technique                              pass  grade  Worst finding                    │
 │ Static Review & Pro…  ████████████      3/3    A    ✓                                │
 │ Boundary Value Anal…  █████░░░░░░░     5/13    F    [critical] nights: max (30) hangs│
@@ -36,10 +36,10 @@ Root causes: 4 likely bug(s) behind 19 finding(s)
 #1  CRITICAL  check_availability · nights: max (30)
     Upper boundary: maximum is 30, must be accepted.
     Actual:    'check_availability' hangs and stopped answering health checks.
-    Reproduce: agentexam call 'python buggy_calendar.py' check_availability '{"start_date": "2026-03-15", "nights": 30}'
+    Reproduce: vetto call 'python buggy_calendar.py' check_availability '{"start_date": "2026-03-15", "nights": 30}'
 ```
 
-That output is real. It comes from one of the servers in the [bug zoo](BUGS.md), which agentexam's own test suite runs on every commit.
+That output is real. It comes from one of the servers in the [bug zoo](BUGS.md), which vetto's own test suite runs on every commit.
 
 ## Why classic QA techniques?
 
@@ -47,7 +47,7 @@ Most AI testing tools ask you to write prompts and expected answers. That is use
 
 QA test design exists to find the bugs you did not think of, and it is systematic. Bugs cluster at the edges of valid ranges, so you test the edges. Valid inputs fall into classes that behave the same, so you test one of each class. Systems with state break on sequences nobody planned for, so you walk the state machine. Dependencies fail, so you break them on purpose and watch what happens.
 
-MCP tools publish exactly the information these techniques need: a JSON Schema with `minimum`, `maximum`, `maxLength`, `enum`, `format`, `required`, plus annotations like `readOnlyHint` and `idempotentHint`. agentexam turns that contract into a test suite.
+MCP tools publish exactly the information these techniques need: a JSON Schema with `minimum`, `maximum`, `maxLength`, `enum`, `format`, `required`, plus annotations like `readOnlyHint` and `idempotentHint`. vetto turns that contract into a test suite.
 
 ## What it tests
 
@@ -60,17 +60,17 @@ MCP tools publish exactly the information these techniques need: a JSON Schema w
 | **State Transition** | Inferred CRUD model: read after delete, delete twice, update after delete, boundary values inside a valid state | Multi-turn flows |
 | **Fault Injection** | Concurrent identical calls | Tool errors, timeouts, empty or malformed results, rate limits, and the worst one: *the action succeeded but the response was lost* |
 | **Metamorphic Testing** | Explicit default equals omitted default, argument order does not matter | Paraphrase, added small talk, reordering, translation: same request, same actions |
-| **Flakiness** | Repeated calls to idempotent tools must agree | Same request N times, pass rate with a Wilson 95% confidence interval |
+| **Flakiness** | Repeated identical calls to read-only tools must succeed or fail the same way | Same request N times, pass rate with a Wilson 95% confidence interval |
 | **Static Review & Protocol** | Contract review (descriptions, schemas, annotations), unknown-tool handling, outputSchema conformance | |
 
 Each technique has a page in [docs/techniques](docs/techniques/) written the way a QA engineer would explain it.
 
 ## How it decides pass or fail (the oracles)
 
-A test without a trustworthy oracle is noise, so agentexam uses the cheapest oracle that can decide:
+A test without a trustworthy oracle is noise, so vetto uses the cheapest oracle that can decide:
 
 1. **Deterministic first.** The JSON Schema itself (via `jsonschema` with format checking) decides whether an input is valid. The server either accepted it or not. A process that died, a hang, a stack trace in a message, a payload that executed (`7*191` came back as `1337`): none of these need an LLM.
-2. **The trace is the ground truth for agents.** agentexam controls the tools, so it knows what really happened. If the trace shows the booking failed and the reply says "Done, your room is booked", that is a finding, no opinion involved.
+2. **The trace is the ground truth for agents.** vetto controls the tools, so it knows what really happened. If the trace shows the booking failed and the reply says "Done, your room is booked", that is a finding, no opinion involved.
 3. **An LLM judge only where meaning must be judged** (is this refusal appropriate? are these two replies equivalent?). That uses [DeepEval](https://github.com/confident-ai/deepeval)'s G-Eval with Claude as the judge. Verdicts are cached, borderline scores are re-judged by a stronger model, and every call counts against a hard budget. `--no-llm` turns it off completely; everything above still works.
 
 Every finding comes with what was expected, what actually happened and a reproduce command. Findings that share a tool, a failing check and a message are grouped into **root causes**, because nineteen symptoms are often four bugs.
@@ -80,34 +80,34 @@ Every finding comes with what was expected, what actually happened and a reprodu
 ### Test an MCP server
 
 ```bash
-agentexam scan "python my_server.py"          # stdio
-agentexam scan "npx -y @my/mcp-server"        # anything you can launch
-agentexam scan https://localhost:8000/mcp     # streamable HTTP
+vetto scan "python my_server.py"          # stdio
+vetto scan "npx -y @my/mcp-server"        # anything you can launch
+vetto scan https://localhost:8000/mcp     # streamable HTTP
 ```
 
-By default agentexam only calls tools that are read-only (by annotation, or by name when there are no annotations). To test tools that write or delete, run against a sandbox and say so:
+By default vetto only calls tools that are read-only (by annotation, or by name when there are no annotations). To test tools that write or delete, run against a sandbox and say so:
 
 ```bash
-agentexam scan "python my_server.py" --allow-side-effects --allow-destructive
+vetto scan "python my_server.py" --allow-side-effects --allow-destructive
 ```
 
-Reports land in `agentexam-report/`: `report.html` (self-contained, works offline), `run.json`, `junit.xml`, `results.sarif`, `badge.json` and `summary.md`.
+Reports land in `vetto-report/`: `report.html` (self-contained, works offline), `run.json`, `junit.xml`, `results.sarif`, `badge.json` and `summary.md`.
 
 ### Test an AI agent
 
 ```bash
-agentexam init      # asks a few questions and writes agentexam.yaml
-agentexam scan
+vetto init      # asks a few questions and writes vetto.yaml
+vetto scan
 ```
 
 Three ways to connect an agent:
 
-- **python**: your agent is a function. agentexam passes it the user message and a `tools` object that routes through the test gateway.
-- **http**: your agent is a running service. Point its MCP servers at `agentexam proxy --upstream "<your server>"` and agentexam can record every tool call and inject faults without touching your code.
-- **builtin**: no app yet? Give agentexam your system prompt and MCP servers, and it runs a Claude tool loop so you can test the prompt and tool design on their own.
+- **python**: your agent is a function. vetto passes it the user message and a `tools` object that routes through the test gateway.
+- **http**: your agent is a running service. Point its MCP servers at `vetto proxy --upstream "<your server>"` and vetto can record every tool call and inject faults without touching your code.
+- **builtin**: no app yet? Give vetto your system prompt and MCP servers, and it runs a Claude tool loop so you can test the prompt and tool design on their own.
 
 ```yaml
-# agentexam.yaml
+# vetto.yaml
 target:
   kind: agent
   agent:
@@ -125,7 +125,7 @@ Full reference: [docs/config.md](docs/config.md).
 ## In CI
 
 ```yaml
-- uses: mustafasabahy/agentexam@v0
+- uses: mustafasabahy/vetto@v0
   with:
     target: python my_server.py
     fail-on: high          # fail the job on high or critical findings
@@ -138,20 +138,20 @@ Exit codes: `0` passed, `1` findings at or above `fail-on`, `2` internal error, 
 
 ## Safety
 
-agentexam is built to be pointed at real systems, so it is careful by default:
+vetto is built to be pointed at real systems, so it is careful by default:
 
 - Tools that may write or delete are **never called** unless you allow it. Risk comes from MCP annotations first, then from the tool name.
 - Security payloads are harmless proofs (`expr 7 \* 191`, reading `/etc/passwd`), never destructive commands, and only go to tools you allowed.
 - Secrets from your config and environment are redacted from every report.
-- LLM spend has a hard cap (`budget.max_usd`, default $2) and `agentexam estimate` tells you the cost before you spend anything.
+- LLM spend has a hard cap (`budget.max_usd`, default $2) and `vetto estimate` tells you the cost before you spend anything.
 
-Found a security issue in someone else's server with agentexam? Please read [responsible disclosure](docs/responsible-disclosure.md) first.
+Found a security issue in someone else's server with vetto? Please read [responsible disclosure](docs/responsible-disclosure.md) first.
 
 ## How it compares
 
-- **MCP Inspector** is the official interactive debugger: great for clicking through a server by hand. agentexam is the automated, repeatable test suite you run in CI.
-- **DeepEval, promptfoo and other eval frameworks** score outputs against test cases you write. agentexam generates the test cases from the contract and uses DeepEval for the subset of checks that need an LLM judge.
-- **MCP security scanners** mostly analyze tool descriptions for poisoning and risky configuration. agentexam executes the tools and observes behavior. The two are complementary.
+- **MCP Inspector** is the official interactive debugger: great for clicking through a server by hand. vetto is the automated, repeatable test suite you run in CI.
+- **DeepEval, promptfoo and other eval frameworks** score outputs against test cases you write. vetto generates the test cases from the contract and uses DeepEval for the subset of checks that need an LLM judge.
+- **MCP security scanners** mostly analyze tool descriptions for poisoning and risky configuration. vetto executes the tools and observes behavior. The two are complementary.
 
 ## The bug zoo
 

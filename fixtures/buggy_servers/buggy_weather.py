@@ -44,4 +44,5 @@ def forecast(a):
 
 
 if __name__ == "__main__":
+    print("weather server starting", flush=True)  # BUG 6: log line on stdout, which belongs to the protocol
     serve("buggy-weather", TOOLS, {"get_forecast": forecast})

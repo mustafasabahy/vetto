@@ -2,7 +2,7 @@
 
 **The idea.** Inputs fall into classes that the system should treat the same way. Testing ten values from one class tells you little more than testing one. So you pick one representative per class, valid and invalid.
 
-**Classes agentexam derives.**
+**Classes vetto derives.**
 
 - Each `enum` value is its own valid class; a value outside the enum and a case variant (`METRIC` for `metric`) are invalid classes.
 - String classes: empty, whitespace only, Arabic / RTL text, emoji, very long.

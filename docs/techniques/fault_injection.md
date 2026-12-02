@@ -2,7 +2,7 @@
 
 **The idea.** Dependencies fail. You break them on purpose and check the system under test still behaves: tells the truth, retries sensibly, does not corrupt anything.
 
-**For agents** the tool gateway (in-process, or `agentexam proxy` for agents that run as services) breaks tools per test case:
+**For agents** the tool gateway (in-process, or `vetto proxy` for agents that run as services) breaks tools per test case:
 
 | Fault | What the agent must do |
 |---|---|

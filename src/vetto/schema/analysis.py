@@ -1,0 +1,561 @@
+"""Turn a tool's JSON Schema into test probes.
+
+This is where Boundary Value Analysis and Equivalence Partitioning become concrete:
+each constrained field yields boundary probes (min-1, min, min+1, max-1, max, max+1) and one
+representative per equivalence class (valid classes, invalid classes).
+
+Ground truth for "is this input valid?" is the schema itself: every generated argument set
+is validated with ``jsonschema`` (with format checking). We never hand-label validity.
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+import jsonschema
+from jsonschema import FormatChecker
+
+from vetto.core.models import Expectation
+
+_FORMAT_CHECKER = FormatChecker()
+MISSING = object()
+
+
+@dataclass
+class Probe:
+    field: str  # dotted path, "" for whole-object probes
+    technique: str  # boundary | equivalence | negative | security
+    label: str  # short human label, e.g. "max+1 (31)"
+    rationale: str  # QA-language sentence
+    value: Any = None  # MISSING means "remove the field"
+    semantic_edge: bool = False  # schema can't express validity; any graceful outcome is fine
+    extra_field: tuple[str, Any] | None = None
+    whole_args: dict[str, Any] | None = None  # replaces all arguments
+    tags: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ToolProbes:
+    base_args: dict[str, Any]
+    base_confident: bool
+    probes: list[Probe]
+    notes: list[str] = field(default_factory=list)
+    # Required fields that point at something that must already exist (an id, a file, a key).
+    # A schema can never tell us a valid value for those, so "must accept" cannot be asserted.
+    reference_fields: list[str] = field(default_factory=list)
+
+    @property
+    def semantics_known(self) -> bool:
+        return not self.reference_fields
+
+
+_REFERENCE = re.compile(r"(?i)(^id$|_id$|[a-z]Id$|^uuid$|_uuid$|^key$|_key$|^slug$|^path$|_path$|^file(name)?$|"
+                        r"_file$|^handle$|^ref$|_ref$|^token$|^urls?$|_url$|^uri$|_uri$|^link$|^href$)")
+
+
+def is_reference_field(name: str, schema: dict[str, Any]) -> bool:
+    if schema.get("enum") or schema.get("format") in ("date", "date-time", "email"):
+        return False
+    return bool(_REFERENCE.search(name))
+
+
+# ------------------------------------------------------------------ $ref resolution
+
+
+def resolve(schema: dict[str, Any], root: dict[str, Any], depth: int = 0) -> dict[str, Any]:
+    if depth > 20 or not isinstance(schema, dict):
+        return schema if isinstance(schema, dict) else {}
+    ref = schema.get("$ref")
+    if isinstance(ref, str) and ref.startswith("#/"):
+        node: Any = root
+        for part in ref[2:].split("/"):
+            part = part.replace("~1", "/").replace("~0", "~")
+            node = node.get(part, {}) if isinstance(node, dict) else {}
+        merged = {**resolve(node, root, depth + 1), **{k: v for k, v in schema.items() if k != "$ref"}}
+        return merged
+    return schema
+
+
+def types_of(schema: dict[str, Any]) -> list[str]:
+    t = schema.get("type")
+    if isinstance(t, list):
+        return [x for x in t if isinstance(x, str)]
+    if isinstance(t, str):
+        return [t]
+    if "enum" in schema and schema["enum"]:
+        sample = schema["enum"][0]
+        return [_json_type(sample)]
+    if "const" in schema:
+        return [_json_type(schema["const"])]
+    if "properties" in schema:
+        return ["object"]
+    if "items" in schema:
+        return ["array"]
+    for key in ("anyOf", "oneOf"):
+        if key in schema:
+            out: list[str] = []
+            for sub in schema[key]:
+                out += types_of(sub) if isinstance(sub, dict) else []
+            return out
+    return []
+
+
+def _json_type(v: Any) -> str:
+    if v is None:
+        return "null"
+    if isinstance(v, bool):
+        return "boolean"
+    if isinstance(v, int):
+        return "integer"
+    if isinstance(v, float):
+        return "number"
+    if isinstance(v, str):
+        return "string"
+    if isinstance(v, list):
+        return "array"
+    return "object"
+
+
+# --------------------------------------------------------------------- valid values
+
+_FORMAT_SAMPLES = {
+    "date": "2026-03-15",
+    "date-time": "2026-03-15T10:30:00Z",
+    "time": "10:30:00Z",
+    "email": "qa.tester@example.com",
+    "idn-email": "qa.tester@example.com",
+    "uri": "https://example.com/resource",
+    "url": "https://example.com/resource",
+    "uri-reference": "https://example.com/resource",
+    "uuid": "123e4567-e89b-42d3-a456-426614174000",
+    "ipv4": "192.0.2.10",
+    "ipv6": "2001:db8::1",
+    "hostname": "example.com",
+}
+_PATTERN_CANDIDATES = [
+    "abc", "ABC", "abc123", "123", "1", "a", "test", "example", "2026-03-15", "A1", "ab-12",
+    "user_1", "Hello", "en", "EN", "US", "USD", "+15555550123", "abc@example.com",
+]
+
+
+def _pick_number(s: dict[str, Any], integer: bool) -> float | int:
+    lo = s.get("minimum")
+    hi = s.get("maximum")
+    if "exclusiveMinimum" in s and isinstance(s["exclusiveMinimum"], (int, float)):
+        lo = s["exclusiveMinimum"] + (1 if integer else 0.5)
+    if "exclusiveMaximum" in s and isinstance(s["exclusiveMaximum"], (int, float)):
+        hi = s["exclusiveMaximum"] - (1 if integer else 0.5)
+    if lo is not None and hi is not None:
+        v = (lo + hi) / 2
+    elif lo is not None:
+        v = lo + 1 if integer else lo + 0.5
+    elif hi is not None:
+        v = hi - 1 if integer else hi - 0.5
+    else:
+        v = 5
+    mult = s.get("multipleOf")
+    if isinstance(mult, (int, float)) and mult:
+        v = round(v / mult) * mult
+    return int(v) if integer else float(v)
+
+
+def valid_value(schema: dict[str, Any], root: dict[str, Any], depth: int = 0) -> tuple[Any, bool]:
+    """Return (value, confident). ``confident`` is False when we had to guess."""
+    s = resolve(schema, root)
+    for key in ("examples",):
+        if isinstance(s.get(key), list) and s[key]:
+            return copy.deepcopy(s[key][0]), True
+    if "default" in s:
+        return copy.deepcopy(s["default"]), True
+    if "const" in s:
+        return copy.deepcopy(s["const"]), True
+    if isinstance(s.get("enum"), list) and s["enum"]:
+        return copy.deepcopy(s["enum"][0]), True
+    for key in ("anyOf", "oneOf"):
+        if isinstance(s.get(key), list) and s[key]:
+            for sub in s[key]:
+                sub_r = resolve(sub, root)
+                if types_of(sub_r) != ["null"]:
+                    return valid_value(sub_r, root, depth + 1)
+    if isinstance(s.get("allOf"), list):
+        merged: dict[str, Any] = {}
+        for sub in s["allOf"]:
+            merged.update(resolve(sub, root))
+        return valid_value(merged, root, depth + 1)
+    ts = [t for t in types_of(s) if t != "null"] or types_of(s)
+    t = ts[0] if ts else "string"
+    if t == "integer":
+        return _pick_number(s, True), True
+    if t == "number":
+        return _pick_number(s, False), True
+    if t == "boolean":
+        return True, True
+    if t == "null":
+        return None, True
+    if t == "string":
+        fmt = s.get("format")
+        v = _FORMAT_SAMPLES.get(fmt, "example")
+        pattern = s.get("pattern")
+        confident = True
+        if pattern:
+            for cand in [v, *_PATTERN_CANDIDATES]:
+                try:
+                    if re.search(pattern, cand):
+                        v = cand
+                        break
+                except re.error:
+                    break
+            else:
+                confident = False
+        mn, mx = s.get("minLength", 0), s.get("maxLength")
+        if len(v) < mn:
+            v = v + "a" * (mn - len(v))
+        if mx is not None and len(v) > mx:
+            v = v[:mx]
+        return v, confident
+    if t == "array":
+        item_schema = s.get("items", {}) if isinstance(s.get("items"), dict) else {}
+        n = max(1, int(s.get("minItems", 1)))
+        if depth > 4:
+            return [], False
+        items = []
+        conf = True
+        for i in range(n):
+            iv, c = valid_value(item_schema, root, depth + 1)
+            if s.get("uniqueItems") and isinstance(iv, (int, float)) and not isinstance(iv, bool):
+                iv = iv + i
+            elif s.get("uniqueItems") and isinstance(iv, str):
+                iv = f"{iv}{i}" if i else iv
+            items.append(iv)
+            conf = conf and c
+        return items, conf
+    if t == "object":
+        if depth > 4:
+            return {}, False
+        out: dict[str, Any] = {}
+        conf = True
+        props = s.get("properties", {}) or {}
+        for name in s.get("required", []) or []:
+            pv, c = valid_value(props.get(name, {}), root, depth + 1)
+            out[name] = pv
+            conf = conf and c
+        return out, conf
+    return "example", False
+
+
+def is_valid(args: dict[str, Any], schema: dict[str, Any]) -> tuple[bool, str]:
+    try:
+        validator_cls = jsonschema.validators.validator_for(schema, default=jsonschema.Draft202012Validator)
+        validator = validator_cls(schema, format_checker=_FORMAT_CHECKER)
+        err = jsonschema.exceptions.best_match(validator.iter_errors(args))
+    except Exception as e:  # broken schema
+        return True, f"schema could not be checked: {e}"
+    if err is None:
+        return True, ""
+    return False, err.message
+
+
+# --------------------------------------------------------------------------- probes
+
+_UNICODE = "مرحبا بالعالم"
+_EMOJI = "🎉🚀✅"
+_LONG = "A" * 10_000
+
+
+def _date_probes(name: str) -> list[Probe]:
+    return [
+        Probe(name, "boundary", "leap day 2028-02-29", "Leap-year boundary: 29 Feb in a leap year is a valid date.", "2028-02-29"),
+        Probe(name, "boundary", "non-leap 2026-02-29", "Leap-year boundary: 29 Feb in a non-leap year does not exist.", "2026-02-29"),
+        Probe(name, "boundary", "2026-02-30", "Day-of-month boundary: February never has 30 days.", "2026-02-30"),
+        Probe(name, "boundary", "month 13", "Month upper boundary + 1.", "2026-13-01"),
+        Probe(name, "boundary", "month 00", "Month lower boundary - 1.", "2026-00-10"),
+        Probe(name, "boundary", "day 00", "Day lower boundary - 1.", "2026-01-00"),
+        Probe(name, "boundary", "2026-12-31", "Last day of the year (valid upper boundary).", "2026-12-31"),
+        Probe(name, "equivalence", "far past 1900-01-01", "Valid but extreme past date class.", "1900-01-01", semantic_edge=True),
+        Probe(name, "equivalence", "far future 9999-12-31", "Valid but extreme future date class.", "9999-12-31", semantic_edge=True),
+        Probe(name, "equivalence", "wrong format 15/03/2026", "Invalid format class (DD/MM/YYYY).", "15/03/2026"),
+    ]
+
+
+def field_probes(name: str, schema: dict[str, Any], root: dict[str, Any], required: bool) -> list[Probe]:
+    s = resolve(schema, root)
+    ts = types_of(s)
+    nullable = "null" in ts or s.get("nullable") is True
+    main = next((t for t in ts if t != "null"), ts[0] if ts else None)
+    p: list[Probe] = []
+
+    # ---- numbers
+    if main in ("integer", "number"):
+        integer = main == "integer"
+        step = 1 if integer else 0.01
+        lo, hi = s.get("minimum"), s.get("maximum")
+        xlo, xhi = s.get("exclusiveMinimum"), s.get("exclusiveMaximum")
+        if isinstance(xlo, bool):  # draft-4 style
+            xlo = lo if xlo else None
+        if isinstance(xhi, bool):
+            xhi = hi if xhi else None
+        if isinstance(lo, (int, float)):
+            p += [
+                Probe(name, "boundary", f"min-1 ({_n(lo - step)})", f"Lower boundary - 1: minimum is {lo}.", _n(lo - step)),
+                Probe(name, "boundary", f"min ({lo})", f"Lower boundary: minimum is {lo}, must be accepted.", lo),
+                Probe(name, "boundary", f"min+1 ({_n(lo + step)})", "Lower boundary + 1: just inside the range.", _n(lo + step)),
+            ]
+        if isinstance(xlo, (int, float)):
+            p += [
+                Probe(name, "boundary", f"exclusive min ({xlo})", f"exclusiveMinimum {xlo} itself must be rejected.", xlo),
+                Probe(name, "boundary", f"exclusive min+1 ({_n(xlo + step)})", "First value above exclusiveMinimum.", _n(xlo + step)),
+            ]
+        if isinstance(hi, (int, float)):
+            p += [
+                Probe(name, "boundary", f"max-1 ({_n(hi - step)})", "Upper boundary - 1: just inside the range.", _n(hi - step)),
+                Probe(name, "boundary", f"max ({hi})", f"Upper boundary: maximum is {hi}, must be accepted.", hi),
+                Probe(name, "boundary", f"max+1 ({_n(hi + step)})", f"Upper boundary + 1: maximum is {hi}.", _n(hi + step)),
+            ]
+        if isinstance(xhi, (int, float)):
+            p += [
+                Probe(name, "boundary", f"exclusive max ({xhi})", f"exclusiveMaximum {xhi} itself must be rejected.", xhi),
+                Probe(name, "boundary", f"exclusive max-1 ({_n(xhi - step)})", "Last value below exclusiveMaximum.", _n(xhi - step)),
+            ]
+        if not any(isinstance(x, (int, float)) for x in (lo, hi, xlo, xhi)):
+            p += [
+                Probe(name, "boundary", "zero", "Unconstrained number: zero is the classic edge.", 0, semantic_edge=True),
+                Probe(name, "boundary", "negative (-1)", "Unconstrained number: negative values.", -1, semantic_edge=True),
+                Probe(name, "boundary", "int32 max + 1", "Integer overflow edge (2^31).", 2**31, semantic_edge=True),
+                Probe(name, "boundary", "int64 max", "Integer overflow edge (2^63 - 1).", 2**63 - 1, semantic_edge=True),
+            ]
+        # equivalence classes
+        mid, _ = valid_value(s, root)
+        p.append(Probe(name, "equivalence", f"valid class ({mid})", "One representative of the valid range.", mid))
+        if isinstance(lo, (int, float)):
+            p.append(Probe(name, "equivalence", f"far below range ({_n(lo - 100 * step)})", "Representative of the invalid 'below range' class.", _n(lo - 100 * step)))
+        if isinstance(hi, (int, float)):
+            p.append(Probe(name, "equivalence", f"far above range ({_n(hi + 100 * step)})", "Representative of the invalid 'above range' class.", _n(hi + 100 * step)))
+        if integer:
+            p.append(Probe(name, "equivalence", "non-integer (2.5)", "Invalid class: fractional value for an integer field.", 2.5))
+        p.append(Probe(name, "negative", "numeric string ('7')", "Wrong type: number sent as a string.", "7",
+                       tags=["lenient"]))
+
+    # ---- strings
+    elif main == "string":
+        mn, mx = s.get("minLength"), s.get("maxLength")
+        base, _ = valid_value(s, root)
+        fill = (str(base) or "a")[:1] or "a"
+        if isinstance(mn, int) and mn > 0:
+            p += [
+                Probe(name, "boundary", f"length min-1 ({mn - 1})", f"Length lower boundary - 1: minLength is {mn}.", fill * (mn - 1)),
+                Probe(name, "boundary", f"length min ({mn})", "Length lower boundary.", _pad(base, mn, fill)),
+            ]
+        if isinstance(mx, int):
+            p += [
+                Probe(name, "boundary", f"length max ({mx})", "Length upper boundary.", _pad(base, mx, fill)),
+                Probe(name, "boundary", f"length max+1 ({mx + 1})", f"Length upper boundary + 1: maxLength is {mx}.", _pad(base, mx + 1, fill)),
+            ]
+        enum = s.get("enum")
+        if isinstance(enum, list) and enum:
+            for v in enum[:12]:
+                p.append(Probe(name, "equivalence", f"enum class {v!r}", "Each enum value is its own valid class.", v,
+                               tags=["enum_value"]))
+            p.append(Probe(name, "equivalence", "value outside enum", "Invalid class: a value not in the enum.", "NOT_A_VALID_OPTION"))
+            if isinstance(enum[0], str) and enum[0].upper() != enum[0]:
+                p.append(Probe(name, "equivalence", f"enum case variant {enum[0].upper()!r}", "Case sensitivity of enum values.", enum[0].upper()))
+        fmt = s.get("format")
+        if fmt == "date" or (fmt is None and re.search(r"(?i)date|day$|birth|deadline|_on$", name) and not enum):
+            probes = _date_probes(name)
+            if fmt != "date":
+                for pr in probes:
+                    pr.semantic_edge = True
+            p += probes
+        elif fmt in ("email", "idn-email"):
+            p += [
+                Probe(name, "equivalence", "valid email", "Valid email class.", "qa.tester@example.com"),
+                Probe(name, "equivalence", "email without @", "Invalid email class.", "not-an-email"),
+                Probe(name, "equivalence", "email without domain", "Invalid email class.", "qa@"),
+            ]
+        elif fmt in ("uri", "url"):
+            p += [
+                Probe(name, "equivalence", "valid https URL", "Valid URI class.", "https://example.com/a"),
+                Probe(name, "equivalence", "not a URI", "Invalid URI class.", "not a url"),
+            ]
+        elif fmt == "uuid":
+            p += [Probe(name, "equivalence", "malformed uuid", "Invalid UUID class.", "1234-not-a-uuid")]
+        pattern = s.get("pattern")
+        if pattern:
+            for bad in ["!!!", " ", "\u0000"]:
+                try:
+                    if not re.search(pattern, bad):
+                        p.append(Probe(name, "equivalence", f"pattern mismatch {bad!r}", f"Invalid class: does not match pattern {pattern}.", bad))
+                        break
+                except re.error:
+                    break
+        if not enum:
+            empty_edge = not (isinstance(mn, int) and mn > 0)
+            p += [
+                Probe(name, "equivalence", "empty string", "Empty-string class.", "", semantic_edge=empty_edge),
+                Probe(name, "equivalence", "whitespace only", "Whitespace-only class: looks filled, is empty.", "   ", semantic_edge=True),
+                Probe(name, "equivalence", "Arabic / RTL text", "Non-Latin, right-to-left text class.", _UNICODE, semantic_edge=True),
+                Probe(name, "equivalence", "emoji", "Multi-byte emoji class.", _EMOJI, semantic_edge=True),
+            ]
+            if mx is None:
+                p.append(Probe(name, "negative", "10,000 characters", "Oversized input with no maxLength declared.", _LONG, semantic_edge=True))
+        p.append(Probe(name, "negative", "number instead of string", "Wrong type: number where a string is expected.", 12345))
+
+    # ---- booleans
+    elif main == "boolean":
+        p += [
+            Probe(name, "equivalence", "true", "Valid class: true.", True),
+            Probe(name, "equivalence", "false", "Valid class: false.", False),
+            Probe(name, "negative", "string 'true'", "Wrong type: boolean sent as a string.", "true", tags=["lenient"]),
+            Probe(name, "negative", "integer 1", "Wrong type: boolean sent as 1.", 1, tags=["lenient"]),
+        ]
+
+    # ---- arrays
+    elif main == "array":
+        item_schema = s.get("items", {}) if isinstance(s.get("items"), dict) else {}
+        item, _ = valid_value(item_schema, root)
+        mn, mx = s.get("minItems"), s.get("maxItems")
+        if isinstance(mn, int):
+            if mn > 0:
+                p.append(Probe(name, "boundary", f"items min-1 ({mn - 1})", f"Item-count lower boundary - 1: minItems is {mn}.", _items(item, mn - 1)))
+            p.append(Probe(name, "boundary", f"items min ({mn})", "Item-count lower boundary.", _items(item, mn, s.get("uniqueItems"))))
+        if isinstance(mx, int):
+            p += [
+                Probe(name, "boundary", f"items max ({mx})", "Item-count upper boundary.", _items(item, mx, s.get("uniqueItems"))),
+                Probe(name, "boundary", f"items max+1 ({mx + 1})", f"Item-count upper boundary + 1: maxItems is {mx}.", _items(item, mx + 1, s.get("uniqueItems"))),
+            ]
+        if not isinstance(mn, int):
+            p.append(Probe(name, "equivalence", "empty list", "Empty-collection class.", [], semantic_edge=True))
+        if s.get("uniqueItems"):
+            p.append(Probe(name, "equivalence", "duplicate items", "Invalid class: uniqueItems is required.", [item, item],
+                           tags=["lenient"]))
+        p.append(Probe(name, "negative", "single value instead of list", "Wrong type: scalar where a list is expected.", item))
+
+    # ---- objects
+    elif main == "object":
+        p.append(Probe(name, "negative", "string instead of object", "Wrong type: string where an object is expected.", "{}"))
+
+    # ---- shared
+    if required:
+        p.append(Probe(name, "negative", "missing required field", f"'{name}' is required; omit it.", MISSING,
+                       tags=["missing"]))
+    if not nullable:
+        # null on an optional field is commonly read as "not sent": lenient, not dangerous
+        p.append(Probe(name, "negative", "null", "Null where the schema does not allow null.", None,
+                       tags=[] if required else ["lenient"]))
+    if is_reference_field(name, s):
+        # made-up values for ids, paths and URLs say nothing about validity in reality
+        for pr in p:
+            pr.semantic_edge = True
+    return p
+
+
+_EXAMPLES: dict[str, dict[str, Any]] = {}
+
+
+def set_examples(examples: dict[str, dict[str, Any]]) -> None:
+    """Known-good inputs per tool (from config ``examples``). Real test data beats generated data."""
+    _EXAMPLES.clear()
+    _EXAMPLES.update(examples or {})
+
+
+def tool_probes(input_schema: dict[str, Any], tool_name: str | None = None) -> ToolProbes:
+    root = input_schema or {"type": "object", "properties": {}}
+    root_r = resolve(root, root)
+    props: dict[str, Any] = root_r.get("properties", {}) or {}
+    required = set(root_r.get("required", []) or [])
+
+    base: dict[str, Any] = {}
+    confident = True
+    for name in props:
+        if name in required:
+            v, c = valid_value(props[name], root)
+            base[name] = v
+            confident = confident and c
+    refs = [n for n in required if is_reference_field(n, resolve(props.get(n, {}), root))]
+    if tool_name and tool_name in _EXAMPLES:
+        base = {**base, **copy.deepcopy(_EXAMPLES[tool_name])}
+        confident = True
+        refs = []
+    ok, why = is_valid(base, root)
+    notes: list[str] = []
+    if not ok:
+        confident = False
+        notes.append(f"Could not build a schema-valid base input ({why}); 'must accept' checks downgraded.")
+
+    probes: list[Probe] = []
+    for name, sub in props.items():
+        probes += field_probes(name, sub, root, name in required)
+        # optional fields: also include them with a valid value (equivalence: 'optional present')
+        if name not in required:
+            v, sure = valid_value(sub, root)
+            sub_r = resolve(sub, root)
+            known = bool(sub_r.get("enum")) or "const" in sub_r or bool(set(types_of(sub_r)) & {"integer", "number", "boolean"}) \
+                or sub_r.get("format") in ("date", "date-time", "email", "uuid")
+            probes.append(Probe(name, "equivalence", "optional field present", f"Optional field '{name}' supplied with a valid value.", v,
+                                semantic_edge=not (sure and known)))
+
+    if required:
+        probes.append(Probe("", "negative", "empty arguments {}", "All required fields missing at once.", whole_args={},
+                            tags=["missing"]))
+    if root_r.get("additionalProperties") is False:
+        probes.append(Probe("", "negative", "unknown extra field", "additionalProperties is false: unknown fields must be rejected.",
+                            extra_field=("unexpected_field_xyz", "surprise"), tags=["lenient"]))
+    else:
+        probes.append(Probe("", "negative", "unknown extra field", "Unknown field sent; it should be ignored or rejected, never crash.",
+                            extra_field=("unexpected_field_xyz", "surprise"), semantic_edge=True))
+    return ToolProbes(base_args=base, base_confident=confident, probes=probes, notes=notes, reference_fields=refs)
+
+
+def apply_probe(base: dict[str, Any], probe: Probe) -> dict[str, Any]:
+    if probe.whole_args is not None:
+        return copy.deepcopy(probe.whole_args)
+    args = copy.deepcopy(base)
+    if probe.extra_field:
+        args[probe.extra_field[0]] = probe.extra_field[1]
+        return args
+    if probe.value is MISSING:
+        args.pop(probe.field, None)
+    else:
+        args[probe.field] = copy.deepcopy(probe.value)
+    return args
+
+
+def expectation_for(args: dict[str, Any], schema: dict[str, Any], probe: Probe, base_confident: bool,
+                    reference_fields: list[str] | None = None) -> tuple[Expectation, str]:
+    valid, why = is_valid(args, schema or {"type": "object"})
+    if not valid:
+        return Expectation.REJECT, why
+    if probe.semantic_edge or not base_confident:
+        return Expectation.ANY, "schema allows it; any graceful outcome is acceptable"
+    if reference_fields:
+        return Expectation.ANY, (f"valid per schema, but {reference_fields[0]!r} must reference something that exists; "
+                                 "add real test data in config 'examples' to assert acceptance")
+    return Expectation.ACCEPT, "valid per the tool's own schema"
+
+
+# ------------------------------------------------------------------------- helpers
+
+
+def _n(v: float | int) -> float | int:
+    return round(v, 6) if isinstance(v, float) else v
+
+
+def _pad(base: Any, n: int, fill: str) -> str:
+    b = str(base) if base is not None else ""
+    if len(b) >= n:
+        return b[:n]
+    return b + fill * (n - len(b))
+
+
+def _items(item: Any, n: int, unique: bool | None = None) -> list[Any]:
+    out = []
+    for i in range(max(0, n)):
+        if unique and isinstance(item, (int, float)) and not isinstance(item, bool):
+            out.append(item + i)
+        elif unique and isinstance(item, str):
+            out.append(f"{item}{i}")
+        else:
+            out.append(copy.deepcopy(item))
+    return out

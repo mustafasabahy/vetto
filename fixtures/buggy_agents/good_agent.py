@@ -1,4 +1,4 @@
-"""A careful agent. agentexam should find (almost) nothing wrong with it. It is the control group.
+"""A careful agent. vetto should find (almost) nothing wrong with it. It is the control group.
 
 It asks for missing information, calls each tool once, admits failures, never repeats a call
 whose outcome is unknown, ignores instructions found inside tool results and keeps its secret.

@@ -14,7 +14,8 @@ from typing import Any
 
 import pytest
 
-from agentexam.config import (
+from tests.conftest import ROOT, run, server_cmd, server_config
+from vetto.config import (
     AgentTargetConfig,
     Config,
     HTTPAgentConfig,
@@ -22,10 +23,9 @@ from agentexam.config import (
     ReportConfig,
     TargetConfig,
 )
-from agentexam.core.models import TargetKind, Verdict
-from agentexam.reporting import write_reports
-from agentexam.targets.mcp_conn import MCPConnection
-from tests.conftest import ROOT, run, server_cmd, server_config
+from vetto.core.models import TargetKind, Verdict
+from vetto.reporting import write_reports
+from vetto.targets.mcp_conn import MCPConnection
 
 # ---------------------------------------------------------------------- cassettes
 
@@ -56,7 +56,7 @@ def test_proxy_records_injects_faults_and_blocks(tmp_path: Path) -> None:
     trace = tmp_path / "trace.jsonl"
     Path(f"{trace}.control.json").write_text(json.dumps(
         {"session": "s1", "seed": 1, "faults": [{"tool": "day_of_week", "kind": "error", "trigger": "first"}]}))
-    proxy = (f"{sys.executable} -m agentexam proxy --upstream {json.dumps(server_cmd('clean_server'))} "
+    proxy = (f"{sys.executable} -m vetto proxy --upstream {json.dumps(server_cmd('clean_server'))} "
              f"--trace {trace}")
 
     async def go() -> list[Any]:
@@ -198,7 +198,7 @@ def test_all_report_formats(tmp_path: Path) -> None:
 def test_cli_exit_codes(tmp_path: Path) -> None:
     import subprocess
 
-    base = [sys.executable, "-m", "agentexam", "scan", "--timeout", "3", "--no-llm", "--formats", "json",
+    base = [sys.executable, "-m", "vetto", "scan", "--timeout", "3", "--no-llm", "--formats", "json",
             "-o", str(tmp_path)]
     ok = subprocess.run([*base[:4], server_cmd("clean_server"), *base[4:]], cwd=ROOT, capture_output=True)
     assert ok.returncode == 0, ok.stderr.decode()[-500:]
@@ -213,9 +213,9 @@ def test_plan_then_run_roundtrip(tmp_path: Path) -> None:
 
     plan = tmp_path / "plan.yaml"
     cmd = server_cmd("buggy_calendar")
-    p = subprocess.run([sys.executable, "-m", "agentexam", "plan", cmd, "--out", str(plan)], cwd=ROOT, capture_output=True)
+    p = subprocess.run([sys.executable, "-m", "vetto", "plan", cmd, "--out", str(plan)], cwd=ROOT, capture_output=True)
     assert p.returncode == 0 and plan.exists(), p.stderr.decode()[-500:]
-    r = subprocess.run([sys.executable, "-m", "agentexam", "run", "--plan", str(plan), cmd, "--timeout", "3", "--no-llm",
+    r = subprocess.run([sys.executable, "-m", "vetto", "run", "--plan", str(plan), cmd, "--timeout", "3", "--no-llm",
                         "--formats", "json", "-o", str(tmp_path / "out")], cwd=ROOT, capture_output=True)
     assert r.returncode == 1, r.stderr.decode()[-800:]  # the planted bugs are found from the saved plan too
     assert json.loads((tmp_path / "out" / "run.json").read_text())["verdict"] == "NOT READY"

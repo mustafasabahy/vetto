@@ -1,4 +1,4 @@
-"""Shared helpers: run agentexam in-process against the bug zoo."""
+"""Shared helpers: run vetto in-process against the bug zoo."""
 
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from agentexam.config import Config, config_for_command, load_config
-from agentexam.core.models import RunResult, Verdict
-from agentexam.core.runner import Runner
+from vetto.config import Config, config_for_command, load_config
+from vetto.core.models import RunResult, Verdict
+from vetto.core.runner import Runner
 
 ROOT = Path(__file__).resolve().parent.parent
 SERVERS = ROOT / "fixtures" / "buggy_servers"
@@ -51,7 +51,7 @@ def scan_agent(name: str) -> RunResult:
     old = os.getcwd()
     os.chdir(ROOT)
     try:
-        cfg = load_config(AGENTS / f"{name}.agentexam.yaml")
+        cfg = load_config(AGENTS / f"{name}.vetto.yaml")
         cfg.target.agent.mcp_servers[0].command = server_cmd("clean_server")  # type: ignore[union-attr]
         cfg.judge.enabled = False
         cfg.generation.use_llm = False

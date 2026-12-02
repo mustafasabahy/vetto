@@ -1,6 +1,6 @@
 # Static Review & Protocol Conformance
 
-**Static review** is the QA review of a specification before running anything. For each tool contract agentexam checks:
+**Static review** is the QA review of a specification before running anything. For each tool contract vetto checks:
 
 - the description says what the tool does (an LLM chooses tools by their description),
 - every field has a description and a constrained type,

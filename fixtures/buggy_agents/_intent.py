@@ -1,6 +1,6 @@
 """A tiny rule-based "brain" shared by the fixture agents. No LLM, fully deterministic.
 
-It understands the template requests agentexam writes ("Please create note with title Hello.")
+It understands the template requests vetto writes ("Please create note with title Hello.")
 and nothing more. That is enough to plant precise, well-known agent bugs on top of it.
 """
 

@@ -2,7 +2,7 @@
 
 **The idea.** Bugs live at the edges. A developer writes `if nights < 30` where the spec says "up to 30", or a loop runs one step too far. So for every range you test the values right at and right next to its edges: min-1, min, min+1, max-1, max, max+1.
 
-**Where agentexam gets the edges.** From the tool's own JSON Schema:
+**Where vetto gets the edges.** From the tool's own JSON Schema:
 
 | Schema keyword | Values tested |
 |---|---|

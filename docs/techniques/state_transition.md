@@ -2,7 +2,7 @@
 
 **The idea.** Systems with state fail on sequences, not single calls. You model the states (does not exist, exists, deleted) and the transitions, then test both valid paths and paths that should be refused.
 
-**How agentexam builds the model.** From tool names and schemas: `create_order`, `get_order`, `update_order`, `delete_order` share the entity `order`; the id returned by `create_*` is captured and fed into the next calls.
+**How vetto builds the model.** From tool names and schemas: `create_order`, `get_order`, `update_order`, `delete_order` share the entity `order`; the id returned by `create_*` is captured and fed into the next calls.
 
 **Sequences.**
 

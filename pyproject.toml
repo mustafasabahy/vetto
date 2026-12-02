@@ -1,5 +1,5 @@
 [project]
-name = "agentexam"
+name = "vetto"
 version = "0.1.0"
 description = "Classic QA test design techniques (boundary values, equivalence classes, state transitions, fault injection, metamorphic testing) applied to MCP servers and AI agents."
 readme = "README.md"
@@ -22,7 +22,7 @@ dependencies = [
     "httpx>=0.28",
     "jinja2>=3.1",
     "jsonpath-ng>=1.7",
-    "jsonschema>=4.23",
+    "jsonschema[format-nongpl]>=4.23",
     "mcp>=2.3,<3",
     "pydantic>=2.10,<3",
     "pyyaml>=6.0",
@@ -31,10 +31,10 @@ dependencies = [
 ]
 
 [project.scripts]
-agentexam = "agentexam.cli:app"
+vetto = "vetto.cli:app"
 
 [project.urls]
-Homepage = "https://github.com/mustafasabahy/agentexam"
+Homepage = "https://github.com/mustafasabahy/vetto"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]

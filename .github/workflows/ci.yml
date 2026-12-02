@@ -21,7 +21,7 @@ jobs:
       - run: uv run pytest -q
 
   dogfood:
-    # agentexam examines its own bug zoo: the clean server must pass, the buggy one must fail.
+    # vetto examines its own bug zoo: the clean server must pass, the buggy one must fail.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
