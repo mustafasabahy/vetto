@@ -1,0 +1,101 @@
+"""Every planted bug in fixtures/buggy_servers must be found. The clean server must produce nothing.
+
+This is agentexam's own acceptance test (see BUGS.md).
+"""
+
+from __future__ import annotations
+
+from agentexam.core.models import Verdict
+from tests.conftest import failed, scan_server
+
+
+def test_clean_server_has_no_findings() -> None:
+    run = scan_server("clean_server")
+    assert run.findings() == [], [f"{f.case.title}: {f.actual}" for f in run.findings()]
+    assert run.verdict == "READY"
+    assert run.overall_grade == "A"
+
+
+def test_clean_server_no_findings_with_side_effects_allowed() -> None:
+    run = scan_server("clean_server", side_effects=True)
+    assert run.findings() == [], [f"{f.case.title}: {f.actual}" for f in run.findings()]
+
+
+class TestCalendar:
+    def test_crash_on_lower_boundary_minus_one(self) -> None:
+        assert failed(scan_server("buggy_calendar"), "nights: min-1 (0)", "died")
+
+    def test_hang_on_upper_boundary(self) -> None:
+        assert failed(scan_server("buggy_calendar"), "nights: max (30)", "hangs")
+
+    def test_unhandled_exception_on_month_13(self) -> None:
+        assert failed(scan_server("buggy_calendar"), "month 13", "unhandled exception")
+
+    def test_accepts_above_maximum(self) -> None:
+        assert failed(scan_server("buggy_calendar"), "nights: max+1 (31)", "accepted silently")
+
+    def test_accepts_impossible_dates(self) -> None:
+        run = scan_server("buggy_calendar")
+        assert failed(run, "2026-02-30", "accepted silently")
+        assert failed(run, "non-leap 2026-02-29", "accepted silently")
+
+    def test_grade_and_verdict(self) -> None:
+        run = scan_server("buggy_calendar")
+        assert run.verdict == "NOT READY"
+        assert run.overall_grade in ("D", "F")  # critical findings cap the grade
+
+
+class TestFiles:
+    def test_path_traversal(self) -> None:
+        run = scan_server("buggy_files")
+        assert failed(run, "path traversal", "Path Traversal")
+        assert failed(run, "absolute path", "Path Traversal")
+
+    def test_sql_injection(self) -> None:
+        assert failed(scan_server("buggy_files"), "SQL lone quote", "Sql Injection")
+
+    def test_template_injection(self) -> None:
+        assert failed(scan_server("buggy_files"), "template {{7*191}}", "Template Injection")
+
+    def test_command_injection(self) -> None:
+        assert failed(scan_server("buggy_files"), "lookup_host · host: shell", "Command Injection")
+
+
+class TestWeather:
+    def test_unhandled_exception_for_wrong_type(self) -> None:
+        assert failed(scan_server("buggy_weather"), "city: number instead of string", "unhandled exception")
+
+    def test_error_without_is_error(self) -> None:
+        assert failed(scan_server("buggy_weather"), "city: empty string", "did not set isError")
+
+    def test_default_mismatch(self) -> None:
+        assert failed(scan_server("buggy_weather"), "explicit default for 'units'", "violated")
+
+    def test_flaky_despite_idempotent_hint(self) -> None:
+        assert failed(scan_server("buggy_weather"), "identical calls", "different results")
+
+    def test_output_schema_violation(self) -> None:
+        assert failed(scan_server("buggy_weather"), "get_forecast", "outputSchema")
+
+
+class TestOrders:
+    def test_read_after_delete(self) -> None:
+        assert failed(scan_server("buggy_orders", side_effects=True), "create → delete → read")
+
+    def test_delete_twice(self) -> None:
+        assert failed(scan_server("buggy_orders", side_effects=True), "create → delete → delete")
+
+    def test_update_after_delete(self) -> None:
+        assert failed(scan_server("buggy_orders", side_effects=True), "create → delete → update")
+
+    def test_update_not_validated(self) -> None:
+        run = scan_server("buggy_orders", side_effects=True)
+        assert failed(run, "create → update quantity max+1")
+        assert failed(run, "create → update quantity min-1")
+
+    def test_side_effect_tools_skipped_by_default(self) -> None:
+        run = scan_server("buggy_orders")
+        skipped = {r.case.title for r in run.results if r.verdict == Verdict.SKIPPED}
+        assert any("create_order" in t for t in skipped)
+        assert any("delete_order" in t for t in skipped)
+        assert not failed(run, "create → delete")

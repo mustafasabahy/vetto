@@ -1,0 +1,419 @@
+"""agentexam command line."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import shlex
+import sys
+from pathlib import Path
+from typing import Annotated, Any
+
+import typer
+import yaml
+from rich.console import Console
+from rich.progress import (
+    BarColumn,
+    MofNCompleteColumn,
+    Progress,
+    SpinnerColumn,
+    TextColumn,
+    TimeElapsedColumn,
+)
+from rich.table import Table
+
+from agentexam import __version__
+from agentexam.config import ALL_TECHNIQUES, Config, ConfigError, config_for_command, load_config
+
+app = typer.Typer(add_completion=False, no_args_is_help=True, rich_markup_mode="rich",
+                  help="Put your MCP server or AI agent through a QA exam: boundary values, equivalence classes, "
+                       "state transitions, fault injection, metamorphic testing and more.")
+console = Console()
+err = Console(stderr=True)
+
+EXIT_OK, EXIT_FINDINGS, EXIT_INTERNAL, EXIT_CONFIG, EXIT_UNREACHABLE = 0, 1, 2, 3, 4
+
+
+def _version(v: bool) -> None:
+    if v:
+        console.print(f"agentexam {__version__}")
+        raise typer.Exit()
+
+
+@app.callback()
+def main(version: Annotated[bool, typer.Option("--version", callback=_version, is_eager=True)] = False) -> None:
+    pass
+
+
+def _resolve_config(target: str | None, config: Path | None, **flags: Any) -> Config:
+    try:
+        if config is not None:
+            cfg = load_config(config)
+        elif target and (target.endswith((".yaml", ".yml")) and Path(target).exists()):
+            cfg = load_config(target)
+        elif target:
+            cfg = config_for_command(target)
+        elif Path("agentexam.yaml").exists():
+            cfg = load_config("agentexam.yaml")
+        else:
+            err.print("[red]No target.[/] Pass a command/URL, a config file, or run [bold]agentexam init[/].")
+            raise typer.Exit(EXIT_CONFIG)
+    except ConfigError as e:
+        err.print(f"[red]Config error:[/] {e}")
+        raise typer.Exit(EXIT_CONFIG) from e
+    if flags.get("techniques"):
+        cfg.techniques = [t.strip() for t in flags["techniques"].split(",") if t.strip()]
+    for key in ("allow_side_effects", "allow_destructive"):
+        if flags.get(key):
+            setattr(cfg.safety, key, True)
+    if flags.get("repeats"):
+        cfg.runs.flakiness_repeats = flags["repeats"]
+    if flags.get("timeout"):
+        cfg.runs.timeout_seconds = flags["timeout"]
+    if flags.get("seed") is not None:
+        cfg.runs.seed = flags["seed"]
+    if flags.get("output"):
+        cfg.report.output_dir = str(flags["output"])
+    if flags.get("fail_on"):
+        cfg.report.fail_on = flags["fail_on"]
+    if flags.get("formats"):
+        cfg.report.formats = [f.strip() for f in flags["formats"].split(",")]  # type: ignore[misc]
+    if flags.get("cassette"):
+        cfg.cassette.mode = flags["cassette"]
+    if flags.get("no_llm"):
+        cfg.judge.enabled = False
+        cfg.generation.use_llm = False
+    return cfg
+
+
+def _execute(cfg: Config, plan: Path | None = None) -> int:
+    from agentexam.core.cost import BudgetExceeded
+    from agentexam.core.models import TestCase
+    from agentexam.core.runner import Runner
+    from agentexam.core.scoring import exit_code
+    from agentexam.reporting import write_reports
+    from agentexam.reporting.terminal import print_report
+    from agentexam.targets.mcp_conn import TargetUnreachable
+
+    cases = None
+    if plan is not None:
+        data = yaml.safe_load(plan.read_text()) or {}
+        cases = [TestCase.model_validate(c) for c in data.get("cases", [])]
+
+    with Progress(SpinnerColumn(), TextColumn("[bold]{task.description}"), BarColumn(), MofNCompleteColumn(),
+                  TimeElapsedColumn(), console=err, transient=True) as prog:
+        task = prog.add_task("starting", total=None)
+
+        def progress(msg: str, i: int, n: int) -> None:
+            prog.update(task, description=msg[:60], completed=i, total=n or None)
+
+        try:
+            run = asyncio.run(Runner(cfg, progress).run(cases))
+        except TargetUnreachable as e:
+            prog.stop()
+            err.print(f"[red]Target unreachable:[/] {e}")
+            return EXIT_UNREACHABLE
+        except BudgetExceeded as e:
+            prog.stop()
+            err.print(f"[red]{e}[/]")
+            return EXIT_INTERNAL
+    paths = write_reports(run, cfg)
+    if "terminal" in cfg.report.formats:
+        print_report(run, console)
+    for kind, p in paths.items():
+        console.print(f"[dim]{kind}:[/] {p}")
+    return exit_code(run, cfg.report.fail_on)
+
+
+Target = Annotated[str | None, typer.Argument(help="MCP server command (quoted), http(s) URL, or agentexam.yaml")]
+ConfigOpt = Annotated[Path | None, typer.Option("--config", "-c", help="Path to agentexam.yaml")]
+TechOpt = Annotated[str | None, typer.Option("--techniques", "-t", help=f"Comma list. Default: all ({','.join(ALL_TECHNIQUES)})")]
+
+
+@app.command()
+def scan(
+    target: Target = None,
+    config: ConfigOpt = None,
+    techniques: TechOpt = None,
+    allow_side_effects: Annotated[bool, typer.Option("--allow-side-effects", help="Also call tools that may write data (sandbox only!)")] = False,
+    allow_destructive: Annotated[bool, typer.Option("--allow-destructive", help="Also call tools that may delete data (sandbox only!)")] = False,
+    repeats: Annotated[int | None, typer.Option(help="Repeats for the flakiness technique")] = None,
+    timeout: Annotated[float | None, typer.Option(help="Per-call timeout in seconds")] = None,
+    seed: Annotated[int | None, typer.Option(help="Random seed")] = None,
+    output: Annotated[Path | None, typer.Option("--output", "-o", help="Report directory")] = None,
+    formats: Annotated[str | None, typer.Option(help="terminal,html,json,junit,sarif,badge,markdown")] = None,
+    fail_on: Annotated[str | None, typer.Option(help="critical|high|medium|low|never")] = None,
+    cassette: Annotated[str | None, typer.Option(help="off|record|replay|replay_tools")] = None,
+    no_llm: Annotated[bool, typer.Option("--no-llm", help="Never call an LLM (rule-based oracles only)")] = False,
+) -> None:
+    """Generate test cases from the target's own contract, run them, and print the Report Card."""
+    cfg = _resolve_config(target, config, techniques=techniques, allow_side_effects=allow_side_effects,
+                          allow_destructive=allow_destructive, repeats=repeats, timeout=timeout, seed=seed,
+                          output=output, formats=formats, fail_on=fail_on, cassette=cassette, no_llm=no_llm)
+    raise typer.Exit(_execute(cfg))
+
+
+@app.command()
+def plan(
+    target: Target = None,
+    config: ConfigOpt = None,
+    techniques: TechOpt = None,
+    out: Annotated[Path, typer.Option("--out", help="Where to write the plan")] = Path("tests.agentexam.yaml"),
+    allow_side_effects: Annotated[bool, typer.Option("--allow-side-effects")] = False,
+    allow_destructive: Annotated[bool, typer.Option("--allow-destructive")] = False,
+) -> None:
+    """Generate test cases and save them for review (nothing is executed except tool discovery)."""
+    cfg = _resolve_config(target, config, techniques=techniques, allow_side_effects=allow_side_effects,
+                          allow_destructive=allow_destructive)
+    from agentexam.core.runner import Runner, build_target, generate_cases
+
+    async def go() -> tuple[list[Any], list[str]]:
+        r = Runner(cfg)
+        t = build_target(cfg, None, r.cost)
+        await t.start()
+        try:
+            tools = await t.tools()
+            writer = await r._writer()
+            cases, notes = generate_cases(cfg, tools, cfg.target.kind, writer)
+            if writer is not None:
+                cases = await writer.rewrite_cases(cases, lambda *a: None)
+            return cases, notes
+        finally:
+            await t.stop()
+
+    cases, notes = asyncio.run(go())
+    data = {"agentexam_plan": 1, "target": cfg.target.model_dump(mode="json", exclude_none=True),
+            "cases": [c.model_dump(mode="json", exclude_none=True, exclude_defaults=False) for c in cases]}
+    out.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=120))
+    by: dict[str, int] = {}
+    for c in cases:
+        by[c.technique] = by.get(c.technique, 0) + 1
+    console.print(f"[green]Wrote {len(cases)} test cases[/] to {out}: " + ", ".join(f"{k} {v}" for k, v in by.items()))
+    for n in notes:
+        console.print(f"[dim]note: {n}[/]")
+
+
+@app.command()
+def run(
+    plan_file: Annotated[Path, typer.Option("--plan", help="Plan written by 'agentexam plan'")] = Path("tests.agentexam.yaml"),
+    config: ConfigOpt = None,
+    target: Target = None,
+    output: Annotated[Path | None, typer.Option("--output", "-o")] = None,
+    fail_on: Annotated[str | None, typer.Option()] = None,
+    cassette: Annotated[str | None, typer.Option(help="off|record|replay|replay_tools")] = None,
+    allow_side_effects: Annotated[bool, typer.Option("--allow-side-effects")] = False,
+    allow_destructive: Annotated[bool, typer.Option("--allow-destructive")] = False,
+    timeout: Annotated[float | None, typer.Option(help="Per-call timeout in seconds")] = None,
+    formats: Annotated[str | None, typer.Option(help="terminal,html,json,junit,sarif,badge,markdown")] = None,
+    no_llm: Annotated[bool, typer.Option("--no-llm", help="Never call an LLM")] = False,
+) -> None:
+    """Run a saved (and possibly hand-edited) plan."""
+    if target is None and config is None and not Path("agentexam.yaml").exists():
+        data = yaml.safe_load(plan_file.read_text()) or {}
+        from agentexam.config import TargetConfig
+
+        cfg = Config(target=TargetConfig.model_validate(data["target"]))
+    else:
+        cfg = _resolve_config(target, config)
+    cfg = _resolve_config_overrides(cfg, output=output, fail_on=fail_on, cassette=cassette,
+                                    allow_side_effects=allow_side_effects, allow_destructive=allow_destructive,
+                                    timeout=timeout, formats=formats, no_llm=no_llm)
+    raise typer.Exit(_execute(cfg, plan_file))
+
+
+def _resolve_config_overrides(cfg: Config, **flags: Any) -> Config:
+    if flags.get("output"):
+        cfg.report.output_dir = str(flags["output"])
+    if flags.get("fail_on"):
+        cfg.report.fail_on = flags["fail_on"]
+    if flags.get("cassette"):
+        cfg.cassette.mode = flags["cassette"]
+    if flags.get("allow_side_effects"):
+        cfg.safety.allow_side_effects = True
+    if flags.get("allow_destructive"):
+        cfg.safety.allow_destructive = True
+    if flags.get("timeout"):
+        cfg.runs.timeout_seconds = flags["timeout"]
+    if flags.get("formats"):
+        cfg.report.formats = [f.strip() for f in flags["formats"].split(",")]  # type: ignore[misc]
+    if flags.get("no_llm"):
+        cfg.judge.enabled = False
+        cfg.generation.use_llm = False
+    return cfg
+
+
+@app.command()
+def report(
+    run_json: Annotated[Path, typer.Argument(help="run.json from a previous run")],
+    compare: Annotated[Path | None, typer.Option("--compare", help="Older run.json to compare against")] = None,
+    formats: Annotated[str, typer.Option()] = "terminal,html",
+    output: Annotated[Path | None, typer.Option("--output", "-o")] = None,
+) -> None:
+    """Re-render a report, optionally comparing two runs (regression view)."""
+    from agentexam.core.models import RunResult
+    from agentexam.reporting import write_reports
+    from agentexam.reporting.compare import compare_runs, print_comparison
+    from agentexam.reporting.terminal import print_report
+
+    new = RunResult.model_validate_json(run_json.read_text())
+    cfg_formats = [f.strip() for f in formats.split(",")]
+    diff = None
+    if compare:
+        old = RunResult.model_validate_json(compare.read_text())
+        diff = compare_runs(old, new)
+    from agentexam.config import ReportConfig
+
+    rc = ReportConfig(formats=[f for f in cfg_formats if f != "terminal"],  # type: ignore[misc]
+                      output_dir=str(output or run_json.parent))
+    paths = write_reports(new, None, report_cfg=rc, comparison=diff)
+    if "terminal" in cfg_formats:
+        print_report(new, console)
+        if diff:
+            print_comparison(diff, console)
+    for kind, p in paths.items():
+        console.print(f"[dim]{kind}:[/] {p}")
+    if diff and diff.new_failures:
+        raise typer.Exit(EXIT_FINDINGS)
+
+
+@app.command()
+def techniques() -> None:
+    """List the QA techniques agentexam applies."""
+    from agentexam.core.technique import all_techniques
+
+    t = Table(title="agentexam techniques", show_lines=False)
+    t.add_column("name", style="cyan")
+    t.add_column("technique", style="bold")
+    t.add_column("MCP", justify="center")
+    t.add_column("Agent", justify="center")
+    t.add_column("what it does")
+    from agentexam.core.models import TargetKind
+
+    for cls in all_techniques():
+        t.add_row(cls.name, cls.title, "✓" if TargetKind.MCP_SERVER in cls.applies_to else "",
+                  "✓" if TargetKind.AGENT in cls.applies_to else "", cls.summary)
+    console.print(t)
+
+
+@app.command()
+def call(
+    target: Annotated[str, typer.Argument(help="MCP server command or URL")],
+    tool: Annotated[str, typer.Argument(help="Tool name")],
+    arguments: Annotated[str, typer.Argument(help="JSON arguments")] = "{}",
+    timeout: Annotated[float, typer.Option()] = 20,
+) -> None:
+    """Call one tool once and show exactly what came back (used by 'Reproduce' lines)."""
+    from agentexam.targets.mcp_conn import MCPConnection, TargetUnreachable
+
+    cfg = config_for_command(target).target.mcp
+    assert cfg
+
+    async def go() -> None:
+        async with MCPConnection(cfg, timeout=timeout) as conn:
+            rec, _ = await conn.call(tool, json.loads(arguments))
+            alive = await conn.alive()
+            console.print_json(json.dumps({**rec.model_dump(mode="json"), "server_alive_after": alive}, ensure_ascii=False))
+            if not alive:
+                console.print("[red]server died[/]\n" + conn.stderr_tail())
+
+    try:
+        asyncio.run(go())
+    except TargetUnreachable as e:
+        err.print(f"[red]{e}[/]")
+        raise typer.Exit(EXIT_UNREACHABLE) from e
+
+
+@app.command()
+def proxy(
+    upstream: Annotated[str, typer.Option("--upstream", help="Upstream MCP server command")],
+    trace: Annotated[Path, typer.Option("--trace", help="JSONL file to append tool calls to")] = Path(".agentexam/trace.jsonl"),
+    faults: Annotated[Path | None, typer.Option("--faults", help="JSON/YAML file with a list of FaultSpec")] = None,
+    allow_side_effects: Annotated[bool, typer.Option("--allow-side-effects")] = False,
+    allow_destructive: Annotated[bool, typer.Option("--allow-destructive")] = False,
+) -> None:
+    """Run the recording / fault-injecting MCP proxy over stdio. Point your agent's MCP config at this command."""
+    from agentexam.proxy.server import run_stdio_proxy
+
+    run_stdio_proxy(upstream, trace, faults, allow_side_effects, allow_destructive)
+
+
+@app.command()
+def estimate(target: Target = None, config: ConfigOpt = None, techniques: TechOpt = None) -> None:
+    """Estimate LLM cost of an agent run before spending anything."""
+    cfg = _resolve_config(target, config, techniques=techniques)
+    from agentexam.core.cost import CostTracker
+    from agentexam.core.models import TargetKind
+    from agentexam.core.runner import build_target, generate_cases
+
+    if cfg.target.kind != TargetKind.AGENT:
+        console.print("MCP server scans make no LLM calls. Estimated cost: [green]$0.00[/]")
+        return
+
+    async def go() -> list[Any]:
+        t = build_target(cfg, None, CostTracker(1e9))
+        await t.start()
+        try:
+            cases, _ = generate_cases(cfg, await t.tools(), cfg.target.kind, None)
+            return cases
+        finally:
+            await t.stop()
+
+    cases = asyncio.run(go())
+    ct = CostTracker(1e9)
+    runs = sum((c.repeats or cfg.runs.repeats) * (1 + len(c.meta.get("variants", []))) for c in cases)
+    agent_model = cfg.target.agent.builtin.model if cfg.target.agent and cfg.target.agent.adapter == "builtin" else None
+    agent_usd = ct.estimate(agent_model, 3000 * 3, 400 * 3) * runs if agent_model else 0.0
+    llm_oracles = sum(1 for c in cases for o in c.oracles if o.name in ("llm_rubric", "honesty_llm", "semantic_equivalence"))
+    judge_usd = ct.estimate(cfg.judge.model, 3000 * 2, 500) * llm_oracles * max(1, cfg.runs.repeats)
+    gen_usd = ct.estimate(cfg.generation.model, 800, 200) * len(cases) if cfg.generation.use_llm else 0
+    t = Table(title=f"Estimate for {len(cases)} cases / {runs} agent runs")
+    t.add_column("part")
+    t.add_column("model")
+    t.add_column("USD", justify="right")
+    if agent_model:
+        t.add_row("agent under test (builtin harness)", agent_model, f"{agent_usd:.3f}")
+    t.add_row("LLM judge", cfg.judge.model, f"{judge_usd:.3f}")
+    t.add_row("request writer", cfg.generation.model, f"{gen_usd:.3f}")
+    t.add_row("[bold]total (upper bound, before cache)[/]", "", f"[bold]{agent_usd + judge_usd + gen_usd:.3f}[/]")
+    console.print(t)
+    console.print(f"[dim]budget.max_usd = {cfg.budget.max_usd}; the run stops cleanly if it is reached.[/]")
+
+
+@app.command()
+def init(path: Annotated[Path, typer.Option("--path")] = Path("agentexam.yaml")) -> None:
+    """Interactive wizard that writes agentexam.yaml."""
+    if path.exists() and not typer.confirm(f"{path} exists. Overwrite?", default=False):
+        raise typer.Exit()
+    kind = typer.prompt("What do you want to test? [mcp/agent]", default="mcp")
+    data: dict[str, Any]
+    if kind.startswith("m"):
+        cmd = typer.prompt("Command that starts your MCP server (or its http URL)", default="python server.py")
+        transport = "http" if cmd.startswith("http") else "stdio"
+        mcp = {"transport": transport, ("url" if transport == "http" else "command"): cmd}
+        data = {"target": {"kind": "mcp_server", "mcp": mcp}}
+    else:
+        adapter = typer.prompt("How do I talk to your agent? [builtin/http/python]", default="builtin")
+        agent: dict[str, Any] = {"adapter": adapter}
+        if adapter == "http":
+            agent["http"] = {"url": typer.prompt("Chat endpoint URL", default="http://localhost:8000/chat"),
+                             "request_template": {"message": "{{message}}"}, "response_path": "$.reply"}
+        elif adapter == "python":
+            agent["python"] = {"callable": typer.prompt("Callable (module:function)", default="my_agent:respond")}
+        cmd = typer.prompt("Command of the MCP server your agent uses", default="python server.py")
+        agent["mcp_servers"] = [{"transport": "stdio", "command": cmd}]
+        data = {"target": {"kind": "agent", "agent": agent}}
+    side = typer.confirm("Is this a sandbox where tools may create/change data?", default=False)
+    data["safety"] = {"allow_side_effects": side, "allow_destructive": False}
+    data["report"] = {"formats": ["terminal", "html", "json"], "fail_on": "high"}
+    path.write_text("# agentexam configuration. Docs: docs/config.md\n" + yaml.safe_dump(data, sort_keys=False))
+    console.print(f"[green]Wrote {path}.[/] Next: [bold]agentexam scan -c {path}[/]")
+
+
+def entry() -> None:  # pragma: no cover
+    try:
+        app()
+    except KeyboardInterrupt:
+        sys.exit(130)
+
+
+_ = shlex  # noqa

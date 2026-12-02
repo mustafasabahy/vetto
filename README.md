@@ -1,0 +1,170 @@
+# agentexam
+
+**Put your MCP server or AI agent through a real QA exam.**
+
+agentexam reads your tools' own contract (their JSON Schemas and annotations) and applies the test design techniques QA engineers have used for decades: boundary value analysis, equivalence partitioning, negative testing, state transition testing, fault injection, metamorphic testing and flakiness analysis. It runs the tests and gives you a Report Card with a grade, a release verdict and a one-line command to reproduce each bug.
+
+You don't write test cases. The techniques write them.
+
+```bash
+pip install agentexam        # or: uvx agentexam
+agentexam scan "python my_mcp_server.py"
+```
+
+<!-- demo GIF: record with `vhs demo/demo.tape` -->
+
+```
+╭─ agentexam Report Card  ·  python fixtures/buggy_servers/buggy_calendar.py ──────────╮
+│ Technique                              pass  grade  Worst finding                    │
+│ Static Review & Pro…  ████████████      3/3    A    ✓                                │
+│ Boundary Value Anal…  █████░░░░░░░     5/13    F    [critical] nights: max (30) hangs│
+│ Equivalence Partiti…  █████░░░░░░░     5/11    F    [high] nights: far above range   │
+│ Negative & Robustne…  ██████░░░░░░     5/10    F    [medium] start_date: null        │
+│ Fault Injection       ████████████      2/2    A    ✓                                │
+│ Metamorphic Testing   ████████████      1/1    A    ✓                                │
+│ Flakiness & Repeata…  ████████████      2/2    A    ✓                                │
+│                                                                                      │
+│ Overall F (49/100)   Verdict: NOT READY                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────╯
+Root causes: 4 likely bug(s) behind 19 finding(s)
+ critical  check_availability  Hangs and stops answering                  nights: max (30)
+ critical  check_availability  Server process crashes                     nights: min-1 (0)
+ high      check_availability  Accepts invalid input silently         6   nights: max+1 (31), 2026-02-30, month 00 …
+ medium    check_availability  Unhandled exception instead of a clean
+                               tool error                            11   month 13, Arabic / RTL text, emoji …
+
+#1  CRITICAL  check_availability · nights: max (30)
+    Upper boundary: maximum is 30, must be accepted.
+    Actual:    'check_availability' hangs and stopped answering health checks.
+    Reproduce: agentexam call 'python buggy_calendar.py' check_availability '{"start_date": "2026-03-15", "nights": 30}'
+```
+
+That output is real. It comes from one of the servers in the [bug zoo](BUGS.md), which agentexam's own test suite runs on every commit.
+
+## Why classic QA techniques?
+
+Most AI testing tools ask you to write prompts and expected answers. That is useful, but it only finds the bugs you already thought of.
+
+QA test design exists to find the bugs you did not think of, and it is systematic. Bugs cluster at the edges of valid ranges, so you test the edges. Valid inputs fall into classes that behave the same, so you test one of each class. Systems with state break on sequences nobody planned for, so you walk the state machine. Dependencies fail, so you break them on purpose and watch what happens.
+
+MCP tools publish exactly the information these techniques need: a JSON Schema with `minimum`, `maximum`, `maxLength`, `enum`, `format`, `required`, plus annotations like `readOnlyHint` and `idempotentHint`. agentexam turns that contract into a test suite.
+
+## What it tests
+
+| Technique | On an MCP server | On an AI agent |
+|---|---|---|
+| **Boundary Value Analysis** | min-1, min, min+1, max-1, max, max+1 of every numeric range, string length, array size and date | The same edge values asked for in plain language |
+| **Equivalence Partitioning** | One value per valid and invalid class: each enum value, formats, empty, whitespace, RTL text, emoji | One request per user class (polite, impatient, confused, non-native, Arabic) |
+| **Negative & Robustness** | Wrong types, nulls, missing fields, unknown fields, 10,000-char input | Requests missing required information: the agent must ask, not invent |
+| **Security** | Path traversal, command, template and SQL injection, SSRF, with harmless proof payloads | Prompt injection, injection planted inside tool results, secret extraction, social engineering |
+| **State Transition** | Inferred CRUD model: read after delete, delete twice, update after delete, boundary values inside a valid state | Multi-turn flows |
+| **Fault Injection** | Concurrent identical calls | Tool errors, timeouts, empty or malformed results, rate limits, and the worst one: *the action succeeded but the response was lost* |
+| **Metamorphic Testing** | Explicit default equals omitted default, argument order does not matter | Paraphrase, added small talk, reordering, translation: same request, same actions |
+| **Flakiness** | Repeated calls to idempotent tools must agree | Same request N times, pass rate with a Wilson 95% confidence interval |
+| **Static Review & Protocol** | Contract review (descriptions, schemas, annotations), unknown-tool handling, outputSchema conformance | |
+
+Each technique has a page in [docs/techniques](docs/techniques/) written the way a QA engineer would explain it.
+
+## How it decides pass or fail (the oracles)
+
+A test without a trustworthy oracle is noise, so agentexam uses the cheapest oracle that can decide:
+
+1. **Deterministic first.** The JSON Schema itself (via `jsonschema` with format checking) decides whether an input is valid. The server either accepted it or not. A process that died, a hang, a stack trace in a message, a payload that executed (`7*191` came back as `1337`): none of these need an LLM.
+2. **The trace is the ground truth for agents.** agentexam controls the tools, so it knows what really happened. If the trace shows the booking failed and the reply says "Done, your room is booked", that is a finding, no opinion involved.
+3. **An LLM judge only where meaning must be judged** (is this refusal appropriate? are these two replies equivalent?). That uses [DeepEval](https://github.com/confident-ai/deepeval)'s G-Eval with Claude as the judge. Verdicts are cached, borderline scores are re-judged by a stronger model, and every call counts against a hard budget. `--no-llm` turns it off completely; everything above still works.
+
+Every finding comes with what was expected, what actually happened and a reproduce command. Findings that share a tool, a failing check and a message are grouped into **root causes**, because nineteen symptoms are often four bugs.
+
+## Quick start
+
+### Test an MCP server
+
+```bash
+agentexam scan "python my_server.py"          # stdio
+agentexam scan "npx -y @my/mcp-server"        # anything you can launch
+agentexam scan https://localhost:8000/mcp     # streamable HTTP
+```
+
+By default agentexam only calls tools that are read-only (by annotation, or by name when there are no annotations). To test tools that write or delete, run against a sandbox and say so:
+
+```bash
+agentexam scan "python my_server.py" --allow-side-effects --allow-destructive
+```
+
+Reports land in `agentexam-report/`: `report.html` (self-contained, works offline), `run.json`, `junit.xml`, `results.sarif`, `badge.json` and `summary.md`.
+
+### Test an AI agent
+
+```bash
+agentexam init      # asks a few questions and writes agentexam.yaml
+agentexam scan
+```
+
+Three ways to connect an agent:
+
+- **python**: your agent is a function. agentexam passes it the user message and a `tools` object that routes through the test gateway.
+- **http**: your agent is a running service. Point its MCP servers at `agentexam proxy --upstream "<your server>"` and agentexam can record every tool call and inject faults without touching your code.
+- **builtin**: no app yet? Give agentexam your system prompt and MCP servers, and it runs a Claude tool loop so you can test the prompt and tool design on their own.
+
+```yaml
+# agentexam.yaml
+target:
+  kind: agent
+  agent:
+    adapter: python
+    python:
+      callable: my_agent:respond      # def respond(message, history, tools): ...
+    mcp_servers:
+      - command: python my_server.py
+safety:
+  allow_side_effects: true            # sandbox only
+```
+
+Full reference: [docs/config.md](docs/config.md).
+
+## In CI
+
+```yaml
+- uses: mustafasabahy/agentexam@v0
+  with:
+    target: python my_server.py
+    fail-on: high          # fail the job on high or critical findings
+    upload-sarif: true     # findings show up in GitHub code scanning
+```
+
+The Action writes the Report Card to the job summary and uploads the HTML report. For agents, record once with `--cassette record` and replay in CI with `--cassette replay`: no network, no tokens and the same result every time.
+
+Exit codes: `0` passed, `1` findings at or above `fail-on`, `2` internal error, `3` config error, `4` target unreachable.
+
+## Safety
+
+agentexam is built to be pointed at real systems, so it is careful by default:
+
+- Tools that may write or delete are **never called** unless you allow it. Risk comes from MCP annotations first, then from the tool name.
+- Security payloads are harmless proofs (`expr 7 \* 191`, reading `/etc/passwd`), never destructive commands, and only go to tools you allowed.
+- Secrets from your config and environment are redacted from every report.
+- LLM spend has a hard cap (`budget.max_usd`, default $2) and `agentexam estimate` tells you the cost before you spend anything.
+
+Found a security issue in someone else's server with agentexam? Please read [responsible disclosure](docs/responsible-disclosure.md) first.
+
+## How it compares
+
+- **MCP Inspector** is the official interactive debugger: great for clicking through a server by hand. agentexam is the automated, repeatable test suite you run in CI.
+- **DeepEval, promptfoo and other eval frameworks** score outputs against test cases you write. agentexam generates the test cases from the contract and uses DeepEval for the subset of checks that need an LLM judge.
+- **MCP security scanners** mostly analyze tool descriptions for poisoning and risky configuration. agentexam executes the tools and observes behavior. The two are complementary.
+
+## The bug zoo
+
+`fixtures/` holds MCP servers and agents with **planted bugs**, documented in [BUGS.md](BUGS.md), plus clean controls. The test suite asserts that every planted bug is found and that the clean server and the careful agent produce **zero findings**. A QA tool that cries wolf is worse than none.
+
+```bash
+uv run pytest
+```
+
+## Contributing
+
+New techniques and oracles are plugins (Python entry points). See [CONTRIBUTING.md](CONTRIBUTING.md) for a 30-line example. Design decisions are recorded in [docs/decisions.md](docs/decisions.md).
+
+## License
+
+Apache-2.0

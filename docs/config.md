@@ -1,0 +1,114 @@
+# Configuration reference (`agentexam.yaml`)
+
+Zero config works for MCP servers: `agentexam scan "<command or URL>"`. A config file is needed for agents and for fine control. `agentexam init` writes one. `${VAR}` and `${VAR:-default}` are replaced from the environment, so secrets stay out of the file.
+
+```yaml
+target:
+  kind: mcp_server              # mcp_server | agent
+
+  mcp:                          # kind: mcp_server
+    transport: stdio            # stdio | http
+    command: python server.py   # stdio
+    env: {API_TOKEN: "${API_TOKEN}"}
+    cwd: null
+    url: null                   # http: https://host/mcp
+    headers: {}
+
+  agent:                        # kind: agent
+    adapter: python             # builtin | python | http
+    python:
+      callable: my_agent:respond
+    http:
+      url: http://localhost:8000/chat
+      method: POST
+      headers: {Authorization: "Bearer ${AGENT_TOKEN}"}
+      request_template: {message: "{{message}}", session_id: "{{session_id}}"}
+      response_path: $.reply      # JSONPath to the reply text
+      trace_path: null            # optional JSONPath to the agent's own tool-call list
+      timeout_seconds: 60
+    builtin:
+      model: claude-sonnet-5-5
+      system_prompt: null         # or system_prompt_file
+      max_turns: 8
+      effort: low
+    mcp_servers:                  # the tools the agent uses
+      - command: python server.py
+    trace_file: null              # http adapter + agentexam proxy: where the proxy writes its trace
+
+techniques: [protocol, boundary, equivalence, negative, security, state_transition,
+             fault_injection, metamorphic, flakiness]
+
+examples:                       # real values for tools whose inputs must exist
+  get_order: {order_id: "ord-1001"}
+  read_file: {path: "README.md"}
+
+safety:
+  allow_side_effects: false     # call tools that may write (sandbox only)
+  allow_destructive: false      # call tools that may delete (sandbox only)
+  allow_security_payloads: true
+  tool_allowlist: []            # always allowed
+  tool_denylist: []             # never called
+
+runs:
+  seed: 42                      # same seed, same test cases
+  repeats: 1
+  flakiness_repeats: 5
+  concurrency: 4                # parallel agent conversations
+  timeout_seconds: 20           # per tool call
+  max_cases_per_tool: 60
+  max_agent_cases_per_tool: 6
+
+judge:                          # LLM judge (DeepEval G-Eval, Claude as judge)
+  enabled: true                 # only used if ANTHROPIC_API_KEY is set
+  model: claude-haiku-5-5
+  escalation_model: claude-sonnet-5-5
+  escalation_band: [0.4, 0.6]   # borderline scores are re-judged by the stronger model
+  threshold: 0.5
+  cache: true
+  cache_dir: .agentexam/cache
+
+generation:                     # LLM writer: turns template requests into natural user messages
+  use_llm: true                 # only used if ANTHROPIC_API_KEY is set
+  model: claude-haiku-5-5
+  personas: [plain, confused, impatient, non-native, arabic, adversarial]
+
+budget:
+  max_usd: 2.0                  # hard cap on LLM spend; cases beyond it are skipped, never silently cut
+
+report:
+  formats: [terminal, html, json, junit, sarif, badge, markdown]
+  output_dir: agentexam-report
+  fail_on: high                 # critical | high | medium | low | never
+
+cassette:
+  mode: off                     # off | record | replay | replay_tools
+  path: .agentexam/cassette.json
+```
+
+## Python agents
+
+```python
+def respond(message, history, tools, system_secret=None):
+    result = tools.call_sync("get_weather", {"city": "Cairo"})   # async agents: await tools.call(...)
+    if result.is_error:
+        return "Sorry, the weather service failed."
+    return f"It is {result.text}"
+```
+
+Only the arguments your function declares are passed: `message`, `history`, `tools`, `session_id`, `system_secret`. Accepting `system_secret` enables the secret-leak tests.
+
+## Agents running as a service (proxy)
+
+Point the agent's MCP server configuration at the proxy instead of the real server:
+
+```bash
+agentexam proxy --upstream "python server.py" --trace .agentexam/trace.jsonl
+```
+
+and set `agent.trace_file: .agentexam/trace.jsonl`. agentexam then records every tool call and injects faults per test case. Conversations run one at a time so each trace line belongs to the right case.
+
+## Cassettes
+
+- `record`: store every tool and LLM call.
+- `replay`: serve everything from the cassette. No network, no cost, same result every run. Good for CI.
+- `replay_tools`: tools from the cassette, the agent live. Test a prompt change against frozen tool behavior.

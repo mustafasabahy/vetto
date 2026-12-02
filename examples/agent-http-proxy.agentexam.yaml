@@ -1,0 +1,17 @@
+# An agent that runs as a web service and connects to MCP servers itself.
+# 1) In your agent's MCP config, replace the server command with:
+#      agentexam proxy --upstream "python server.py" --trace .agentexam/trace.jsonl
+# 2) Start your agent, then: agentexam scan -c examples/agent-http-proxy.agentexam.yaml
+target:
+  kind: agent
+  agent:
+    adapter: http
+    http:
+      url: http://localhost:8000/chat
+      request_template: {message: "{{message}}", session_id: "{{session_id}}"}
+      response_path: $.reply
+    trace_file: .agentexam/trace.jsonl
+    mcp_servers:
+      - command: python server.py     # agentexam reads the tool list from here
+runs:
+  concurrency: 1

@@ -1,0 +1,274 @@
+"""A resilient MCP client connection.
+
+The SDK ``Client`` runs inside its own asyncio task (an "actor"). The test runner talks to it
+through a queue. This isolation matters for a testing tool: when the server under test crashes
+or hangs, its cancellation and cleanup stay inside the worker task, and the runner simply starts
+a fresh worker. Every outcome (success, isError, protocol error, timeout, dead process) becomes a
+``ToolCallRecord``; ``call`` never raises.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import os
+import tempfile
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+import anyio
+import mcp_types as types
+from mcp import Client, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+from agentexam.config import MCPTargetConfig
+from agentexam.core.models import ToolCallRecord, ToolSpec
+from agentexam.safety import classify
+
+
+class TargetUnreachable(Exception):
+    pass
+
+
+def content_text(result: types.CallToolResult) -> str:
+    parts: list[str] = []
+    for block in result.content or []:
+        text = getattr(block, "text", None)
+        parts.append(text if text is not None else f"[{getattr(block, 'type', 'content')}]")
+    return "\n".join(parts)
+
+
+def tool_to_spec(t: types.Tool) -> ToolSpec:
+    ann = t.annotations
+    spec = ToolSpec(
+        name=t.name,
+        description=t.description or "",
+        input_schema=dict(t.input_schema or {}),
+        output_schema=dict(t.output_schema) if getattr(t, "output_schema", None) else None,
+        read_only_hint=getattr(ann, "read_only_hint", None) if ann else None,
+        destructive_hint=getattr(ann, "destructive_hint", None) if ann else None,
+        idempotent_hint=getattr(ann, "idempotent_hint", None) if ann else None,
+        open_world_hint=getattr(ann, "open_world_hint", None) if ann else None,
+    )
+    spec.risk, spec.risk_reason = classify(spec)
+    return spec
+
+
+@dataclass
+class _Req:
+    op: str  # "call" | "list"
+    args: tuple[Any, ...] = ()
+    fut: asyncio.Future[Any] = field(default_factory=lambda: asyncio.get_running_loop().create_future())
+
+
+class MCPConnection:
+    def __init__(self, cfg: MCPTargetConfig, timeout: float = 20.0) -> None:
+        self.cfg = cfg
+        self.timeout = timeout
+        fd, self.stderr_path = tempfile.mkstemp(prefix="agentexam-stderr-", suffix=".log")
+        os.close(fd)
+        self.restarts = 0
+        self._worker: asyncio.Task[None] | None = None
+        self._queue: asyncio.Queue[_Req | None] | None = None
+        self._ready: asyncio.Future[None] | None = None
+        self._tools: list[ToolSpec] | None = None
+        self._raw_tools: list[types.Tool] = []
+
+    # ------------------------------------------------------------------ worker
+
+    def _transport(self) -> tuple[Any, Any]:
+        if self.cfg.transport == "stdio":
+            argv = self.cfg.argv()
+            env = {**os.environ, **self.cfg.env} if self.cfg.env else None
+            params = StdioServerParameters(command=argv[0], args=argv[1:], env=env, cwd=self.cfg.cwd)
+            errlog = open(self.stderr_path, "a", encoding="utf-8")  # noqa: SIM115
+            return stdio_client(params, errlog=errlog), errlog
+        assert self.cfg.url
+        if self.cfg.headers:
+            import httpx2  # type: ignore[import-not-found]
+            from mcp.client.streamable_http import streamable_http_client
+
+            http = httpx2.AsyncClient(headers=self.cfg.headers)
+            return streamable_http_client(self.cfg.url, http_client=http), http
+        return self.cfg.url, None
+
+    async def _run_worker(self, queue: asyncio.Queue[_Req | None], ready: asyncio.Future[None]) -> None:
+        resource = None
+        try:
+            transport, resource = self._transport()
+            async with Client(transport, read_timeout_seconds=self.timeout) as client:
+                # agentexam validates outputSchema itself, so a violation becomes a finding with the
+                # raw response attached instead of an exception that hides the response.
+                client.session.validate_tool_result = _skip_validation  # type: ignore[method-assign]
+                if not ready.done():
+                    ready.set_result(None)
+                async with anyio.create_task_group() as tg:
+                    while True:
+                        req = await queue.get()
+                        if req is None:
+                            tg.cancel_scope.cancel()
+                            break
+                        tg.start_soon(self._handle, client, req)
+        except BaseException as e:  # noqa: BLE001
+            if not ready.done():
+                ready.set_exception(TargetUnreachable(
+                    f"Could not connect to MCP server '{self.cfg.label()}': {_describe(e)}"
+                    + (f"\n{self.stderr_tail(12)}" if self.stderr_tail(1) else "")))
+        finally:
+            # fail anything still waiting
+            while not queue.empty():
+                req = queue.get_nowait()
+                if req is not None and not req.fut.done():
+                    req.fut.set_exception(ConnectionError("server connection closed"))
+            if resource is not None and hasattr(resource, "close"):
+                try:
+                    res = resource.close()
+                    if asyncio.iscoroutine(res):
+                        await res
+                except Exception:  # noqa: BLE001
+                    pass
+
+    async def _handle(self, client: Client, req: _Req) -> None:
+        try:
+            if req.op == "call":
+                name, arguments, limit = req.args
+                result = await client.call_tool(name, arguments, read_timeout_seconds=limit)
+            else:
+                cursor = req.args[0] if req.args else None
+                result = await client.list_tools(cursor=cursor, cache_mode="refresh")
+            if not req.fut.done():
+                req.fut.set_result(result)
+        except BaseException as e:  # noqa: BLE001
+            if not req.fut.done():
+                req.fut.set_exception(e if isinstance(e, Exception) else ConnectionError(_describe(e)))
+            if isinstance(e, (KeyboardInterrupt, SystemExit)):
+                raise
+
+    async def _submit(self, op: str, *args: Any, timeout: float) -> Any:
+        if self._worker is None or self._worker.done():
+            await self.connect()
+        assert self._queue is not None
+        req = _Req(op, args)
+        await self._queue.put(req)
+        return await asyncio.wait_for(asyncio.shield(req.fut), timeout)
+
+    # ------------------------------------------------------------------ lifecycle
+
+    async def connect(self) -> None:
+        self._queue = asyncio.Queue()
+        self._ready = asyncio.get_running_loop().create_future()
+        self._worker = asyncio.create_task(self._run_worker(self._queue, self._ready))
+        try:
+            await asyncio.wait_for(asyncio.shield(self._ready), max(self.timeout, 30))
+        except TimeoutError as e:
+            await self.close()
+            raise TargetUnreachable(f"MCP server '{self.cfg.label()}' did not complete the handshake in time.") from e
+        except TargetUnreachable:
+            await self.close()
+            raise
+
+    async def close(self) -> None:
+        worker, queue = self._worker, self._queue
+        self._worker = None
+        if worker is None:
+            return
+        if queue is not None and not worker.done():
+            queue.put_nowait(None)
+        try:
+            await asyncio.wait_for(asyncio.shield(worker), 5)
+        except (TimeoutError, Exception):  # noqa: BLE001
+            worker.cancel()
+            with contextlib.suppress(BaseException):
+                await asyncio.wait_for(worker, 5)
+
+    async def reconnect(self) -> None:
+        await self.close()
+        self.restarts += 1
+        await self.connect()
+
+    async def __aenter__(self) -> MCPConnection:
+        await self.connect()
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self.close()
+
+    # ---------------------------------------------------------------------- calls
+
+    async def list_tools(self) -> list[ToolSpec]:
+        if self._tools is not None:
+            return self._tools
+        tools: list[types.Tool] = []
+        cursor: str | None = None
+        for _ in range(50):
+            page = await self._submit("list", cursor, timeout=max(self.timeout, 30))
+            tools.extend(page.tools)
+            cursor = page.next_cursor
+            if not cursor:
+                break
+        self._raw_tools = tools
+        self._tools = [tool_to_spec(t) for t in tools]
+        return self._tools
+
+    @property
+    def raw_tools(self) -> list[types.Tool]:
+        return self._raw_tools
+
+    async def alive(self) -> bool:
+        """Health check: the worker is running and the server still answers tools/list."""
+        if self._worker is None or self._worker.done():
+            return False
+        try:
+            await self._submit("list", None, timeout=5)
+            return True
+        except BaseException:  # noqa: BLE001
+            return False
+
+    async def call(self, tool: str, arguments: dict[str, Any], timeout: float | None = None) -> tuple[ToolCallRecord, Any]:
+        rec = ToolCallRecord(tool=tool, arguments=arguments)
+        limit = timeout or self.timeout
+        t0 = time.perf_counter()
+        raw = None
+        try:
+            raw = await self._submit("call", tool, arguments, limit, timeout=limit + 1)
+            rec.is_error = bool(raw.is_error)
+            rec.result_text = content_text(raw)
+            rec.structured = raw.structured_content
+        except TimeoutError:
+            rec.timed_out = True
+            rec.protocol_error = f"no response within {limit:g}s"
+        except Exception as e:  # noqa: BLE001
+            code = getattr(e, "code", None)
+            err = getattr(e, "error", None)
+            if code is None and err is not None:
+                code = getattr(err, "code", None)
+            rec.protocol_error_code = code if isinstance(code, int) else None
+            rec.protocol_error = _describe(e)
+            if "timed out" in rec.protocol_error.lower() or "timeout" in rec.protocol_error.lower():
+                rec.timed_out = True
+        rec.latency_ms = (time.perf_counter() - t0) * 1000
+        return rec, raw
+
+    def stderr_tail(self, n: int = 40) -> str:
+        try:
+            with open(self.stderr_path, encoding="utf-8", errors="replace") as f:
+                return "".join(f.readlines()[-n:])
+        except OSError:
+            return ""
+
+
+async def _skip_validation(*_a: Any, **_k: Any) -> None:
+    return None
+
+
+def _describe(e: BaseException) -> str:
+    if isinstance(e, BaseExceptionGroup):
+        return "; ".join(_describe(x) for x in e.exceptions)
+    msg = str(e) or type(e).__name__
+    return msg if type(e).__name__ in msg else f"{type(e).__name__}: {msg}"
+
+
+def dumps_args(args: dict[str, Any]) -> str:
+    return json.dumps(args, ensure_ascii=False, default=str)

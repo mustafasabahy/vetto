@@ -1,0 +1,15 @@
+# Test a system prompt + tool set with agentexam's own Claude tool loop. Needs ANTHROPIC_API_KEY.
+# Check the cost first: agentexam estimate -c examples/agent-builtin.agentexam.yaml
+target:
+  kind: agent
+  agent:
+    adapter: builtin
+    builtin:
+      model: claude-sonnet-5-5
+      system_prompt_file: prompts/support_agent.md
+    mcp_servers:
+      - command: python server.py
+budget:
+  max_usd: 1.0
+cassette:
+  mode: record          # then use replay in CI

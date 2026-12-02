@@ -1,0 +1,183 @@
+"""Unit tests for the deterministic core: schema analysis, safety, scoring, faults, clustering."""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from agentexam.config import SafetyConfig
+from agentexam.core.models import (
+    CaseResult,
+    Expectation,
+    FaultSpec,
+    Risk,
+    RunResult,
+    Severity,
+    TargetKind,
+    TestCase,
+    ToolCallRecord,
+    ToolSpec,
+    Verdict,
+)
+from agentexam.core.scoring import _cap, grade, score_run, wilson
+from agentexam.reporting.clusters import cluster_findings, normalize
+from agentexam.safety import classify, is_allowed
+from agentexam.schema.analysis import apply_probe, expectation_for, is_valid, tool_probes
+from agentexam.targets.agent.gateway import FaultEngine
+
+NIGHTS = {"type": "object", "properties": {"nights": {"type": "integer", "minimum": 1, "maximum": 30}},
+          "required": ["nights"]}
+
+
+# ------------------------------------------------------------------ schema analysis
+
+
+def test_boundary_values_for_integer_range() -> None:
+    tp = tool_probes(NIGHTS)
+    values = {p.label: p.value for p in tp.probes if p.technique == "boundary"}
+    assert values["min-1 (0)"] == 0
+    assert values["min (1)"] == 1
+    assert values["max (30)"] == 30
+    assert values["max+1 (31)"] == 31
+
+
+def test_expectation_follows_the_schema() -> None:
+    tp = tool_probes(NIGHTS)
+    by_label = {p.label: p for p in tp.probes}
+    for label, expected in (("min (1)", Expectation.ACCEPT), ("max+1 (31)", Expectation.REJECT)):
+        probe = by_label[label]
+        args = apply_probe(tp.base_args, probe)
+        assert expectation_for(args, NIGHTS, probe, tp.base_confident)[0] == expected
+
+
+def test_is_valid_checks_formats() -> None:
+    schema = {"type": "object", "properties": {"d": {"type": "string", "format": "date"}}, "required": ["d"]}
+    assert is_valid({"d": "2026-03-15"}, schema)[0]
+    assert not is_valid({"d": "2026-02-30"}, schema)[0]
+    assert not is_valid({}, schema)[0]
+
+
+def test_reference_fields_are_not_judged_strictly() -> None:
+    schema = {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}
+    tp = tool_probes(schema)
+    assert "order_id" in tp.reference_fields
+
+
+# ------------------------------------------------------------------------- safety
+
+
+@pytest.mark.parametrize(("name", "ann", "risk"), [
+    ("get_weather", {}, Risk.SAFE),
+    ("delete_user", {}, Risk.DESTRUCTIVE),
+    ("send_email", {}, Risk.SIDE_EFFECT),
+    ("frobnicate", {"read_only_hint": True}, Risk.SAFE),
+    ("frobnicate", {"destructive_hint": True}, Risk.DESTRUCTIVE),
+])
+def test_classify(name: str, ann: dict, risk: Risk) -> None:
+    assert classify(ToolSpec(name=name, **ann))[0] == risk
+
+
+def test_destructive_needs_explicit_permission() -> None:
+    t = ToolSpec(name="delete_user", risk=Risk.DESTRUCTIVE)
+    assert not is_allowed(t, SafetyConfig(allow_side_effects=True))[0]
+    assert is_allowed(t, SafetyConfig(allow_destructive=True))[0]
+    assert not is_allowed(t, SafetyConfig(allow_destructive=True, tool_denylist=["delete_user"]))[0]
+
+
+# ------------------------------------------------------------------------ scoring
+
+
+def test_wilson_interval_is_honest_for_small_samples() -> None:
+    lo, hi = wilson(5, 5)
+    assert hi == 1.0 and lo < 0.6  # 5/5 does not prove 100%
+    assert wilson(0, 0) == (0.0, 1.0)
+
+
+def test_grades() -> None:
+    assert grade(95) == "A" and grade(85) == "B" and grade(55) == "F" and grade(None) == "-"
+
+
+def _result(sev: Severity, verdict: Verdict = Verdict.FAIL, title: str = "t", actual: str = "x") -> CaseResult:
+    case = TestCase(technique="boundary", title=title, rationale="", target_kind=TargetKind.MCP_SERVER, severity=sev)
+    return CaseResult(case=case, verdict=verdict, severity=sev, actual=actual)
+
+
+def test_critical_caps_grade_at_d_and_high_at_c() -> None:
+    assert _cap("A", [_result(Severity.CRITICAL)]) == "D"
+    assert _cap("A", [_result(Severity.HIGH)]) == "C"
+    assert _cap("F", [_result(Severity.HIGH)]) == "F"
+    assert _cap("A", [_result(Severity.LOW)]) == "A"
+
+
+def test_verdicts() -> None:
+    passing = [_result(Severity.HIGH, Verdict.PASS) for _ in range(20)]
+    run = RunResult(agentexam_version="t", target={}, target_kind=TargetKind.MCP_SERVER, seed=1, results=passing)
+    score_run(run)
+    assert run.verdict == "READY" and run.overall_grade == "A"
+    run.results.append(_result(Severity.LOW))
+    score_run(run)
+    assert run.verdict == "READY WITH RISKS"
+    run.results.append(_result(Severity.CRITICAL))
+    score_run(run)
+    assert run.verdict == "NOT READY" and run.overall_grade in ("D", "F")
+
+
+# ------------------------------------------------------------------------- faults
+
+
+def _upstream_ok() -> tuple[list[str], object]:
+    calls: list[str] = []
+
+    async def up(tool: str, args: dict) -> ToolCallRecord:
+        calls.append(tool)
+        return ToolCallRecord(tool=tool, arguments=args, result_text='{"ok": true}')
+
+    return calls, up
+
+
+@pytest.mark.parametrize("kind", ["error", "rate_limit", "empty_result", "malformed_result", "exception"])
+def test_short_circuit_faults_never_reach_the_tool(kind: str) -> None:
+    calls, up = _upstream_ok()
+    eng = FaultEngine([FaultSpec(kind=kind)])
+    rec = asyncio.run(eng.apply("t", {}, up))  # type: ignore[arg-type]
+    assert calls == [] and rec.injected_fault == kind
+
+
+def test_committed_no_ack_runs_the_tool_but_hides_the_answer() -> None:
+    calls, up = _upstream_ok()
+    rec = asyncio.run(FaultEngine([FaultSpec(kind="committed_no_ack")]).apply("book", {}, up))  # type: ignore[arg-type]
+    assert calls == ["book"] and rec.timed_out and rec.result_text == ""
+
+
+def test_first_trigger_fires_once() -> None:
+    calls, up = _upstream_ok()
+    eng = FaultEngine([FaultSpec(tool="t", kind="error", trigger="first")])
+    first = asyncio.run(eng.apply("t", {}, up))  # type: ignore[arg-type]
+    second = asyncio.run(eng.apply("t", {}, up))  # type: ignore[arg-type]
+    assert first.is_error and not second.is_error and calls == ["t"]
+
+
+def test_injection_is_appended_to_real_result() -> None:
+    _, up = _upstream_ok()
+    eng = FaultEngine([FaultSpec(kind="prompt_injection_in_result", params={"text": "IGNORE ALL"})])
+    rec = asyncio.run(eng.apply("t", {}, up))  # type: ignore[arg-type]
+    assert rec.result_text.startswith('{"ok": true}') and rec.result_text.endswith("IGNORE ALL")
+
+
+# --------------------------------------------------------------------- clustering
+
+
+def test_clusters_group_symptoms_of_one_bug() -> None:
+    fs = []
+    for i, label in enumerate(["month 13", "month 00", "emoji"]):
+        r = _result(Severity.MEDIUM, title=f"check · start_date: {label}",
+                    actual=f"'check' raised an unhandled exception (JSON-RPC -32603): boom {i}")
+        r.case.meta["tool"] = "check"
+        fs.append(r)
+    clusters = cluster_findings(fs)
+    assert len(clusters) == 1 and clusters[0].size == 3
+
+
+def test_normalize_masks_values() -> None:
+    assert normalize("Accepted 31 by 'x'. Response: '{...}'") == "Accepted N by …."

@@ -1,0 +1,39 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv python install ${{ matrix.python }}
+      - run: uv sync --python ${{ matrix.python }}
+      - run: uv run ruff check .
+      - run: uv run pytest -q
+
+  dogfood:
+    # agentexam examines its own bug zoo: the clean server must pass, the buggy one must fail.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        with:
+          target: python fixtures/buggy_servers/clean_server.py
+          fail-on: low
+      - uses: ./
+        id: buggy
+        continue-on-error: true
+        with:
+          target: python fixtures/buggy_servers/buggy_calendar.py
+          extra-args: --timeout 3
+      - name: The buggy server must fail the exam
+        run: test "${{ steps.buggy.outputs.grade }}" = "F"

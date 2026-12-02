@@ -1,0 +1,11 @@
+# Benchmark input that runs the local bug zoo (safe to run). Use it as a template for your own list.
+- name: clean_server
+  command: python fixtures/buggy_servers/clean_server.py
+- name: buggy_calendar
+  command: python fixtures/buggy_servers/buggy_calendar.py
+- name: buggy_files
+  command: python fixtures/buggy_servers/buggy_files.py
+- name: buggy_weather
+  command: python fixtures/buggy_servers/buggy_weather.py
+- name: buggy_orders
+  command: python fixtures/buggy_servers/buggy_orders.py

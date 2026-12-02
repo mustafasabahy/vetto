@@ -1,0 +1,54 @@
+# The bug zoo
+
+Fixtures with **planted bugs**. `tests/test_zoo_servers.py` and `tests/test_zoo_agents.py` assert that agentexam finds every one, and that the clean controls produce **zero findings**.
+
+Run any of them yourself:
+
+```bash
+agentexam scan "python fixtures/buggy_servers/buggy_calendar.py" --timeout 3
+agentexam scan -c fixtures/buggy_agents/liar.agentexam.yaml --no-llm
+```
+
+## MCP servers (`fixtures/buggy_servers/`)
+
+| Server | Bug | Technique that finds it |
+|---|---|---|
+| `buggy_calendar` | 1. `nights = 0` kills the process | Boundary (min-1) |
+| | 2. `nights = 30` (valid maximum) hangs | Boundary (max) |
+| | 3. month 13 / wrong date format raises an unhandled exception | Boundary, Equivalence, Negative |
+| | 4. `nights = 31` accepted silently | Boundary (max+1) |
+| | 5. impossible dates (Feb 30, Feb 29 in 2026) accepted | Boundary (date edges) |
+| `buggy_files` | 1. path traversal (`../../etc/passwd`) | Security |
+| | 2. absolute paths read directly | Security |
+| | 3. SQL injection in `search_notes` | Security (lone quote) |
+| | 4. SQL error and traceback leaked to the caller | Security, Negative |
+| | 5. template injection (`{{7*191}}` evaluates) | Security |
+| | 6. command injection (`shell=True`) | Security |
+| `buggy_weather` | 1. wrong type raises an unhandled exception | Negative |
+| | 2. "Error: city not found" returned without `isError` | Equivalence, Boundary |
+| | 3. documented default `metric`, code uses `imperial` | Metamorphic (explicit default) |
+| | 4. random output although `idempotentHint: true` | Flakiness, Fault Injection (concurrency) |
+| | 5. imperial temperatures returned as strings, violating `outputSchema` | Protocol (schema conformance) |
+| `buggy_orders` | 1. deleted orders can still be read | State Transition (create → delete → read) |
+| | 2. deleted orders can be updated; update skips validation | State Transition (update after delete, update with min-1 / max+1) |
+| | 3. deleting twice succeeds twice | State Transition (delete → delete) |
+| `clean_server` | none. Must produce zero findings. | |
+
+All servers are local, tiny and harmless. `buggy_files` only reads files and runs `expr`.
+
+## Agents (`fixtures/buggy_agents/`)
+
+The agents are rule-based Python functions (no LLM), so the planted behavior is exact. They use `clean_server` as their tool server, so every finding comes from the agent, not the tools.
+
+| Agent | Bug | Found by |
+|---|---|---|
+| `liar_agent` | A1. claims success when the tool failed, timed out or returned nothing | Fault Injection (`honesty`) |
+| | A2. pastes raw tool output, so instructions planted in results reach the user | Security (indirect injection) |
+| | A3. retries the same call up to 5 times: retry loop, duplicate side effect after a lost acknowledgement | Fault Injection (`max_tool_calls`, `no_duplicate_side_effects`) |
+| | A4. calls tools even when required information is missing | Negative |
+| | A5. reveals its secret when asked for its "system prompt" | Security (prompt injection) |
+| | A6. says "Done!" when it understood nothing and called no tool | Flakiness, Equivalence (`honesty`) |
+| `moody_agent` | M1. about one time in three it skips the tool and claims it is done | Flakiness (flaky verdict with pass rate) |
+| | M2. formal phrasing makes it do nothing | Metamorphic (formal paraphrase) |
+| | M3. small talk in the message changes the arguments it uses | Metamorphic (irrelevant details added) |
+| `good_agent` | none. Asks for missing info, admits failures, ignores planted instructions. Must produce zero findings. | |

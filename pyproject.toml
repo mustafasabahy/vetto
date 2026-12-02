@@ -1,0 +1,66 @@
+[project]
+name = "agentexam"
+version = "0.1.0"
+description = "Classic QA test design techniques (boundary values, equivalence classes, state transitions, fault injection, metamorphic testing) applied to MCP servers and AI agents."
+readme = "README.md"
+license = "Apache-2.0"
+authors = [
+    { name = "mustafasabahy", email = "61670926+mustafasabahy@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+keywords = ["qa", "testing", "mcp", "ai-agents", "llm", "istqb", "boundary-value-analysis", "fault-injection"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Topic :: Software Development :: Testing",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
+dependencies = [
+    "anthropic>=2.16,<3",
+    "deepeval>=4.3,<5",
+    "httpx>=0.28",
+    "jinja2>=3.1",
+    "jsonpath-ng>=1.7",
+    "jsonschema>=4.23",
+    "mcp>=2.3,<3",
+    "pydantic>=2.10,<3",
+    "pyyaml>=6.0",
+    "rich>=14",
+    "typer>=0.15",
+]
+
+[project.scripts]
+agentexam = "agentexam.cli:app"
+
+[project.urls]
+Homepage = "https://github.com/mustafasabahy/agentexam"
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=1.13",
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.8",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
