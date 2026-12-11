@@ -5,7 +5,7 @@ description = "Classic QA test design techniques (boundary values, equivalence c
 readme = "README.md"
 license = "Apache-2.0"
 authors = [
-    { name = "mustafasabahy", email = "61670926+mustafasabahy@users.noreply.github.com" }
+    { name = "Mustafa Youssef", email = "61670926+mustafasabahy@users.noreply.github.com" }
 ]
 requires-python = ">=3.12"
 keywords = ["qa", "testing", "mcp", "ai-agents", "llm", "istqb", "boundary-value-analysis", "fault-injection"]
