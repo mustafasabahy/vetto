@@ -7,9 +7,11 @@ vetto reads your tools' own contract (their JSON Schemas and annotations) and ap
 You don't write test cases. The techniques write them.
 
 ```bash
-pip install vetto        # or: uvx vetto
+uv tool install git+https://github.com/mustafasabahy/vetto
 vetto scan "python my_mcp_server.py"
 ```
+
+To run it once without installing: `uvx --from git+https://github.com/mustafasabahy/vetto vetto scan "python my_mcp_server.py"`. A PyPI release is coming. Until then, `pip install vetto` will not work.
 
 <!-- demo GIF: record with `vhs demo/demo.tape` -->
 

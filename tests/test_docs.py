@@ -1,0 +1,15 @@
+"""Checks that the docs only tell users to run commands that work today."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+README = Path(__file__).resolve().parent.parent / "README.md"
+
+
+def test_readme_install_command_works_before_pypi_release() -> None:
+    text = README.read_text(encoding="utf-8")
+    assert "uv tool install git+https://github.com/mustafasabahy/vetto" in text
+    for line in text.splitlines():
+        if "pip install vetto" in line:
+            assert "will not work" in line, f"README advertises a PyPI install that does not exist yet: {line}"
