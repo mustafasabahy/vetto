@@ -1,0 +1,21 @@
+name: Feature request
+description: A new technique, oracle, report format or option.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to test that vetto cannot test today?
+      description: Describe the bug class or the situation, ideally with a small example.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Which technique or oracle could find it, and how it decides pass or fail.
+  - type: textarea
+    id: false-positives
+    attributes:
+      label: Could it cause false positives?
+      description: When could the check fire on a correct server or agent?

@@ -29,3 +29,15 @@ def test_changelog_has_unreleased_section_and_current_version() -> None:
 def test_readme_links_to_security_policy() -> None:
     assert (README.parent / "SECURITY.md").is_file()
     assert "(SECURITY.md)" in README.read_text(encoding="utf-8")
+
+
+def test_issue_templates_are_valid_yaml_forms() -> None:
+    import yaml
+
+    folder = README.parent / ".github" / "ISSUE_TEMPLATE"
+    for name in ("bug_report.yml", "feature_request.yml"):
+        form = yaml.safe_load((folder / name).read_text(encoding="utf-8"))
+        assert form["name"] and form["description"], name
+        ids = [item["id"] for item in form["body"] if "id" in item]
+        assert len(ids) == len(set(ids)), f"{name} has duplicate field ids"
+    assert yaml.safe_load((folder / "config.yml").read_text(encoding="utf-8"))["blank_issues_enabled"] is False

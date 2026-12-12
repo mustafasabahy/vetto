@@ -1,0 +1,47 @@
+name: Bug report
+description: vetto crashed, reported a wrong finding, or missed a bug it should find.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Found a security issue in vetto itself? Do not open an issue. See SECURITY.md.
+        Found a bug in someone else's server with vetto? Report it to that project, not here.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of bug?
+      options:
+        - False positive (vetto reported a finding that is not a bug)
+        - False negative (vetto missed a real bug)
+        - Crash or error in vetto
+        - Wrong or unclear report
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: vetto version
+      description: Output of `vetto --version`, or the commit you installed from.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: The command you ran, your vetto.yaml if any, and the `vetto call ...` line from the report.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected and what happened
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Python version, and the target (MCP server or agent, stdio or HTTP).
