@@ -10,6 +10,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `vetto --version` reads the version from the installed package metadata, and has tests.
 - CHANGELOG.md.
+- SECURITY.md: how to report a vulnerability in vetto itself.
 
 ### Changed
 

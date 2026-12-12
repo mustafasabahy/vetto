@@ -24,3 +24,8 @@ def test_changelog_has_unreleased_section_and_current_version() -> None:
     text = CHANGELOG.read_text(encoding="utf-8")
     assert "## [Unreleased]" in text
     assert f"## [{version('vetto')}]" in text, "CHANGELOG.md has no entry for the package version"
+
+
+def test_readme_links_to_security_policy() -> None:
+    assert (README.parent / "SECURITY.md").is_file()
+    assert "(SECURITY.md)" in README.read_text(encoding="utf-8")

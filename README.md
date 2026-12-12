@@ -148,6 +148,7 @@ vetto is built to be pointed at real systems, so it is careful by default:
 - LLM spend has a hard cap (`budget.max_usd`, default $2) and `vetto estimate` tells you the cost before you spend anything.
 
 Found a security issue in someone else's server with vetto? Please read [responsible disclosure](docs/responsible-disclosure.md) first.
+Found a security issue in vetto itself? See [SECURITY.md](SECURITY.md).
 
 ## How it compares
 
