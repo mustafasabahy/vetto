@@ -1,0 +1,35 @@
+# Changelog
+
+All notable changes to vetto are listed here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- `vetto --version` reads the version from the installed package metadata, and has tests.
+- CHANGELOG.md.
+
+### Changed
+
+- README: install from GitHub with `uv tool install` until the PyPI release.
+
+## [0.1.0] - 2026-12-02
+
+First version.
+
+### Added
+
+- `vetto scan`, `plan`, `run`, `report` and `call` commands for MCP servers (stdio and HTTP) and AI agents.
+- Test design techniques: boundary value analysis, equivalence partitioning, negative and robustness,
+  security, state transition, fault injection, metamorphic testing, flakiness, consistency,
+  static review and protocol checks.
+- Deterministic oracles first, with an optional LLM judge that can be turned off with `--no-llm`.
+- Reports: terminal, HTML, JSON, JUnit, SARIF, badge and Markdown, plus a Report Card grade.
+- Cassettes to record agent runs once and replay them in CI without network or tokens.
+- A GitHub Action with `fail-on` and SARIF upload.
+- A bug zoo of servers and agents with planted bugs, documented in BUGS.md, and clean controls.
+
+[Unreleased]: https://github.com/mustafasabahy/vetto/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/mustafasabahy/vetto/commits/main

@@ -13,3 +13,14 @@ def test_readme_install_command_works_before_pypi_release() -> None:
     for line in text.splitlines():
         if "pip install vetto" in line:
             assert "will not work" in line, f"README advertises a PyPI install that does not exist yet: {line}"
+
+
+CHANGELOG = README.parent / "CHANGELOG.md"
+
+
+def test_changelog_has_unreleased_section_and_current_version() -> None:
+    from importlib.metadata import version
+
+    text = CHANGELOG.read_text(encoding="utf-8")
+    assert "## [Unreleased]" in text
+    assert f"## [{version('vetto')}]" in text, "CHANGELOG.md has no entry for the package version"
