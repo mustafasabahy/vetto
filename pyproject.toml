@@ -45,6 +45,7 @@ dev = [
     "mypy>=1.13",
     "pytest>=8",
     "pytest-asyncio>=0.24",
+    "pytest-cov>=7.1.0",
     "ruff>=0.8",
 ]
 
@@ -52,6 +53,14 @@ dev = [
 asyncio_mode = "auto"
 testpaths = ["tests"]
 asyncio_default_fixture_loop_scope = "function"
+
+[tool.coverage.run]
+source = ["vetto"]
+branch = true
+
+[tool.coverage.report]
+skip_empty = true
+show_missing = false
 
 [tool.ruff]
 line-length = 110

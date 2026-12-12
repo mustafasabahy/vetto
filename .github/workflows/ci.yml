@@ -18,7 +18,7 @@ jobs:
       - run: uv python install ${{ matrix.python }}
       - run: uv sync --python ${{ matrix.python }}
       - run: uv run ruff check .
-      - run: uv run pytest -q
+      - run: uv run pytest -q --cov --cov-report=term
 
   dogfood:
     # vetto examines its own bug zoo: the clean server must pass, the buggy one must fail.

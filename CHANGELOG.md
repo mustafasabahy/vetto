@@ -12,6 +12,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - CHANGELOG.md.
 - SECURITY.md: how to report a vulnerability in vetto itself.
 - Issue templates for bug reports and feature requests, and a pull request template.
+- CI measures test coverage with pytest-cov and prints the summary.
 
 ### Changed
 

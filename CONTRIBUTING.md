@@ -9,6 +9,7 @@ git clone https://github.com/mustafasabahy/vetto && cd vetto
 uv sync
 uv run pytest          # about a minute, no network, no API key
 uv run ruff check .
+uv run pytest --cov   # same as above, with a coverage summary
 ```
 
 ## Adding a technique

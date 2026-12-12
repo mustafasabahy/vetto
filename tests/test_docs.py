@@ -41,3 +41,11 @@ def test_issue_templates_are_valid_yaml_forms() -> None:
         ids = [item["id"] for item in form["body"] if "id" in item]
         assert len(ids) == len(set(ids)), f"{name} has duplicate field ids"
     assert yaml.safe_load((folder / "config.yml").read_text(encoding="utf-8"))["blank_issues_enabled"] is False
+
+
+def test_ci_reports_coverage() -> None:
+    import yaml
+
+    ci = yaml.safe_load((README.parent / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    commands = [step.get("run", "") for step in ci["jobs"]["test"]["steps"]]
+    assert any("pytest" in c and "--cov" in c for c in commands), "CI no longer measures coverage"
