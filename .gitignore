@@ -10,3 +10,4 @@ dist/
 .mypy_cache/
 .DS_Store
 fixtures/buggy_servers/_files/*.db
+.coverage
