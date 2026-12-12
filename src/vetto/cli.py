@@ -41,7 +41,10 @@ def _version(v: bool) -> None:
 
 
 @app.callback()
-def main(version: Annotated[bool, typer.Option("--version", callback=_version, is_eager=True)] = False) -> None:
+def main(
+    version: Annotated[bool, typer.Option("--version", callback=_version, is_eager=True,
+                                          help="Print the vetto version and exit")] = False,
+) -> None:
     pass
 
 
