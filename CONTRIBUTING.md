@@ -10,6 +10,7 @@ uv sync
 uv run pytest          # about a minute, no network, no API key
 uv run ruff check .
 uv run pytest --cov   # same as above, with a coverage summary
+uv run mypy src/       # type check, also runs in CI
 ```
 
 ## Adding a technique

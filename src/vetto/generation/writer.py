@@ -52,8 +52,8 @@ class LLMWriter:
             self.client = anthropic.AsyncAnthropic()
         return self.client
 
-    async def _ask(self, items: list[dict[str, str]]) -> list[str] | None:
-        req = {"model": self.model, "max_tokens": 4096, "system": INSTRUCTIONS,
+    async def _ask(self, items: list[dict[str, Any]]) -> list[str] | None:
+        req: dict[str, Any] = {"model": self.model, "max_tokens": 4096, "system": INSTRUCTIONS,
                "messages": [{"role": "user", "content": json.dumps(items, ensure_ascii=False)}]}
         if self.cassette is not None and self.cassette.replaying_llm:
             hit = self.cassette.get_llm(req)
@@ -74,7 +74,7 @@ class LLMWriter:
         return [str(t) for t in texts]
 
     async def rewrite_cases(self, cases: list[TestCase], progress: Callable[[str, int, int], None]) -> list[TestCase]:
-        jobs: list[tuple[TestCase, str, int, dict[str, str]]] = []  # case, where, index, item
+        jobs: list[tuple[TestCase, str, int, dict[str, Any]]] = []  # case, where, index, item
         for c in cases:
             values = _values(c.meta.get("args", {}))
             if c.conversation and c.meta.get("rewrite", True):

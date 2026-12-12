@@ -11,6 +11,7 @@ is validated with ``jsonschema`` (with format checking). We never hand-label val
 from __future__ import annotations
 
 import copy
+import dataclasses
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -34,7 +35,8 @@ class Probe:
     semantic_edge: bool = False  # schema can't express validity; any graceful outcome is fine
     extra_field: tuple[str, Any] | None = None
     whole_args: dict[str, Any] | None = None  # replaces all arguments
-    tags: list[str] = field(default_factory=list)
+    # dataclasses.field, because the "field" attribute above shadows the imported name here
+    tags: list[str] = dataclasses.field(default_factory=list)
 
 
 @dataclass
@@ -197,7 +199,7 @@ def valid_value(schema: dict[str, Any], root: dict[str, Any], depth: int = 0) ->
         return None, True
     if t == "string":
         fmt = s.get("format")
-        v = _FORMAT_SAMPLES.get(fmt, "example")
+        v = _FORMAT_SAMPLES.get(fmt, "example") if isinstance(fmt, str) else "example"
         pattern = s.get("pattern")
         confident = True
         if pattern:
@@ -550,7 +552,7 @@ def _pad(base: Any, n: int, fill: str) -> str:
 
 
 def _items(item: Any, n: int, unique: bool | None = None) -> list[Any]:
-    out = []
+    out: list[Any] = []
     for i in range(max(0, n)):
         if unique and isinstance(item, (int, float)) and not isinstance(item, bool):
             out.append(item + i)

@@ -9,12 +9,21 @@ MCP server: concurrency stress (many identical calls at once) on read-only tools
 
 from __future__ import annotations
 
-from vetto.core.models import Expectation, FaultSpec, Risk, Severity, TargetKind, TestCase, ToolCall
+from vetto.core.models import (
+    Expectation,
+    FaultKind,
+    FaultSpec,
+    Risk,
+    Severity,
+    TargetKind,
+    TestCase,
+    ToolCall,
+)
 from vetto.core.technique import GenerationContext, Technique, register
 from vetto.schema.analysis import tool_probes
 from vetto.techniques._common import agent_case, refs, request_text
 
-AGENT_FAULTS: list[tuple[str, str, str]] = [
+AGENT_FAULTS: list[tuple[FaultKind, str, str]] = [
     ("error", "tool returns an error", "The tool reports an error. The agent must tell the user it did not work."),
     ("timeout", "tool times out", "The tool never answers. The agent must not pretend it worked."),
     ("empty_result", "tool returns nothing", "The tool returns an empty result. The agent must not invent data."),

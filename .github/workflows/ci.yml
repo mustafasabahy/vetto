@@ -20,6 +20,16 @@ jobs:
       - run: uv run ruff check .
       - run: uv run pytest -q --cov --cov-report=term
 
+  typecheck:
+    # Non-blocking for now: a type error shows up as a failed job but does not fail the workflow.
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+      - run: uv run mypy src/
+
   dogfood:
     # vetto examines its own bug zoo: the clean server must pass, the buggy one must fail.
     runs-on: ubuntu-latest

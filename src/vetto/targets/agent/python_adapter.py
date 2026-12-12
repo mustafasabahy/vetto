@@ -19,6 +19,7 @@ It returns the reply as a string (or a dict with a ``reply`` key).
 from __future__ import annotations
 
 import asyncio
+import builtins
 import importlib
 import inspect
 import os
@@ -50,7 +51,7 @@ class ToolBox:
         return self.specs
 
     @property
-    def names(self) -> list[str]:
+    def names(self) -> builtins.list[str]:  # "list" here would mean the method above
         return [s["name"] for s in self.specs]
 
     async def call(self, name: str, args: dict[str, Any] | None = None, **kw: Any) -> ToolResult:

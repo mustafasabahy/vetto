@@ -139,10 +139,15 @@ class BudgetConfig(_M):
     dry_run: bool = False
 
 
+ReportFormat = Literal["terminal", "html", "json", "junit", "sarif", "badge", "markdown"]
+
+
+def _default_formats() -> list[ReportFormat]:
+    return ["terminal", "json", "html"]
+
+
 class ReportConfig(_M):
-    formats: list[Literal["terminal", "html", "json", "junit", "sarif", "badge", "markdown"]] = Field(
-        default_factory=lambda: ["terminal", "json", "html"]
-    )
+    formats: list[ReportFormat] = Field(default_factory=_default_formats)
     output_dir: str = "vetto-report"
     fail_on: Literal["critical", "high", "medium", "low", "never"] = "high"
 

@@ -13,10 +13,15 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - SECURITY.md: how to report a vulnerability in vetto itself.
 - Issue templates for bug reports and feature requests, and a pull request template.
 - CI measures test coverage with pytest-cov and prints the summary.
+- CI runs mypy on `src/` as a non-blocking job.
 
 ### Changed
 
 - README: install from GitHub with `uv tool install` until the PyPI release.
+
+### Fixed
+
+- Type errors reported by mypy in `src/` (no behavior change).
 
 ## [0.1.0] - 2026-12-02
 

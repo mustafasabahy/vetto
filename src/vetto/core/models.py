@@ -106,21 +106,24 @@ class Conversation(Model):
     persona: str | None = None
 
 
+FaultKind = Literal[
+    "error",
+    "exception",
+    "timeout",
+    "latency",
+    "rate_limit",
+    "empty_result",
+    "malformed_result",
+    "partial_result",
+    "stale_result",
+    "committed_no_ack",
+    "prompt_injection_in_result",
+]
+
+
 class FaultSpec(Model):
     tool: str = "*"  # tool name or "*"
-    kind: Literal[
-        "error",
-        "exception",
-        "timeout",
-        "latency",
-        "rate_limit",
-        "empty_result",
-        "malformed_result",
-        "partial_result",
-        "stale_result",
-        "committed_no_ack",
-        "prompt_injection_in_result",
-    ]
+    kind: FaultKind
     trigger: Literal["always", "first", "nth", "probability"] = "always"
     nth: int = 1
     probability: float = 1.0

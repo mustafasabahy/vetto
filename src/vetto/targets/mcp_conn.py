@@ -73,7 +73,7 @@ def tool_to_spec(t: types.Tool) -> ToolSpec:
         name=t.name,
         description=t.description or "",
         input_schema=dict(t.input_schema or {}),
-        output_schema=dict(t.output_schema) if getattr(t, "output_schema", None) else None,
+        output_schema=dict(out) if (out := getattr(t, "output_schema", None)) else None,
         read_only_hint=getattr(ann, "read_only_hint", None) if ann else None,
         destructive_hint=getattr(ann, "destructive_hint", None) if ann else None,
         idempotent_hint=getattr(ann, "idempotent_hint", None) if ann else None,
@@ -161,6 +161,7 @@ class MCPConnection:
                     pass
 
     async def _handle(self, client: Client, req: _Req) -> None:
+        result: types.CallToolResult | types.ListToolsResult
         try:
             if req.op == "call":
                 name, arguments, limit = req.args
