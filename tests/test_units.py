@@ -241,3 +241,28 @@ def test_clean_protocol_error_is_medium_raw_crash_is_high() -> None:
                          protocol_error_code=-32603)
     assert asyncio.run(NoUnhandledException().evaluate(case, _obs(clean), {}, ctx)).severity == Severity.MEDIUM
     assert asyncio.run(NoUnhandledException().evaluate(case, _obs(raw), {}, ctx)).severity == Severity.HIGH
+
+
+def test_vocabulary_drift_flags_two_spellings_of_one_item():
+    from vetto.techniques.vocabulary import vocabulary_drift
+
+    schema = {"type": "object", "properties": {"services": {"type": "array", "items": {"type": "object", "properties": {
+        "host": {"type": "string", "enum": ["appservice", "containerapp", "function", "aks"]},
+        "deps": {"type": "array", "items": {"type": "object", "properties": {
+            "serviceType": {"type": "string", "enum": ["appservice", "containerapp", "functionapp", "aks", "keyvault"]},
+        }}},
+    }}}}}
+    issues = vocabulary_drift(schema)
+    assert len(issues) == 1
+    assert "'function'" in issues[0] and "'functionapp'" in issues[0]
+
+
+def test_vocabulary_drift_ignores_unrelated_or_consistent_enums():
+    from vetto.techniques.vocabulary import vocabulary_drift
+
+    assert vocabulary_drift({"type": "object", "properties": {
+        "a": {"enum": ["read", "write", "admin"]}, "b": {"enum": ["read", "write", "readonly"]}}}) == []
+    assert vocabulary_drift({"type": "object", "properties": {
+        "a": {"enum": ["low", "high"]}, "b": {"enum": ["low", "medium"]}}}) == []
+    assert vocabulary_drift({"type": "object", "properties": {
+        "a": {"enum": ["png", "jpeg"]}, "b": {"enum": ["png", "jpeg", "webp"]}}}) == []

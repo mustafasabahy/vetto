@@ -8,4 +8,5 @@ from vetto.techniques import (  # noqa: F401
     protocol,
     security,
     state_transition,
+    vocabulary,
 )
