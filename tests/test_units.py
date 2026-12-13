@@ -467,3 +467,22 @@ def test_example_problems_flags_unknown_tools_and_schema_mismatches() -> None:
     notes = example_problems({"get_page": {"page": 0}, "nope": {}}, tools)
     assert any("'get_page'" in n and "does not match" in n for n in notes)
     assert any("'nope'" in n for n in notes)
+
+
+def test_sql_fields_get_no_sql_injection_payloads() -> None:
+    from vetto.techniques.security import takes_sql
+
+    schema = {"type": "object", "properties": {"sql": {"type": "string"}, "sql_script": {"type": "string"},
+                                               "q": {"type": "string", "description": "The SQL query to run."},
+                                               "name": {"type": "string"}}}
+    assert takes_sql("sql", schema) and takes_sql("sql_script", schema) and takes_sql("q", schema)
+    assert not takes_sql("name", schema)
+
+
+def test_code_runners_are_recognised() -> None:
+    from vetto.core.models import ToolSpec
+    from vetto.techniques._common import runs_user_code
+
+    assert runs_user_code(ToolSpec(name="execute_code")) and runs_user_code(ToolSpec(name="execute_cell"))
+    assert runs_user_code(ToolSpec(name="run_python"))
+    assert not runs_user_code(ToolSpec(name="read_cell")) and not runs_user_code(ToolSpec(name="get_forecast"))

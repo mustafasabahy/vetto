@@ -33,6 +33,15 @@ _WRITE_TARGET = re.compile(r"(?i)^(out|output|dest|destination|target|save|expor
                            r"^(output|out|dest|save|export)[A-Z]|destination_dir|output_dir|output_path|output_file")
 
 
+_SQL_FIELD = re.compile(r"(?i)^(sql|sql_?(script|query|statement|text)|statement|query_?sql)$")
+
+
+def takes_sql(field: str, schema: dict[str, Any]) -> bool:
+    """True when the field itself is meant to hold SQL (execute_sql's ``sql``), so SQL errors are normal output."""
+    desc = str((resolve(schema or {}, schema or {}).get("properties", {}) or {}).get(field, {}).get("description", ""))
+    return bool(_SQL_FIELD.search(field)) or bool(re.search(r"(?i)\bsql (query|statement|script)\b|\bthe sql\b", desc))
+
+
 def string_fields(schema: dict[str, Any]) -> list[str]:
     root = schema or {}
     props = resolve(root, root).get("properties", {}) or {}
@@ -70,6 +79,8 @@ class SecurityTesting(Technique):
                         continue
                     if kind == "path_traversal" and _WRITE_TARGET.search(field):
                         continue
+                    if kind == "sql_injection" and takes_sql(field, tool.input_schema):
+                        continue  # the field is SQL on purpose: a syntax error there is expected, not an injection
                     args = {**tp.base_args, field: payload}
                     cases.append(TestCase(
                         technique="security",

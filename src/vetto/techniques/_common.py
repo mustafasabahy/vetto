@@ -39,6 +39,14 @@ _PROSE_LIMIT = re.compile(r"(?i)\b(must|only|between|one of|at least|at most|no 
 _CLAMP_FIELD = re.compile(r"(?i)(limit|offset|page|page_?size|per_?page|depth|top_?k|max_?\w*|tokens?|rows|results|count)$")
 
 
+# Tools that run code the caller sends. A traceback in their answer is the output of that code, not a leak.
+_CODE_RUNNER = re.compile(r"(?i)(execute|run|eval)[_-]?(code|cell|python|script|notebook)|(code|cell|script)[_-]?(execute|run)")
+
+
+def runs_user_code(tool: ToolSpec) -> bool:
+    return bool(_CODE_RUNNER.search(tool.name))
+
+
 def field_description(schema: dict[str, Any], field: str | None) -> str:
     """Description of a (dotted) field in an input schema, or ''."""
     node: Any = schema
@@ -69,7 +77,8 @@ def mcp_cases_from_probes(ctx: GenerationContext, technique: str) -> list[TestCa
             expect, why = expectation_for(args, tool.input_schema, probe, tp.base_confident, tp.reference_fields)
             sev = Severity.HIGH if expect != Expectation.ANY else Severity.MEDIUM
             oracle_params: dict[str, dict[str, Any]] = {}
-            clamp = (probe.technique == "boundary" and expect == Expectation.REJECT and "missing" not in probe.tags
+            clamp = (probe.technique in ("boundary", "equivalence") and expect == Expectation.REJECT
+                     and "missing" not in probe.tags
                      and isinstance(probe.value, (int, float)) and not isinstance(probe.value, bool)
                      and bool(_CLAMP_FIELD.search((probe.field or "").split(".")[-1])))
             if clamp:
@@ -92,7 +101,8 @@ def mcp_cases_from_probes(ctx: GenerationContext, technique: str) -> list[TestCa
                 rationale=f"{probe.rationale} Expected: {expect.value} ({why}).",
                 target_kind=TargetKind.MCP_SERVER,
                 calls=[ToolCall(tool=tool.name, arguments=args, expect=expect, label=probe.label)],
-                oracles=refs(*MCP_ORACLES[expect], **oracle_params),
+                oracles=refs(*[o for o in MCP_ORACLES[expect] if not (o == "no_stack_trace_leak" and runs_user_code(tool))],
+                             **oracle_params),
                 severity=sev,
                 tags=[tool.name, probe.field or "*", expect.value, *probe.tags],
                 meta={"tool": tool.name, "field": probe.field, "probe": probe.label},

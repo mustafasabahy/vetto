@@ -8,6 +8,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- No SQL injection payloads in fields that are SQL on purpose (`sql`, `sql_script`, a description saying "SQL query"): a syntax error there is expected.
+- No stack trace check for tools that run the caller's code (`execute_code`, `execute_cell`): a traceback is that code's output.
+- Paging fields out of range are reported low for equivalence probes too ("far below range").
 - Integer boundaries are sent as integers even when the schema writes `"minimum": 1.0`; a server could turn `1.0` into the text "1.0" in a URL.
 - A config example that names an unknown tool, or does not match the tool's schema, is reported in the run notes.
 - `node_modules/` paths count as a leak only in error responses, not in normal content such as a workspace config.
