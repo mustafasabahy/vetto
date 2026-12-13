@@ -18,6 +18,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - README: install from GitHub with `uv tool install` until the PyPI release.
+- A bad `vetto.yaml` now gives a clear error: the line and column for broken YAML, and one line per invalid field with its path.
 
 ### Fixed
 

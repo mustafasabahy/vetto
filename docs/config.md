@@ -85,6 +85,21 @@ cassette:
   path: .vetto/cassette.json
 ```
 
+## Config errors
+
+When `vetto.yaml` cannot be used, vetto exits with code 3 and says why:
+
+- Broken YAML: the line and column where parsing stopped.
+- Wrong settings: one line per problem, with the path of the field.
+
+```text
+Config error: Invalid config vetto.yaml, 2 problems:
+  target.kind: Input should be 'mcp_server' or 'agent'
+  runs.repeets: unknown field (check the spelling)
+```
+
+Values are not echoed back, because after `${VAR}` replacement they can hold secrets.
+
 ## Python agents
 
 ```python

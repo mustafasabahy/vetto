@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from vetto.core.models import TargetKind
 
@@ -287,18 +287,55 @@ class ConfigError(Exception):
     pass
 
 
+def _yaml_problem(e: yaml.YAMLError) -> str:
+    """Turn a PyYAML error into one line with a 1-based line and column."""
+    mark = getattr(e, "problem_mark", None)
+    problem = getattr(e, "problem", None) or str(e)
+    if mark is None:
+        return problem
+    return f"line {mark.line + 1}, column {mark.column + 1}: {problem}"
+
+
+def _field_path(loc: tuple[Any, ...]) -> str:
+    path = ""
+    for part in loc:
+        path += f"[{part}]" if isinstance(part, int) else (f".{part}" if path else str(part))
+    return path or "(top level)"
+
+
+def format_validation_error(e: ValidationError) -> str:
+    """One line per problem: ``field.path: message``.
+
+    Input values are left out on purpose: after ``${VAR}`` interpolation they can hold secrets.
+    """
+    lines = []
+    for item in e.errors(include_url=False, include_input=False):
+        msg = "unknown field (check the spelling)" if item["type"] == "extra_forbidden" else item["msg"]
+        lines.append(f"  {_field_path(tuple(item['loc']))}: {msg}")
+    count = len(lines)
+    return f"{count} problem{'s' if count != 1 else ''}:\n" + "\n".join(lines)
+
+
 def load_config(path: str | Path) -> Config:
     p = Path(path)
     if not p.exists():
         raise ConfigError(f"Config file not found: {p}")
+    if not p.is_file():
+        raise ConfigError(f"Config path is not a file: {p}")
     try:
-        raw = yaml.safe_load(p.read_text()) or {}
+        raw = yaml.safe_load(p.read_text(encoding="utf-8"))
+    except UnicodeDecodeError as e:
+        raise ConfigError(f"Cannot read {p}: the file is not UTF-8 text") from e
     except yaml.YAMLError as e:
-        raise ConfigError(f"Invalid YAML in {p}: {e}") from e
+        raise ConfigError(f"Invalid YAML in {p}: {_yaml_problem(e)}") from e
+    if raw is None:
+        raise ConfigError(f"{p} is empty. It needs at least a 'target' section. Run 'vetto init' to write one.")
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{p} must be a mapping of settings (key: value), got a YAML {type(raw).__name__}")
     try:
         return Config.model_validate(interpolate_env(raw))
-    except Exception as e:
-        raise ConfigError(f"Invalid config {p}:\n{e}") from e
+    except ValidationError as e:
+        raise ConfigError(f"Invalid config {p}, {format_validation_error(e)}") from e
 
 
 def config_for_command(command: str, **overrides: Any) -> Config:

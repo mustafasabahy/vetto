@@ -12,6 +12,7 @@ from typing import Annotated, Any
 import typer
 import yaml
 from rich.console import Console
+from rich.markup import escape
 from rich.progress import (
     BarColumn,
     MofNCompleteColumn,
@@ -62,7 +63,8 @@ def _resolve_config(target: str | None, config: Path | None, **flags: Any) -> Co
             err.print("[red]No target.[/] Pass a command/URL, a config file, or run [bold]vetto init[/].")
             raise typer.Exit(EXIT_CONFIG)
     except ConfigError as e:
-        err.print(f"[red]Config error:[/] {e}")
+        # Escape so brackets in the message are not read as Rich markup.
+        err.print(f"[red]Config error:[/] {escape(str(e))}")
         raise typer.Exit(EXIT_CONFIG) from e
     if flags.get("techniques"):
         cfg.techniques = [t.strip() for t in flags["techniques"].split(",") if t.strip()]
