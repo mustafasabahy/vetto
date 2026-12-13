@@ -166,13 +166,24 @@ def _pick_number(s: dict[str, Any], integer: bool) -> float | int:
     return int(v) if integer else float(v)
 
 
+def default_is_valid(s: dict[str, Any], root: dict[str, Any]) -> bool:
+    """A declared default must satisfy its own field schema ({"type": "string", "default": null} does not)."""
+    field = {k: v for k, v in s.items() if k != "default"}
+    if root is not s and isinstance(root, dict) and root.get("$defs"):
+        field.setdefault("$defs", root["$defs"])
+    try:
+        return is_valid({"v": s["default"]}, {"type": "object", "properties": {"v": field}})[0]
+    except Exception:  # noqa: BLE001 - an odd schema must not stop test generation
+        return True
+
+
 def valid_value(schema: dict[str, Any], root: dict[str, Any], depth: int = 0) -> tuple[Any, bool]:
     """Return (value, confident). ``confident`` is False when we had to guess."""
     s = resolve(schema, root)
     for key in ("examples",):
         if isinstance(s.get(key), list) and s[key]:
             return copy.deepcopy(s[key][0]), True
-    if "default" in s:
+    if "default" in s and default_is_valid(s, root):
         return copy.deepcopy(s["default"]), True
     if "const" in s:
         return copy.deepcopy(s["const"]), True

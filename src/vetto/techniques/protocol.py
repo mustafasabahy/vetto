@@ -20,7 +20,7 @@ from vetto.core.models import (
 from vetto.core.oracle import Oracle, OracleContext
 from vetto.core.oracle import register as register_oracle
 from vetto.core.technique import GenerationContext, Technique, register
-from vetto.schema.analysis import resolve
+from vetto.schema.analysis import default_is_valid, resolve
 from vetto.techniques._common import refs
 
 
@@ -51,6 +51,11 @@ def review_tool(spec: dict[str, Any]) -> list[tuple[Severity, str]]:
             x in v for x in ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "enum")
         ) and any(w in k.lower() for w in ("count", "limit", "days", "nights", "size", "page", "qty", "quantity", "amount", "age")):
             issues.append((Severity.LOW, f"Numeric field '{k}' looks bounded in reality but declares no minimum/maximum."))
+    bad_defaults = [k for k, v in props.items() if isinstance(v, dict) and "default" in v
+                    and not default_is_valid(resolve(v, schema), schema)]
+    if bad_defaults:
+        issues.append((Severity.LOW, f"Default value breaks its own schema: {', '.join(bad_defaults[:8])} "
+                                     "(for example a string field whose default is null)."))
     if spec.get("read_only_hint") is None and spec.get("destructive_hint") is None:
         issues.append((Severity.LOW, "No readOnlyHint/destructiveHint annotations: clients cannot tell if this tool is safe."))
     return issues

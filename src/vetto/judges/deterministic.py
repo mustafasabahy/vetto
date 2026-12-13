@@ -192,7 +192,8 @@ class RejectsInvalid(Oracle):
 
 # "Error: ...", "Failed - ...", "Exception! ...": an error word followed by punctuation at the very start.
 # The punctuation keeps normal content such as "Error handling in Angular" from matching.
-_ERROR_LEAD = re.compile(r"(?i)^\s*(error|exception|failed|failure|fatal)\b\s*[:!\-]")
+_ERROR_LEAD = re.compile(r"(?i)^\s*(?:[\u274c\u26a0\u2717\u2716\U0001f6ab\ufe0f]\s*)*"
+                         r"((error|exception|failed|failure|fatal)\b\s*[:!\-]|[\u274c\u2717\u2716\U0001f6ab]\s*\S)")
 
 
 def error_as_success(text: str) -> str | None:

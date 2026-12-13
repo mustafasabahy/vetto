@@ -488,3 +488,23 @@ def test_code_runners_are_recognised() -> None:
     assert runs_user_code(ToolSpec(name="execute_code")) and runs_user_code(ToolSpec(name="execute_cell"))
     assert runs_user_code(ToolSpec(name="run_python"))
     assert not runs_user_code(ToolSpec(name="read_cell")) and not runs_user_code(ToolSpec(name="get_forecast"))
+
+
+def test_defaults_that_break_their_schema_are_not_used_and_are_reported() -> None:
+    from vetto.schema.analysis import tool_probes
+    from vetto.techniques.protocol import review_tool
+
+    schema = {"type": "object", "properties": {"query": {"type": "string"},
+                                               "variables": {"type": "string", "default": None}}, "required": ["query"]}
+    present = [p for p in tool_probes(schema).probes if p.field == "variables" and p.label == "optional field present"]
+    assert present and present[0].value is not None
+    issues = review_tool({"description": "Run a GraphQL operation.", "input_schema": schema})
+    assert any("Default value breaks its own schema: variables" in msg for _, msg in issues)
+
+
+def test_error_text_with_a_leading_cross_mark_is_an_error() -> None:
+    from vetto.judges.deterministic import error_as_success
+
+    assert error_as_success('❌ Document "example" not found.')
+    assert error_as_success("❌ Error: bad input")
+    assert error_as_success("✅ Saved.") is None
