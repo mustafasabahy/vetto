@@ -266,3 +266,33 @@ def test_vocabulary_drift_ignores_unrelated_or_consistent_enums():
         "a": {"enum": ["low", "high"]}, "b": {"enum": ["low", "medium"]}}}) == []
     assert vocabulary_drift({"type": "object", "properties": {
         "a": {"enum": ["png", "jpeg"]}, "b": {"enum": ["png", "jpeg", "webp"]}}}) == []
+
+
+def test_error_as_success_detects_error_text_and_error_json() -> None:
+    from vetto.judges.deterministic import error_as_success
+
+    assert error_as_success("Error: Could not access the specified path")
+    assert error_as_success("  failed - timeout talking to backend")
+    assert error_as_success('{"error": "Template 1 not found", "tip": "Use search_templates"}')
+    # normal content that only mentions errors is not an error
+    assert error_as_success("Error handling in Angular: use an ErrorHandler.") is None
+    assert error_as_success('{"error": null, "items": []}') is None
+    assert error_as_success('{"success": true, "error": "partial warning"}') is None
+    assert error_as_success("No errors found.") is None
+
+
+def test_error_flagged_ignores_reject_steps_and_real_errors() -> None:
+    from vetto.config import config_for_command
+    from vetto.core.models import Observation, StepOutcome, ToolCall
+    from vetto.core.oracle import OracleContext
+    from vetto.judges.deterministic import ErrorFlagged
+
+    _, case = _accept_case()
+    ctx = OracleContext(config=config_for_command("x"))
+    plain = ToolCallRecord(tool="x", result_text="Error: station not found")
+    flagged = ToolCallRecord(tool="x", is_error=True, result_text="Error: station not found")
+    assert asyncio.run(ErrorFlagged().evaluate(case, _obs(plain), {}, ctx)).passed is False
+    assert asyncio.run(ErrorFlagged().evaluate(case, _obs(flagged), {}, ctx)).passed is True
+    reject = Observation(steps=[StepOutcome(call=ToolCall(tool="x", arguments={}, expect=Expectation.REJECT),
+                                            record=plain, server_alive_after=True)])
+    assert asyncio.run(ErrorFlagged().evaluate(case, reject, {}, ctx)).passed is True

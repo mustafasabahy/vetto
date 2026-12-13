@@ -8,6 +8,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- New oracle `error_flagged`: a result that reads as an error ("Error: ...", or JSON with an `error` field) must set `isError`. It also covers schema-valid input. Bug zoo: `buggy_weather` bug 7.
 - `vetto --version` reads the version from the installed package metadata, and has tests.
 - CHANGELOG.md.
 - SECURITY.md: how to report a vulnerability in vetto itself.

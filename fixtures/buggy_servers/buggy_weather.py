@@ -19,6 +19,9 @@ TOOLS = [
              "units": {"type": "string", "enum": ["metric", "imperial"], "default": "metric",
                        "description": "Temperature units."}},
           "required": ["city"]}, read_only=True, idempotent=True, output_schema=OUT),
+    tool("get_station", "Current reading from a weather station.",
+         {"type": "object", "properties": {"station_id": {"type": "string", "description": "Station id, e.g. BER."}},
+          "required": ["station_id"]}, read_only=True, idempotent=True),
 ]
 
 
@@ -43,6 +46,12 @@ def forecast(a):
                                 structured_content=data)
 
 
+def station(a):
+    if a.get("station_id") != "BER":
+        return text("Error: station not found")  # BUG 7: schema-valid input, error returned without isError
+    return text('{"station_id": "BER", "temp": 21.5}')
+
+
 if __name__ == "__main__":
     print("weather server starting", flush=True)  # BUG 6: log line on stdout, which belongs to the protocol
-    serve("buggy-weather", TOOLS, {"get_forecast": forecast})
+    serve("buggy-weather", TOOLS, {"get_forecast": forecast, "get_station": station})

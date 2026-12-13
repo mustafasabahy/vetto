@@ -21,9 +21,11 @@ from vetto.core.technique import GenerationContext
 from vetto.schema.analysis import Probe, apply_probe, expectation_for, tool_probes
 
 MCP_ORACLES = {
-    Expectation.ACCEPT: ["no_crash", "no_unhandled_exception", "accepts_valid", "no_stack_trace_leak", "schema_conformance"],
+    Expectation.ACCEPT: ["no_crash", "no_unhandled_exception", "accepts_valid", "error_flagged", "no_stack_trace_leak",
+                         "schema_conformance"],
     Expectation.REJECT: ["no_crash", "no_unhandled_exception", "rejects_invalid", "graceful_error", "no_stack_trace_leak"],
-    Expectation.ANY: ["no_crash", "no_unhandled_exception", "no_stack_trace_leak", "graceful_error", "schema_conformance"],
+    Expectation.ANY: ["no_crash", "no_unhandled_exception", "error_flagged", "no_stack_trace_leak", "graceful_error",
+                      "schema_conformance"],
 }
 
 

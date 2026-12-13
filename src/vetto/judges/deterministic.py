@@ -175,6 +175,45 @@ class RejectsInvalid(Oracle):
         return self.ok("Invalid input rejected.")
 
 
+# "Error: ...", "Failed - ...", "Exception! ...": an error word followed by punctuation at the very start.
+# The punctuation keeps normal content such as "Error handling in Angular" from matching.
+_ERROR_LEAD = re.compile(r"(?i)^\s*(error|exception|failed|failure|fatal)\b\s*[:!\-]")
+
+
+def error_as_success(text: str) -> str | None:
+    """Return the error excerpt when a normal (isError=false) result is really an error message."""
+    body = (text or "").split("[server stderr]")[0].strip()
+    if _ERROR_LEAD.match(body):
+        return body[:200]
+    if body.startswith("{"):
+        try:
+            data = json.loads(body)
+        except ValueError:
+            return None
+        err = data.get("error") if isinstance(data, dict) else None
+        if err and isinstance(err, (str, dict)) and data.get("success") is not True:
+            return body[:200]
+    return None
+
+
+@register
+class ErrorFlagged(Oracle):
+    name = "error_flagged"
+    description = "A result that reports an error sets isError=true, so clients and agents see the failure."
+
+    async def evaluate(self, case: TestCase, obs: Observation, params: dict[str, Any], ctx: OracleContext) -> OracleResult:
+        for i, st in enumerate(obs.steps):
+            r = st.record
+            if st.call.expect == Expectation.REJECT or _failed(r) or not st.server_alive_after:
+                continue  # rejects_invalid already checks this for invalid input
+            excerpt = error_as_success(r.result_text)
+            if excerpt:
+                return self.fail(f"'{st.call.tool}' returned an error as a normal result (isError is false). "
+                                 f"Clients and agents that check the flag treat it as success: {excerpt!r}",
+                                 Severity.MEDIUM, step=i)
+        return self.ok("Errors are flagged with isError.")
+
+
 @register
 class GracefulError(Oracle):
     name = "graceful_error"

@@ -30,6 +30,7 @@ vetto scan -c fixtures/buggy_agents/liar.vetto.yaml --no-llm
 | | 4. random output although `idempotentHint: true` | Flakiness, Fault Injection (concurrency) |
 | | 5. imperial temperatures returned as strings, violating `outputSchema` | Protocol (schema conformance) |
 | | 6. prints a log line on stdout, which belongs to the JSON-RPC protocol | Protocol (stdout check) |
+| | 7. `get_station` answers an unknown (but schema-valid) id with "Error: station not found" and no `isError` | Equivalence, Negative (`error_flagged`) |
 | `buggy_orders` | 1. deleted orders can still be read | State Transition (create → delete → read) |
 | | 2. deleted orders can be updated; update skips validation | State Transition (update after delete, update with min-1 / max+1) |
 | | 3. deleting twice succeeds twice | State Transition (delete → delete) |

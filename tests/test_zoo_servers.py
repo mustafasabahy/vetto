@@ -68,6 +68,10 @@ class TestWeather:
     def test_error_without_is_error(self) -> None:
         assert failed(scan_server("buggy_weather"), "city: empty string", "did not set isError")
 
+    def test_error_without_is_error_for_valid_input(self) -> None:
+        # a schema-valid id the server does not know: the error must still set isError
+        assert failed(scan_server("buggy_weather"), "get_station", "returned an error as a normal result")
+
     def test_default_mismatch(self) -> None:
         assert failed(scan_server("buggy_weather"), "explicit default for 'units'", "violated")
 

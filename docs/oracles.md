@@ -8,6 +8,7 @@ An oracle decides whether a test passed. vetto prefers deterministic oracles and
 | `no_unhandled_exception` | MCP | errors are tool results, not JSON-RPC internal errors |
 | `accepts_valid` | MCP | schema-valid input is accepted (skipped if the server rejects even the baseline input) |
 | `rejects_invalid` | MCP | schema-invalid input is rejected; error text without `isError` is flagged |
+| `error_flagged` | MCP | a result that reads as an error ("Error: ...", or JSON with an `error` field) sets `isError` |
 | `graceful_error` | MCP | error messages are short and specific |
 | `no_stack_trace_leak` | MCP | no tracebacks, paths or SQL errors |
 | `schema_conformance` | MCP | output matches `outputSchema` |

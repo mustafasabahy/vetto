@@ -67,6 +67,7 @@ class Cluster:
 HEADLINES = {
     "no_unhandled_exception": "Unhandled exception instead of a clean tool error",
     "accepts_valid": "Rejects valid input",
+    "error_flagged": "Returns errors as normal results (isError missing)",
     "graceful_error": "Error message is not helpful",
     "no_stack_trace_leak": "Leaks stack traces or internals in errors",
     "schema_conformance": "Output does not match its declared outputSchema",
