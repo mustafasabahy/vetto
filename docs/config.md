@@ -85,6 +85,15 @@ cassette:
   path: .vetto/cassette.json
 ```
 
+## Environment for the server
+
+A stdio server does not inherit your shell environment: the MCP client passes only a few safe variables such as `PATH` and `HOME`. Put what the server needs in `target.mcp.env`, or pass it on the command line:
+
+```bash
+vetto scan "npx my-server" --env API_TOKEN=$API_TOKEN --env ALLOWED_PATHS=/tmp/sandbox
+vetto call "npx my-server" read_file '{"path": "/tmp/sandbox/a.md"}' --env ALLOWED_PATHS=/tmp/sandbox
+```
+
 ## Config errors
 
 When `vetto.yaml` cannot be used, vetto exits with code 3 and says why:

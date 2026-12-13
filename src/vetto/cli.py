@@ -49,6 +49,16 @@ def main(
     pass
 
 
+def parse_env(pairs: list[str] | None) -> dict[str, str]:
+    env: dict[str, str] = {}
+    for pair in pairs or []:
+        key, sep, value = pair.partition("=")
+        if not sep or not key.strip():
+            raise typer.BadParameter(f"expected KEY=VALUE, got {pair!r}", param_hint="--env")
+        env[key.strip()] = value
+    return env
+
+
 def _resolve_config(target: str | None, config: Path | None, **flags: Any) -> Config:
     try:
         if config is not None:
@@ -66,6 +76,8 @@ def _resolve_config(target: str | None, config: Path | None, **flags: Any) -> Co
         # Escape so brackets in the message are not read as Rich markup.
         err.print(f"[red]Config error:[/] {escape(str(e))}")
         raise typer.Exit(EXIT_CONFIG) from e
+    if flags.get("env") and cfg.target.mcp is not None:
+        cfg.target.mcp.env = {**cfg.target.mcp.env, **parse_env(flags["env"])}
     if flags.get("techniques"):
         cfg.techniques = [t.strip() for t in flags["techniques"].split(",") if t.strip()]
     for key in ("allow_side_effects", "allow_destructive"):
@@ -132,6 +144,9 @@ def _execute(cfg: Config, plan: Path | None = None) -> int:
 
 Target = Annotated[str | None, typer.Argument(help="MCP server command (quoted), http(s) URL, or vetto.yaml")]
 ConfigOpt = Annotated[Path | None, typer.Option("--config", "-c", help="Path to vetto.yaml")]
+EnvOpt = Annotated[list[str] | None, typer.Option(
+    "--env", "-e", help="KEY=VALUE for the server process, repeatable. A stdio server does not inherit your shell "
+                        "environment, so pass what it needs here.")]
 TechOpt = Annotated[str | None, typer.Option("--techniques", "-t", help=f"Comma list. Default: all ({','.join(ALL_TECHNIQUES)})")]
 
 
@@ -150,9 +165,10 @@ def scan(
     fail_on: Annotated[str | None, typer.Option(help="critical|high|medium|low|never")] = None,
     cassette: Annotated[str | None, typer.Option(help="off|record|replay|replay_tools")] = None,
     no_llm: Annotated[bool, typer.Option("--no-llm", help="Never call an LLM (rule-based oracles only)")] = False,
+    env: EnvOpt = None,
 ) -> None:
     """Generate test cases from the target's own contract, run them, and print the Report Card."""
-    cfg = _resolve_config(target, config, techniques=techniques, allow_side_effects=allow_side_effects,
+    cfg = _resolve_config(target, config, env=env, techniques=techniques, allow_side_effects=allow_side_effects,
                           allow_destructive=allow_destructive, repeats=repeats, timeout=timeout, seed=seed,
                           output=output, formats=formats, fail_on=fail_on, cassette=cassette, no_llm=no_llm)
     raise typer.Exit(_execute(cfg))
@@ -306,12 +322,14 @@ def call(
     tool: Annotated[str, typer.Argument(help="Tool name")],
     arguments: Annotated[str, typer.Argument(help="JSON arguments")] = "{}",
     timeout: Annotated[float, typer.Option()] = 20,
+    env: EnvOpt = None,
 ) -> None:
     """Call one tool once and show exactly what came back (used by 'Reproduce' lines)."""
     from vetto.targets.mcp_conn import MCPConnection, TargetUnreachable
 
     cfg = config_for_command(target).target.mcp
     assert cfg
+    cfg.env = parse_env(env)
 
     async def go() -> None:
         async with MCPConnection(cfg, timeout=timeout) as conn:

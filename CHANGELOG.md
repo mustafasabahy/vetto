@@ -8,6 +8,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `--env KEY=VALUE` for `vetto scan` and `vetto call`: a stdio server does not inherit the shell environment, so settings such as allowed paths or tokens can now be passed on the command line.
 - New technique `hostile_files`: tools that read files get XXE, billion laughs, zip slip, a zip bomb, empty, truncated and deeply nested files, written locally under the report folder. Bug zoo: `buggy_reader`.
 - When a field's description states a limit the schema does not encode ("must be 4 or 5"), rejecting such input is reported as low severity with a hint to put the limit in the schema, not as a high "rejects valid input".
 - Flakiness checks ignore numbers labelled as machine state (free disk space, memory, uptime, elapsed time), which change between identical calls by nature.

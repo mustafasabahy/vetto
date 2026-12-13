@@ -33,3 +33,21 @@ def test_version_option_is_listed_in_help() -> None:
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
     assert "--version" in _plain(result.output)
+
+
+def test_env_option_reaches_the_server(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    import json
+    import sys
+    from pathlib import Path
+
+    server = Path(__file__).parent.parent / "fixtures" / "buggy_servers" / "env_echo.py"
+    result = runner.invoke(app, ["call", f"{sys.executable} {server}", "show_env", '{"name": "VETTO_TEST_VAR"}',
+                                 "--env", "VETTO_TEST_VAR=hello"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(_plain(result.output))["result_text"] == "hello"
+
+
+def test_env_option_rejects_pairs_without_equals() -> None:
+    result = runner.invoke(app, ["call", "python x.py", "t", "{}", "--env", "NOVALUE"])
+    assert result.exit_code != 0
+    assert "KEY=VALUE" in _plain(result.output)
