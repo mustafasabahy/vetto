@@ -279,6 +279,9 @@ def test_error_as_success_detects_error_text_and_error_json() -> None:
     assert error_as_success('{"error": null, "items": []}') is None
     assert error_as_success('{"success": true, "error": "partial warning"}') is None
     assert error_as_success("No errors found.") is None
+    assert error_as_success('{"status": "error", "content": "", "error_message": "File not found"}')
+    assert error_as_success('{"success": false, "message": "denied"}')
+    assert error_as_success('{"status": "success", "content": "x"}') is None
 
 
 def test_error_flagged_ignores_reject_steps_and_real_errors() -> None:
@@ -348,6 +351,22 @@ def test_path_fields_finds_top_level_nested_and_described_fields() -> None:
     assert set_path({}, "a.b", "/x") == {"a": {"b": "/x"}}
 
 
+def test_path_fields_inside_arrays() -> None:
+    from vetto.techniques.hostile_files import path_fields, set_path
+
+    schema = {"type": "object", "properties": {
+        "filePaths": {"type": "array", "items": {"type": "string"}},
+        "code_files": {"type": "array", "items": {"type": "object", "properties": {
+            "path": {"type": "string"}, "content": {"type": "string"}}}},
+        "tags": {"type": "array", "items": {"type": "string"}},
+    }}
+    assert path_fields(schema) == ["filePaths[]", "code_files[].path"]
+    assert set_path({"filePaths": ["/a", "/b"]}, "filePaths[]", "/x") == {"filePaths": ["/x"]}
+    base = {"code_files": [{"path": "/a", "content": "c"}]}
+    assert set_path(base, "code_files[].path", "/x") == {"code_files": [{"path": "/x", "content": "c"}]}
+    assert set_path({}, "code_files[].path", "/x") == {"code_files": [{"path": "/x"}]}
+
+
 def test_hostile_fixtures_are_small_and_local(tmp_path) -> None:  # type: ignore[no-untyped-def]
     from vetto.techniques.hostile_files import write_fixtures
 
@@ -356,3 +375,36 @@ def test_hostile_fixtures_are_small_and_local(tmp_path) -> None:  # type: ignore
     for spec in fixtures.values():
         assert spec["path"].startswith(str(tmp_path.resolve()))
     assert sum(f.stat().st_size for f in tmp_path.iterdir()) < 1_000_000
+
+
+def test_item_count_boundaries_use_items_from_the_example() -> None:
+    from vetto.schema.analysis import set_examples, tool_probes
+
+    schema = {"type": "object", "properties": {"filePaths": {"type": "array", "minItems": 1, "maxItems": 3,
+                                                             "items": {"type": "string"}}}, "required": ["filePaths"]}
+    set_examples({"lint": {"filePaths": ["/repo/app.js"]}})
+    try:
+        tp = tool_probes(schema, "lint")
+        counts = {p.label: p.value for p in tp.probes if p.label.startswith("items ")}
+        assert counts["items min (1)"] == ["/repo/app.js"]
+        assert counts["items max (3)"] == ["/repo/app.js"] * 3
+        assert counts["items min-1 (0)"] == []
+    finally:
+        set_examples({})
+
+
+def test_out_of_range_paging_fields_are_low_but_domain_fields_stay_high() -> None:
+    import random
+
+    from vetto.config import config_for_command
+    from vetto.core.models import Risk, ToolSpec
+    from vetto.core.technique import GenerationContext
+    from vetto.techniques._common import mcp_cases_from_probes
+
+    schema = {"type": "object", "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                                               "nights": {"type": "integer", "minimum": 1, "maximum": 30}}}
+    ctx = GenerationContext(tools=[ToolSpec(name="t", input_schema=schema, risk=Risk.SAFE)], config=config_for_command("x"),
+                            rng=random.Random(1), target_kind=TargetKind.MCP_SERVER)
+    cases = {c.title: c for c in mcp_cases_from_probes(ctx, "boundary")}
+    assert cases["t · limit: max+1 (101)"].severity == Severity.LOW
+    assert cases["t · nights: max+1 (31)"].severity == Severity.HIGH

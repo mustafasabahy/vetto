@@ -205,8 +205,13 @@ def error_as_success(text: str) -> str | None:
             data = json.loads(body)
         except ValueError:
             return None
-        err = data.get("error") if isinstance(data, dict) else None
+        if not isinstance(data, dict):
+            return None
+        err = data.get("error")
         if err and isinstance(err, (str, dict)) and data.get("success") is not True:
+            return body[:200]
+        status = data.get("status")
+        if isinstance(status, str) and status.lower() in ("error", "failed", "failure") or data.get("success") is False:
             return body[:200]
     return None
 

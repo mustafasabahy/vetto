@@ -486,9 +486,19 @@ def tool_probes(input_schema: dict[str, Any], tool_name: str | None = None) -> T
         confident = False
         notes.append(f"Could not build a schema-valid base input ({why}); 'must accept' checks downgraded.")
 
+    examples = _EXAMPLES.get(tool_name or "", {})
     probes: list[Probe] = []
     for name, sub in props.items():
-        probes += field_probes(name, sub, root, name in required)
+        field = field_probes(name, sub, root, name in required)
+        sample = examples.get(name)
+        if isinstance(sample, list) and sample:
+            # item-count boundaries: fill the list with real items from the example, not generated ones
+            unique = bool(resolve(sub, root).get("uniqueItems"))
+            for pr in field:
+                if pr.technique == "boundary" and pr.label.startswith("items ") and isinstance(pr.value, list) \
+                        and (not unique or len(pr.value) <= len(sample)):
+                    pr.value = [copy.deepcopy(sample[i % len(sample)]) for i in range(len(pr.value))]
+        probes += field
         # optional fields: also include them with a valid value (equivalence: 'optional present')
         if name not in required:
             v, sure = valid_value(sub, root)

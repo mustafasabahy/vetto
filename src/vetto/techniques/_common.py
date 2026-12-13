@@ -34,6 +34,11 @@ _PROSE_LIMIT = re.compile(r"(?i)\b(must|only|between|one of|at least|at most|no 
                           r"valid values?|accepted values?)\b")
 
 
+# Paging and size knobs. Servers often clamp an out-of-range value to the nearest allowed one instead of
+# rejecting it. That breaks the declared contract, but it is not dangerous, so it is reported low.
+_CLAMP_FIELD = re.compile(r"(?i)(limit|offset|page|page_?size|per_?page|depth|top_?k|max_?\w*|tokens?|rows|results|count)$")
+
+
 def field_description(schema: dict[str, Any], field: str | None) -> str:
     """Description of a (dotted) field in an input schema, or ''."""
     node: Any = schema
@@ -64,7 +69,13 @@ def mcp_cases_from_probes(ctx: GenerationContext, technique: str) -> list[TestCa
             expect, why = expectation_for(args, tool.input_schema, probe, tp.base_confident, tp.reference_fields)
             sev = Severity.HIGH if expect != Expectation.ANY else Severity.MEDIUM
             oracle_params: dict[str, dict[str, Any]] = {}
-            if expect == Expectation.REJECT and ("lenient" in probe.tags or "missing" in probe.tags):
+            clamp = (probe.technique == "boundary" and expect == Expectation.REJECT and "missing" not in probe.tags
+                     and isinstance(probe.value, (int, float)) and not isinstance(probe.value, bool)
+                     and bool(_CLAMP_FIELD.search((probe.field or "").split(".")[-1])))
+            if clamp:
+                sev = Severity.LOW
+                oracle_params["rejects_invalid"] = {"severity": sev.value, "lenient": True}
+            elif expect == Expectation.REJECT and ("lenient" in probe.tags or "missing" in probe.tags):
                 # the server is more forgiving than its schema (coercion, defaults, ignored fields):
                 # a contract mismatch worth fixing, not a dangerous acceptance
                 sev = Severity.LOW

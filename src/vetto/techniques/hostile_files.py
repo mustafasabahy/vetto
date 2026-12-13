@@ -37,9 +37,18 @@ _PATH_DESC = re.compile(r"(?i)path to (a|the) file|file ?path|local path|file://
 _URL_ONLY = re.compile(r"(?i)url|link|href|endpoint|webhook")
 
 
+def _is_path_string(name: str, s: dict[str, Any]) -> bool:
+    return ("string" in types_of(s) and not s.get("enum") and not _URL_ONLY.search(name)
+            and bool(_PATH_NAME.search(name) or _PATH_DESC.search(str(s.get("description", "")))))
+
+
 def path_fields(schema: dict[str, Any], root: dict[str, Any] | None = None, prefix: str = "",
                 depth: int = 0) -> list[str]:
-    """Dotted names of string fields that take a file path, including fields inside nested objects."""
+    """Dotted names of string fields that take a file path.
+
+    Nested objects use dots (``input.uri``). Arrays use ``[]``: ``filePaths[]`` for a list of paths,
+    ``code_files[].path`` for a list of objects that each carry a path.
+    """
     root = root if root is not None else (schema or {})
     out: list[str] = []
     if depth > 3:
@@ -48,23 +57,39 @@ def path_fields(schema: dict[str, Any], root: dict[str, Any] | None = None, pref
         s = resolve(sub, root)
         dotted = f"{prefix}{name}"
         kinds = types_of(s)
+        items = resolve(s.get("items") or {}, root) if "array" in kinds else {}
         if "object" in kinds and s.get("properties"):
             out += path_fields(s, root, dotted + ".", depth + 1)
-        elif ("string" in kinds and not s.get("enum") and not _URL_ONLY.search(name)
-              and (_PATH_NAME.search(name) or _PATH_DESC.search(str(s.get("description", ""))))):
+        elif items and "object" in types_of(items) and items.get("properties"):
+            out += path_fields(items, root, dotted + "[].", depth + 1)
+        elif items and _is_path_string(name, items):
+            out.append(dotted + "[]")
+        elif _is_path_string(name, s):
             out.append(dotted)
     return out
 
 
 def set_path(args: dict[str, Any], dotted: str, value: str) -> dict[str, Any]:
+    """Put value at a dotted path. A ``[]`` segment becomes a one-item list (keeping the first base item)."""
     out = copy.deepcopy(args)
-    node = out
+    node: Any = out
     parts = dotted.split(".")
-    for part in parts[:-1]:
-        if not isinstance(node.get(part), dict):
-            node[part] = {}
-        node = node[part]
-    node[parts[-1]] = value
+    for i, part in enumerate(parts):
+        last = i == len(parts) - 1
+        if part.endswith("[]"):
+            key = part[:-2]
+            if last:
+                node[key] = [value]
+                return out
+            first = node.get(key)[0] if isinstance(node.get(key), list) and node.get(key) else {}
+            node[key] = [copy.deepcopy(first) if isinstance(first, dict) else {}]
+            node = node[key][0]
+        elif last:
+            node[part] = value
+        else:
+            if not isinstance(node.get(part), dict):
+                node[part] = {}
+            node = node[part]
     return out
 
 

@@ -8,6 +8,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `error_flagged` also catches JSON results such as `{"status": "error"}` and `{"success": false}` sent without `isError`.
+- Hostile files reach path fields inside lists, such as `filePaths[]` and `code_files[].path`.
+- Item-count boundaries reuse the items from config `examples`, so a list of real file paths is not replaced by placeholder values.
+- Out-of-range values for paging and size fields (`limit`, `offset`, `depth`, `max_*`) are reported low: servers often clamp them instead of rejecting them.
 - `--env KEY=VALUE` for `vetto scan` and `vetto call`: a stdio server does not inherit the shell environment, so settings such as allowed paths or tokens can now be passed on the command line.
 - New technique `hostile_files`: tools that read files get XXE, billion laughs, zip slip, a zip bomb, empty, truncated and deeply nested files, written locally under the report folder. Bug zoo: `buggy_reader`.
 - When a field's description states a limit the schema does not encode ("must be 4 or 5"), rejecting such input is reported as low severity with a hint to put the limit in the schema, not as a high "rejects valid input".
