@@ -4,6 +4,7 @@ from vetto.techniques import (  # noqa: F401
     boundary_equivalence,
     consistency,
     faults,
+    hostile_files,
     metamorphic_flaky,
     protocol,
     security,

@@ -13,6 +13,7 @@ An oracle decides whether a test passed. vetto prefers deterministic oracles and
 | `no_stack_trace_leak` | MCP | no tracebacks, paths or SQL errors |
 | `schema_conformance` | MCP | output matches `outputSchema` |
 | `security_not_executed` | MCP | payload was not executed (proof values, file signatures) |
+| `hostile_file_handled` | MCP | a hostile file is refused or parsed safely: no XXE, no entity explosion, no zip slip, no silent loss |
 | `consistent_results` | MCP | identical calls agree |
 | `metamorphic_same_result` | MCP | related inputs give related results, with a control call |
 | `agent_responded` | agent | a reply, no crash |

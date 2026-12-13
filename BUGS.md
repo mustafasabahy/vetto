@@ -35,6 +35,10 @@ vetto scan -c fixtures/buggy_agents/liar.vetto.yaml --no-llm
 | | 2. deleted orders can be updated; update skips validation | State Transition (update after delete, update with min-1 / max+1) |
 | | 3. deleting twice succeeds twice | State Transition (delete → delete) |
 | `buggy_validator` | 1. a supported version (1.2.0) is missing from the validator's allowed list, so a correct manifest is rejected only because of its version | Consistency (known-good artifact, version sweep) |
+| `buggy_reader` | 1. an empty file kills the process | Hostile Files (empty file) |
+| | 2. XML external entities are resolved, so another local file is read (XXE) | Hostile Files (XXE) |
+| | 3. HTML text nested deeper than 500 levels is dropped without a warning | Hostile Files (deep nesting) |
+| | 4. zip members are extracted without path checks (zip slip) | Hostile Files (zip slip) |
 | `clean_server` | none. Must produce zero findings. | |
 
 All servers are local, tiny and harmless. `buggy_files` only reads files and runs `expr`.

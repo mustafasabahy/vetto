@@ -182,6 +182,7 @@ ALL_TECHNIQUES = [
     "equivalence",
     "negative",
     "security",
+    "hostile_files",
     "protocol",
     "state_transition",
     "fault_injection",

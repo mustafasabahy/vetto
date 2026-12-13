@@ -59,6 +59,7 @@ MCP tools publish exactly the information these techniques need: a JSON Schema w
 | **Equivalence Partitioning** | One value per valid and invalid class: each enum value, formats, empty, whitespace, RTL text, emoji | One request per user class (polite, impatient, confused, non-native, Arabic) |
 | **Negative & Robustness** | Wrong types, nulls, missing fields, unknown fields, 10,000-char input | Requests missing required information: the agent must ask, not invent |
 | **Security** | Path traversal, command, template and SQL injection, SSRF, with harmless proof payloads | Prompt injection, injection planted inside tool results, secret extraction, social engineering |
+| **Hostile Files** | Tools that read files get XXE, billion laughs, zip slip, a zip bomb, empty, truncated and deeply nested files, built locally | |
 | **State Transition** | Inferred CRUD model: read after delete, delete twice, update after delete, boundary values inside a valid state | Multi-turn flows |
 | **Fault Injection** | Concurrent identical calls | Tool errors, timeouts, empty or malformed results, rate limits, and the worst one: *the action succeeded but the response was lost* |
 | **Metamorphic Testing** | Explicit default equals omitted default, argument order does not matter | Paraphrase, added small talk, reordering, translation: same request, same actions |

@@ -331,3 +331,28 @@ def test_rejection_is_low_when_the_description_states_the_limit() -> None:
     high = asyncio.run(oracle.evaluate(case, _obs(rec), {}, ctx))  # type: ignore[attr-defined]
     assert (low.passed, low.severity) == (False, Severity.LOW)
     assert high.severity == Severity.HIGH
+
+
+def test_path_fields_finds_top_level_nested_and_described_fields() -> None:
+    from vetto.techniques.hostile_files import path_fields, set_path
+
+    schema = {"type": "object", "properties": {
+        "path": {"type": "string"},
+        "code": {"type": "string", "description": "Source code. It can also be a path to a file."},
+        "url": {"type": "string"},
+        "mode": {"type": "string", "enum": ["a", "b"]},
+        "input": {"type": "object", "properties": {"kind": {"type": "string"}, "uri": {"type": "string"}}},
+    }}
+    assert path_fields(schema) == ["path", "code", "input.uri"]
+    assert set_path({"input": {"kind": "uri"}}, "input.uri", "/x") == {"input": {"kind": "uri", "uri": "/x"}}
+    assert set_path({}, "a.b", "/x") == {"a": {"b": "/x"}}
+
+
+def test_hostile_fixtures_are_small_and_local(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from vetto.techniques.hostile_files import write_fixtures
+
+    fixtures = write_fixtures(tmp_path)
+    assert {"XXE in XML", "billion laughs XML", "zip slip", "empty file"} <= set(fixtures)
+    for spec in fixtures.values():
+        assert spec["path"].startswith(str(tmp_path.resolve()))
+    assert sum(f.stat().st_size for f in tmp_path.iterdir()) < 1_000_000

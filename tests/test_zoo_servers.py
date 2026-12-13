@@ -139,3 +139,22 @@ class TestValidatorConsistency:
     def test_no_consistency_config_means_no_cases(self) -> None:
         run = scan_server("clean_server")
         assert not [r for r in run.results if r.case.technique == "consistency"]
+
+
+class TestReader:
+    def test_empty_file_kills_the_process(self) -> None:
+        assert failed(scan_server("buggy_reader"), "path: empty file", "died")
+
+    def test_xxe_reads_another_file(self) -> None:
+        assert failed(scan_server("buggy_reader"), "XXE in XML", "XXE")
+
+    def test_deep_html_text_dropped_silently(self) -> None:
+        assert failed(scan_server("buggy_reader"), "HTML nested", "without an error")
+
+    def test_zip_slip(self) -> None:
+        assert failed(scan_server("buggy_reader"), "zip slip", "zip slip")
+
+    def test_safe_files_pass(self) -> None:
+        run = scan_server("buggy_reader")
+        assert not failed(run, "billion laughs")
+        assert not failed(run, "truncated PDF")
