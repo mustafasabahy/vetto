@@ -408,3 +408,24 @@ def test_out_of_range_paging_fields_are_low_but_domain_fields_stay_high() -> Non
     cases = {c.title: c for c in mcp_cases_from_probes(ctx, "boundary")}
     assert cases["t · limit: max+1 (101)"].severity == Severity.LOW
     assert cases["t · nights: max+1 (31)"].severity == Severity.HIGH
+
+
+def test_metamorphic_ignores_an_echoed_default_but_not_a_changed_result() -> None:
+    from vetto.config import config_for_command
+    from vetto.core.models import Observation, StepOutcome, ToolCall
+    from vetto.core.oracle import OracleContext
+    from vetto.judges.deterministic import MetamorphicSame
+
+    def obs(*texts: str) -> Observation:
+        return Observation(steps=[StepOutcome(call=ToolCall(tool="t", arguments={}, expect=Expectation.ACCEPT),
+                                              record=ToolCallRecord(tool="t", result_text=t), server_alive_after=True)
+                                  for t in texts])
+
+    _, case = _accept_case()
+    ctx = OracleContext(config=config_for_command("x"))
+    params = {"relation": "explicit default", "echo": {"name": "mode", "value": "calls"}}
+    base = "function: f\ncallees: 4\n"
+    echoed = "function: f\nmode: calls\ncallees: 4\n"
+    changed = "function: f\nmode: calls\ncallees: 2\n"
+    assert asyncio.run(MetamorphicSame().evaluate(case, obs(base, base, echoed), params, ctx)).passed is True
+    assert asyncio.run(MetamorphicSame().evaluate(case, obs(base, base, changed), params, ctx)).passed is False

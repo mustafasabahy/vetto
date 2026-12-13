@@ -365,7 +365,14 @@ class MetamorphicSame(Oracle):
         if len(obs.steps) < 3:
             return self.skip("Need source, control and follow-up calls.")
         note = ""
-        sig = [(_norm(s.record.result_text), s.record.is_error) for s in obs.steps]
+        texts = [s.record.result_text or "" for s in obs.steps]
+        echo = params.get("echo")
+        if echo:
+            # Servers often echo an argument they received ("mode: calls"). Passing the default explicitly then
+            # adds one line to the answer without changing it, so that line is left out of the comparison.
+            line = re.compile(rf'(?im)^\s*"?{re.escape(str(echo["name"]))}"?\s*[:=]\s*"?{re.escape(str(echo["value"]))}"?\s*,?\s*$\n?')
+            texts = [line.sub("", t) for t in texts]
+        sig = [(_norm(t), s.record.is_error) for t, s in zip(texts, obs.steps, strict=True)]
         if sig[0] != sig[1]:
             # Live data (prices, temperatures) changes numbers but not structure: compare with numbers masked.
             sig = [(_NUMBER.sub("N", t), e) for t, e in sig]

@@ -8,6 +8,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Metamorphic "explicit default" checks ignore a line that only echoes the default back (`mode: calls`).
 - `error_flagged` also catches JSON results such as `{"status": "error"}` and `{"success": false}` sent without `isError`.
 - Hostile files reach path fields inside lists, such as `filePaths[]` and `code_files[].path`.
 - Item-count boundaries reuse the items from config `examples`, so a list of real file paths is not replaced by placeholder values.

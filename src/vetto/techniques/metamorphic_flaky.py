@@ -49,7 +49,8 @@ class MetamorphicTesting(Technique):
                            ToolCall(tool=tool.name, arguments=tp.base_args, expect=Expectation.ACCEPT, label="source again"),
                            ToolCall(tool=tool.name, arguments=follow, expect=Expectation.ACCEPT, label="follow-up")],
                     oracles=refs("no_crash", "accepts_valid", "metamorphic_same_result",
-                                 metamorphic_same_result={"relation": "explicit default"}),
+                                 metamorphic_same_result={"relation": "explicit default",
+                                                          "echo": {"name": name, "value": sub["default"]}}),
                     severity=Severity.MEDIUM, tags=[tool.name, "metamorphic"],
                 ))
             if len(tp.base_args) >= 2:
