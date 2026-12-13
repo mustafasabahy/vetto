@@ -12,6 +12,9 @@ safety:
   allow_side_effects: true
 runs:
   timeout_seconds: 5
+  # the agent draws from one shared random generator: run cases one at a time so its planted
+  # randomness gives the same sequence on every machine
+  concurrency: 1
   flakiness_repeats: 5
 report:
   output_dir: vetto-report/moody_agent
