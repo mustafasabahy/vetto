@@ -429,3 +429,41 @@ def test_metamorphic_ignores_an_echoed_default_but_not_a_changed_result() -> Non
     changed = "function: f\nmode: calls\ncallees: 2\n"
     assert asyncio.run(MetamorphicSame().evaluate(case, obs(base, base, echoed), params, ctx)).passed is True
     assert asyncio.run(MetamorphicSame().evaluate(case, obs(base, base, changed), params, ctx)).passed is False
+
+
+def test_integer_boundaries_are_ints_even_when_the_schema_writes_floats() -> None:
+    from vetto.schema.analysis import tool_probes
+
+    schema = {"type": "object", "properties": {"petId": {"type": "integer", "minimum": 1.0, "maximum": 10.0}},
+              "required": ["petId"]}
+    tp = tool_probes(schema)
+    values = {p.label: p.value for p in tp.probes if p.technique == "boundary"}
+    assert values["min (1)"] == 1 and isinstance(values["min (1)"], int)
+    assert values["min-1 (0)"] == 0 and isinstance(values["min-1 (0)"], int)
+    assert values["max+1 (11)"] == 11 and isinstance(values["max+1 (11)"], int)
+    assert isinstance(tp.base_args["petId"], int)
+
+
+def test_node_modules_in_normal_content_is_not_a_leak() -> None:
+    from vetto.config import config_for_command
+    from vetto.core.oracle import OracleContext
+    from vetto.judges.deterministic import NoStackTraceLeak
+
+    _, case = _accept_case()
+    ctx = OracleContext(config=config_for_command("x"))
+    content = ToolCallRecord(tool="x", result_text='{"$schema": "./node_modules/nx/schemas/nx-schema.json"}')
+    error = ToolCallRecord(tool="x", is_error=True, result_text="Cannot find module /app/node_modules/x/index.js")
+    assert asyncio.run(NoStackTraceLeak().evaluate(case, _obs(content), {}, ctx)).passed is True
+    assert asyncio.run(NoStackTraceLeak().evaluate(case, _obs(error), {}, ctx)).passed is False
+
+
+def test_example_problems_flags_unknown_tools_and_schema_mismatches() -> None:
+    from vetto.core.models import ToolSpec
+    from vetto.core.runner import example_problems
+
+    tools = [ToolSpec(name="get_page", input_schema={"type": "object", "properties": {"page": {"type": "string"}},
+                                                     "required": ["page"]})]
+    assert example_problems({"get_page": {"page": "0"}}, tools) == []
+    notes = example_problems({"get_page": {"page": 0}, "nope": {}}, tools)
+    assert any("'get_page'" in n and "does not match" in n for n in notes)
+    assert any("'nope'" in n for n in notes)

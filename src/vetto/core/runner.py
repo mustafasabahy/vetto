@@ -83,6 +83,28 @@ def skipped_tool_results(cfg: Config, tools: list[ToolSpec], kind: TargetKind) -
     return out
 
 
+def example_problems(examples: dict[str, dict[str, Any]], tools: list[ToolSpec]) -> list[str]:
+    """Config examples that name no tool, or do not match the tool's own schema.
+
+    Every case is built on the example, so a wrong example makes valid inputs look invalid and the
+    results misleading. Better to say so up front.
+    """
+    from vetto.schema.analysis import is_valid
+
+    by_name = {t.name: t for t in tools}
+    notes = []
+    for name, args in (examples or {}).items():
+        tool = by_name.get(name)
+        if tool is None:
+            notes.append(f"Config examples name a tool the server does not have: {name!r}.")
+            continue
+        ok, why = is_valid(args, tool.input_schema or {"type": "object"})
+        if not ok:
+            notes.append(f"Config example for {name!r} does not match the tool's schema ({why}). Fix it, or cases "
+                         "built on it are judged against the wrong expectation.")
+    return notes
+
+
 class Runner:
     def __init__(self, cfg: Config, progress: ProgressFn | None = None) -> None:
         self.cfg = cfg
@@ -105,6 +127,7 @@ class Runner:
             await target.start()
             tools = await target.tools()
             run.tools = tools
+            run.notes += example_problems(cfg.examples, tools)
             if cases is None:
                 self.progress("planning", 0, 0)
                 writer = await self._writer()

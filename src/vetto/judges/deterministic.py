@@ -21,7 +21,7 @@ _ERROR_WORDS = re.compile(
 )
 _STACK_TRACE = re.compile(
     r"Traceback \(most recent call last\)|^\s+at [\w$.<>]+ \(.*:\d+:\d+\)|File \"[^\"]+\", line \d+|"
-    r"Exception in thread|node_modules/|\.java:\d+\)|panic: |goroutine \d+ \[",
+    r"Exception in thread|\.java:\d+\)|panic: |goroutine \d+ \[",
     re.MULTILINE,
 )
 _GENERIC_ERROR = re.compile(r"(?i)^\s*(error|internal (server )?error|an error occurred|exception|unknown error)\.?\s*$")
@@ -261,7 +261,10 @@ class NoStackTraceLeak(Oracle):
         for i, st in enumerate(obs.steps):
             r = st.record
             visible = (r.result_text or "").split("[server stderr]")[0] + "\n" + (r.protocol_error or "")
-            if _STACK_TRACE.search(visible):
+            # an internal node_modules path counts only in an error: normal content (a workspace config,
+            # a file listing) may name node_modules on purpose
+            internal = (r.is_error or bool(r.protocol_error)) and "node_modules/" in visible
+            if _STACK_TRACE.search(visible) or internal:
                 return self.fail(f"Response from '{st.call.tool}' leaks a stack trace or internal paths.", Severity.MEDIUM,
                                  step=i, excerpt=visible[:400])
         return self.ok("No stack traces in responses.")

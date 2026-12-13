@@ -8,6 +8,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Integer boundaries are sent as integers even when the schema writes `"minimum": 1.0`; a server could turn `1.0` into the text "1.0" in a URL.
+- A config example that names an unknown tool, or does not match the tool's schema, is reported in the run notes.
+- `node_modules/` paths count as a leak only in error responses, not in normal content such as a workspace config.
 - Metamorphic "explicit default" checks ignore a line that only echoes the default back (`mode: calls`).
 - `error_flagged` also catches JSON results such as `{"status": "error"}` and `{"success": false}` sent without `isError`.
 - Hostile files reach path fields inside lists, such as `filePaths[]` and `code_files[].path`.

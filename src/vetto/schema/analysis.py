@@ -146,6 +146,8 @@ _PATTERN_CANDIDATES = [
 def _pick_number(s: dict[str, Any], integer: bool) -> float | int:
     lo = s.get("minimum")
     hi = s.get("maximum")
+    if integer:
+        lo, hi = _int_if_whole(lo), _int_if_whole(hi)
     if "exclusiveMinimum" in s and isinstance(s["exclusiveMinimum"], (int, float)):
         lo = s["exclusiveMinimum"] + (1 if integer else 0.5)
     if "exclusiveMaximum" in s and isinstance(s["exclusiveMaximum"], (int, float)):
@@ -295,6 +297,10 @@ def field_probes(name: str, schema: dict[str, Any], root: dict[str, Any], requir
         step = 1 if integer else 0.01
         lo, hi = s.get("minimum"), s.get("maximum")
         xlo, xhi = s.get("exclusiveMinimum"), s.get("exclusiveMaximum")
+        if integer:
+            # A schema may write "minimum": 1.0. For an integer field the boundary values must still be sent
+            # as 1, not 1.0: many servers turn 1.0 into the text "1.0" (in a URL, a query, an id).
+            lo, hi, xlo, xhi = (_int_if_whole(v) for v in (lo, hi, xlo, xhi))
         if isinstance(xlo, bool):  # draft-4 style
             xlo = lo if xlo else None
         if isinstance(xhi, bool):
@@ -548,6 +554,10 @@ def expectation_for(args: dict[str, Any], schema: dict[str, Any], probe: Probe, 
 
 
 # ------------------------------------------------------------------------- helpers
+
+
+def _int_if_whole(v: Any) -> Any:
+    return int(v) if isinstance(v, float) and not isinstance(v, bool) and v.is_integer() else v
 
 
 def _n(v: float | int) -> float | int:
