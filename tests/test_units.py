@@ -307,3 +307,27 @@ def test_volatile_machine_metrics_are_ignored_but_other_numbers_count() -> None:
     # real data still differs
     assert _norm("Total files: 0\nAvailable space: 1 MB") != _norm("Total files: 3\nAvailable space: 1 MB")
     assert _norm('{"temps": [20.3, 20.9]}') != _norm('{"temps": [20.7, 20.1]}')
+
+
+def test_field_description_reads_nested_fields() -> None:
+    from vetto.techniques._common import field_description
+
+    schema = {"type": "object", "properties": {"v": {"description": "The major MUST be 4 or 5"},
+                                               "o": {"type": "object", "properties": {"x": {"description": "inner"}}}}}
+    assert field_description(schema, "v") == "The major MUST be 4 or 5"
+    assert field_description(schema, "o.x") == "inner"
+    assert field_description(schema, "missing") == ""
+    assert field_description(schema, None) == ""
+
+
+def test_rejection_is_low_when_the_description_states_the_limit() -> None:
+    from vetto.config import config_for_command
+    from vetto.core.oracle import OracleContext
+
+    oracle, case = _accept_case()
+    ctx = OracleContext(config=config_for_command("x"))
+    rec = ToolCallRecord(tool="x", is_error=True, result_text="version must have major 4 or 5")
+    low = asyncio.run(oracle.evaluate(case, _obs(rec), {"prose_limit": True}, ctx))  # type: ignore[attr-defined]
+    high = asyncio.run(oracle.evaluate(case, _obs(rec), {}, ctx))  # type: ignore[attr-defined]
+    assert (low.passed, low.severity) == (False, Severity.LOW)
+    assert high.severity == Severity.HIGH

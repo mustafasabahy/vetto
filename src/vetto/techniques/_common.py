@@ -29,6 +29,22 @@ MCP_ORACLES = {
 }
 
 
+# Words that state a limit in prose. When a field's description says this, the schema may simply not encode it.
+_PROSE_LIMIT = re.compile(r"(?i)\b(must|only|between|one of|at least|at most|no more than|allowed|supported|"
+                          r"valid values?|accepted values?)\b")
+
+
+def field_description(schema: dict[str, Any], field: str | None) -> str:
+    """Description of a (dotted) field in an input schema, or ''."""
+    node: Any = schema
+    for part in (field or "").split("."):
+        props = node.get("properties") if isinstance(node, dict) else None
+        if not isinstance(props, dict) or part not in props:
+            return ""
+        node = props[part]
+    return str(node.get("description", "")) if isinstance(node, dict) and field else ""
+
+
 def refs(*names: str, **params_by_name: dict[str, Any]) -> list[OracleRef]:
     return [OracleRef(name=n, params=params_by_name.get(n, {})) for n in names]
 
@@ -55,6 +71,9 @@ def mcp_cases_from_probes(ctx: GenerationContext, technique: str) -> list[TestCa
                 oracle_params["rejects_invalid"] = {"severity": sev.value, "lenient": True}
             if expect == Expectation.ACCEPT and "enum_value" in probe.tags:
                 oracle_params["accepts_valid"] = {"enum_value": True}
+            elif expect == Expectation.ACCEPT and _PROSE_LIMIT.search(field_description(tool.input_schema, probe.field)):
+                # the description states a limit the schema lacks: a rejection may be correct, so report it low
+                oracle_params["accepts_valid"] = {"prose_limit": True}
             field = f"{probe.field}: " if probe.field else ""
             cases.append(TestCase(
                 technique=technique,

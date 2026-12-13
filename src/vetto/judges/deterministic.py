@@ -143,6 +143,10 @@ class AcceptsValid(Oracle):
                 if params.get("enum_value") and r.is_error:
                     return self.fail(f"'{st.call.tool}' lists this value in its enum but refused it here "
                                      f"(enum value not usable in this context): {msg}", Severity.LOW, step=i)
+                if params.get("prose_limit"):
+                    return self.fail(f"'{st.call.tool}' rejected input that its schema allows, but the field's "
+                                     f"description states a limit the schema does not encode. Put the limit in the "
+                                     f"schema (enum, pattern, minimum/maximum): {msg}", Severity.LOW, step=i)
                 return self.fail(f"Valid input was rejected by '{st.call.tool}': {msg}", Severity.HIGH, step=i)
         if not checked:
             if unknown:
