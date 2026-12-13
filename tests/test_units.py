@@ -282,6 +282,8 @@ def test_error_as_success_detects_error_text_and_error_json() -> None:
     assert error_as_success('{"status": "error", "content": "", "error_message": "File not found"}')
     assert error_as_success('{"success": false, "message": "denied"}')
     assert error_as_success('{"status": "success", "content": "x"}') is None
+    assert error_as_success('[{"code": "invalid_value", "path": [], "message": "Invalid option"}]')
+    assert error_as_success('[{"id": 1, "name": "Rex"}]') is None
 
 
 def test_error_flagged_ignores_reject_steps_and_real_errors() -> None:

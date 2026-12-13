@@ -200,11 +200,13 @@ def error_as_success(text: str) -> str | None:
     body = (text or "").split("[server stderr]")[0].strip()
     if _ERROR_LEAD.match(body):
         return body[:200]
-    if body.startswith("{"):
+    if body.startswith(("{", "[")):
         try:
             data = json.loads(body)
         except ValueError:
             return None
+        if isinstance(data, list) and data and all(isinstance(i, dict) and "message" in i and "code" in i for i in data):
+            return body[:200]  # a list of validator issues (zod style): the input was rejected
         if not isinstance(data, dict):
             return None
         err = data.get("error")

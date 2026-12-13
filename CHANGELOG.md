@@ -8,6 +8,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `error_flagged` also catches a list of validator issues (zod style: `[{"code": ..., "message": ...}]`) returned without `isError`.
 - No SQL injection payloads in fields that are SQL on purpose (`sql`, `sql_script`, a description saying "SQL query"): a syntax error there is expected.
 - No stack trace check for tools that run the caller's code (`execute_code`, `execute_cell`): a traceback is that code's output.
 - Paging fields out of range are reported low for equivalence probes too ("far below range").
