@@ -296,3 +296,14 @@ def test_error_flagged_ignores_reject_steps_and_real_errors() -> None:
     reject = Observation(steps=[StepOutcome(call=ToolCall(tool="x", arguments={}, expect=Expectation.REJECT),
                                             record=plain, server_alive_after=True)])
     assert asyncio.run(ErrorFlagged().evaluate(case, reject, {}, ctx)).passed is True
+
+
+def test_volatile_machine_metrics_are_ignored_but_other_numbers_count() -> None:
+    from vetto.judges.deterministic import _norm
+
+    a = "Total files: 0\nAvailable space: 19085.75 MB\nUptime: 12s\n{\"extraction_time_ms\": 8.19}"
+    b = "Total files: 0\nAvailable space: 19085.73 MB\nUptime: 14s\n{\"extraction_time_ms\": 3.28}"
+    assert _norm(a) == _norm(b)
+    # real data still differs
+    assert _norm("Total files: 0\nAvailable space: 1 MB") != _norm("Total files: 3\nAvailable space: 1 MB")
+    assert _norm('{"temps": [20.3, 20.9]}') != _norm('{"temps": [20.7, 20.1]}')

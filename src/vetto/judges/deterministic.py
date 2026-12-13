@@ -45,8 +45,19 @@ _NUMBER = re.compile(r"-?\b\d+(\.\d+)?\b")
 _STATE_CONFLICT = re.compile(r"(?i)\balready exists?\b|\bexists already\b|\bEEXIST\b|\bduplicate (key|entry|name)\b")
 
 
+# Numbers labelled as machine state (free disk space, memory, uptime, elapsed time) change between identical
+# calls by nature. The label must come right before the number, so other numbers are still compared.
+_VOLATILE_METRIC = re.compile(
+    r"(?i)(?P<label>(?:free|available)[ _-]?(?:space|disk|memory|mem|bytes)|disk[ _-]?(?:space|usage|free)|"
+    r"memory[ _-]?(?:usage|used|free|rss)|uptime|elapsed|duration|latency|took|"
+    r"(?:processing|response|extraction|execution)[ _-]?time|load[ _-]?average|cpu[ _-]?(?:usage|percent|load))"
+    r"(?P<sep>[^\n\d]{0,24})-?\d+(?:\.\d+)?"
+)
+
+
 def _norm(text: str) -> str:
-    return _VOLATILE.sub("<v>", text or "").strip()
+    text = _VOLATILE_METRIC.sub(r"\g<label>\g<sep><v>", text or "")
+    return _VOLATILE.sub("<v>", text).strip()
 
 
 def _failed(rec: ToolCallRecord) -> bool:
