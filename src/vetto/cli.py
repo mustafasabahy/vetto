@@ -5,7 +5,10 @@ from __future__ import annotations
 import asyncio
 import json
 import shlex
+import shutil
+import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -400,6 +403,61 @@ def estimate(target: Target = None, config: ConfigOpt = None, techniques: TechOp
     t.add_row("[bold]total (upper bound, before cache)[/]", "", f"[bold]{agent_usd + judge_usd + gen_usd:.3f}[/]")
     console.print(t)
     console.print(f"[dim]budget.max_usd = {cfg.budget.max_usd}; the run stops cleanly if it is reached.[/]")
+
+
+DOCTOR_TOOLS = (
+    ("uv", "only needed to run vetto from a source checkout", "https://docs.astral.sh/uv/"),
+    ("node", "needed to scan MCP servers written in JavaScript", "https://nodejs.org/"),
+    ("npx", "needed to scan servers launched with 'npx -y ...'", "comes with Node.js"),
+)
+MIN_PYTHON = (3, 12)
+
+
+def _tool_version(path: str) -> str:
+    try:
+        out = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return "found, version unknown"
+    lines = (out.stdout or out.stderr).strip().splitlines()
+    return lines[0] if lines else "found, version unknown"
+
+
+def doctor_checks(
+    which: Callable[[str], str | None] = shutil.which,
+    python: tuple[int, ...] = tuple(sys.version_info[:3]),
+    version_of: Callable[[str], str] = _tool_version,
+) -> list[tuple[str, bool, bool, str]]:
+    """Return (name, required, ok, detail) for each tool vetto may need."""
+    py = ".".join(str(n) for n in python)
+    py_ok = python[:2] >= MIN_PYTHON
+    need = ".".join(str(n) for n in MIN_PYTHON)
+    checks = [("python", True, py_ok, py if py_ok else f"{py} is too old, vetto needs {need} or newer")]
+    for name, why, hint in DOCTOR_TOOLS:
+        path = which(name)
+        checks.append((name, False, bool(path), version_of(path) if path else f"missing: {why} ({hint})"))
+    return checks
+
+
+@app.command()
+def doctor() -> None:
+    """Check that Python, uv, node and npx are ready, and print what is missing."""
+    checks = doctor_checks()
+    t = Table(title="vetto doctor")
+    t.add_column("tool")
+    t.add_column("status")
+    t.add_column("details")
+    for name, required, ok, detail in checks:
+        status = "[green]ok[/]" if ok else ("[red]missing[/]" if required else "[yellow]optional[/]")
+        t.add_row(name, status, escape(detail))
+    console.print(t)
+    missing = [name for name, _, ok, _ in checks if not ok]
+    if any(required and not ok for _, required, ok, _ in checks):
+        console.print("[red]vetto cannot run here. Fix the items marked missing.[/]")
+        raise typer.Exit(EXIT_CONFIG)
+    if missing:
+        console.print(f"Ready. Not found, only needed for some servers: {', '.join(missing)}.")
+    else:
+        console.print("[green]Ready. Everything vetto may need is installed.[/]")
 
 
 @app.command()

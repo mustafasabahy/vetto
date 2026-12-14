@@ -8,6 +8,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `vetto doctor` checks Python, `uv`, `node` and `npx`, and prints what is missing.
 - A declared default that breaks its own schema (`"type": "string", "default": null`) is no longer used as a valid value, and contract review reports it.
 - `error_flagged` also catches error text that starts with a cross mark ("❌ Document not found").
 - `error_flagged` also catches a list of validator issues (zod style: `[{"code": ..., "message": ...}]`) returned without `isError`.

@@ -80,6 +80,14 @@ Every finding comes with what was expected, what actually happened and a reprodu
 
 ## Quick start
 
+### Check your setup
+
+```bash
+vetto doctor    # checks Python, uv, node and npx, and prints what is missing
+```
+
+Only Python 3.12 or newer is required. `node` and `npx` are needed to scan servers written in JavaScript.
+
 ### Test an MCP server
 
 ```bash
