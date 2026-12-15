@@ -131,6 +131,22 @@ vetto proxy --upstream "python server.py" --trace .vetto/trace.jsonl
 
 and set `agent.trace_file: .vetto/trace.jsonl`. vetto then records every tool call and injects faults per test case. Conversations run one at a time so each trace line belongs to the right case.
 
+## Editor autocomplete
+
+`vetto schema` prints the JSON Schema of `vetto.yaml`. Save it next to your config:
+
+```bash
+vetto schema -o vetto.schema.json
+```
+
+With the YAML extension for VS Code (or any editor that uses the YAML language server), put this line at the top of `vetto.yaml`:
+
+```yaml
+# yaml-language-server: $schema=./vetto.schema.json
+```
+
+The editor then completes field names and flags typos and unknown technique names as you type. A field that holds `${VAR}` in place of a number may show a warning in the editor; vetto still accepts it. Run `vetto schema` again after you upgrade vetto.
+
 ## Cassettes
 
 - `record`: store every tool and LLM call.

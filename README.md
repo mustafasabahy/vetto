@@ -84,6 +84,7 @@ Every finding comes with what was expected, what actually happened and a reprodu
 
 ```bash
 vetto doctor    # checks Python, uv, node and npx, and prints what is missing
+vetto schema    # prints the JSON Schema of vetto.yaml, for editor autocomplete
 ```
 
 Only Python 3.12 or newer is required. `node` and `npx` are needed to scan servers written in JavaScript.

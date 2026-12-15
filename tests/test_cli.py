@@ -80,3 +80,47 @@ def test_doctor_command_runs() -> None:
     out = _plain(result.output)
     assert "python" in out and "npx" in out
     assert "Ready" in out
+
+
+def test_schema_command_prints_valid_json_schema() -> None:
+    import json
+
+    import jsonschema
+    import yaml
+
+    result = runner.invoke(app, ["schema"])
+    assert result.exit_code == 0, result.output
+    schema = json.loads(result.output)
+    jsonschema.Draft202012Validator.check_schema(schema)
+    validator = jsonschema.Draft202012Validator(schema)
+    good = yaml.safe_load("target: {kind: mcp_server, mcp: {command: python server.py}}\ntechniques: [boundary]\n")
+    assert not list(validator.iter_errors(good))
+    typo = {"target": {"kind": "mcp_server", "mcp": {"comand": "python server.py"}}}
+    assert list(validator.iter_errors(typo)), "an unknown field must be flagged"
+    assert list(validator.iter_errors({**good, "techniques": ["boundry"]})), "an unknown technique must be flagged"
+
+
+def test_schema_command_writes_file(tmp_path) -> None:
+    import json
+
+    out = tmp_path / "vetto.schema.json"
+    result = runner.invoke(app, ["schema", "--output", str(out)])
+    assert result.exit_code == 0, result.output
+    assert json.loads(out.read_text(encoding="utf-8"))["title"] == "vetto.yaml"
+
+
+def test_example_configs_match_schema() -> None:
+    from pathlib import Path
+
+    import jsonschema
+    import yaml
+
+    from vetto.config import config_json_schema
+
+    root = Path(__file__).resolve().parent.parent
+    validator = jsonschema.Draft202012Validator(config_json_schema())
+    files = [*root.glob("examples/*.vetto.yaml"), *root.glob("fixtures/**/*.vetto.yaml")]
+    assert files
+    for f in files:
+        errors = [e.message for e in validator.iter_errors(yaml.safe_load(f.read_text(encoding="utf-8")))]
+        assert not errors, f"{f.name}: {errors}"

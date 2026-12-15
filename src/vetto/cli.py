@@ -461,6 +461,21 @@ def doctor() -> None:
 
 
 @app.command()
+def schema(
+    output: Annotated[Path | None, typer.Option("--output", "-o", help="Write to this file instead of stdout")] = None,
+) -> None:
+    """Print the JSON Schema of vetto.yaml, for editor autocomplete and validation."""
+    from vetto.config import config_json_schema
+
+    text = json.dumps(config_json_schema(), indent=2) + "\n"
+    if output is None:
+        typer.echo(text, nl=False)
+        return
+    output.write_text(text, encoding="utf-8")
+    err.print(f"[green]Wrote {escape(str(output))}.[/]")
+
+
+@app.command()
 def init(path: Annotated[Path, typer.Option("--path")] = Path("vetto.yaml")) -> None:
     """Interactive wizard that writes vetto.yaml."""
     if path.exists() and not typer.confirm(f"{path} exists. Overwrite?", default=False):

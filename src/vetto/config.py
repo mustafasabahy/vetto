@@ -208,6 +208,14 @@ class Config(_M):
     consistency: list[ConsistencyCheck] = Field(default_factory=list)
 
 
+def config_json_schema() -> dict[str, Any]:
+    """JSON Schema of ``vetto.yaml``, for editor autocomplete and validation."""
+    schema = Config.model_json_schema()
+    schema["properties"]["techniques"]["items"]["enum"] = list(ALL_TECHNIQUES)
+    return {"$schema": "https://json-schema.org/draft/2020-12/schema", **schema,
+            "title": "vetto.yaml", "description": "vetto configuration. Docs: docs/config.md"}
+
+
 # ------------------------------------------------------------------ env and secrets
 
 _ENV_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")

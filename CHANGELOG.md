@@ -8,6 +8,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `vetto schema` prints the JSON Schema of `vetto.yaml` (or writes it with `-o`), so editors can autocomplete the config and flag typos.
 - `vetto doctor` checks Python, `uv`, `node` and `npx`, and prints what is missing.
 - A declared default that breaks its own schema (`"type": "string", "default": null`) is no longer used as a valid value, and contract review reports it.
 - `error_flagged` also catches error text that starts with a cross mark ("❌ Document not found").
