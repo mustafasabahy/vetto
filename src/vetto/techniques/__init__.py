@@ -6,6 +6,7 @@ from vetto.techniques import (  # noqa: F401
     faults,
     hostile_files,
     metamorphic_flaky,
+    pairwise,
     protocol,
     security,
     state_transition,

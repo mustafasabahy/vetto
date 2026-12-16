@@ -508,3 +508,47 @@ def test_error_text_with_a_leading_cross_mark_is_an_error() -> None:
     assert error_as_success('❌ Document "example" not found.')
     assert error_as_success("❌ Error: bad input")
     assert error_as_success("✅ Saved.") is None
+
+
+def test_all_pairs_covers_every_pair_with_fewer_rows_than_all_combinations() -> None:
+    import itertools
+
+    from vetto.techniques.pairwise import all_pairs
+
+    params = {f"b{i}": [True, False] for i in range(5)} | {"fmt": ["json", "csv", "xml"]}
+    rows = all_pairs(params)
+    for a, b in itertools.combinations(params, 2):
+        seen = {(r[a], r[b]) for r in rows}
+        assert seen == set(itertools.product(params[a], params[b])), (a, b)
+    assert len(rows) < 2**5 * 3
+    assert rows == all_pairs(params), "rows must be deterministic"
+
+
+def test_pairwise_uses_short_enums_and_booleans_and_the_schema_decides() -> None:
+    import random
+
+    from vetto.config import config_for_command
+    from vetto.core.models import Risk, ToolSpec
+    from vetto.core.technique import GenerationContext
+    from vetto.techniques.pairwise import PairwiseTesting, choice_fields
+
+    schema = {"type": "object", "required": ["name"], "properties": {
+        "name": {"type": "string"},
+        "format": {"type": "string", "enum": ["json", "csv"]},
+        "compress": {"type": "boolean"},
+        "country": {"type": "string", "enum": [f"c{i}" for i in range(40)]}},
+        "if": {"properties": {"format": {"const": "csv"}, "compress": {"const": True}},
+               "required": ["format", "compress"]},
+        "then": False}
+    assert choice_fields(schema) == {"format": ["json", "csv"], "compress": [True, False]}
+    ctx = GenerationContext(tools=[ToolSpec(name="export", input_schema=schema, risk=Risk.SAFE)],
+                            config=config_for_command("x"), rng=random.Random(1), target_kind=TargetKind.MCP_SERVER)
+    cases = PairwiseTesting().generate(ctx)
+    assert len(cases) == 4
+    expects = {(c.meta["combination"]["format"], c.meta["combination"]["compress"]): c.calls[0].expect for c in cases}
+    assert expects[("csv", True)] == Expectation.REJECT
+    assert expects[("json", True)] == Expectation.ACCEPT
+    assert all(c.calls[0].arguments["name"] for c in cases)
+    one = ToolSpec(name="one", input_schema={"type": "object", "properties": {"x": {"type": "boolean"}}}, risk=Risk.SAFE)
+    ctx.tools = [one]
+    assert PairwiseTesting().generate(ctx) == []

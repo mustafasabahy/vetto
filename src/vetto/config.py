@@ -180,6 +180,7 @@ class ConsistencyCheck(_M):
 ALL_TECHNIQUES = [
     "boundary",
     "equivalence",
+    "pairwise",
     "negative",
     "security",
     "hostile_files",
