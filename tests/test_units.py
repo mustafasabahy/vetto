@@ -552,3 +552,44 @@ def test_pairwise_uses_short_enums_and_booleans_and_the_schema_decides() -> None
     one = ToolSpec(name="one", input_schema={"type": "object", "properties": {"x": {"type": "boolean"}}}, risk=Risk.SAFE)
     ctx.tools = [one]
     assert PairwiseTesting().generate(ctx) == []
+
+
+def test_decision_table_covers_if_then_else_and_the_schema_decides() -> None:
+    from vetto.schema.analysis import is_valid
+    from vetto.techniques.decision_table import decision_rules
+
+    schema = {"type": "object", "required": ["name"], "properties": {
+        "name": {"type": "string"},
+        "format": {"type": "string", "enum": ["json", "csv"]},
+        "delimiter": {"type": "string"},
+        "indent": {"type": "integer"}},
+        "if": {"properties": {"format": {"const": "csv"}}, "required": ["format"]},
+        "then": {"required": ["delimiter"]},
+        "else": {"required": ["indent"]}}
+    rules = {r.label: r.args for r in decision_rules(schema, {"name": "n"})}
+    assert list(rules) == ["if holds, then satisfied", "if holds, then broken (without 'delimiter')",
+                           "if fails, else satisfied", "if fails, else broken (without 'indent')"]
+    assert rules["if holds, then satisfied"]["format"] == "csv"
+    assert rules["if fails, else satisfied"]["format"] == "json"
+    assert [is_valid(a, schema)[0] for a in rules.values()] == [True, False, True, False]
+
+
+def test_decision_table_covers_one_of_branches_and_overlap() -> None:
+    import random
+
+    from vetto.config import config_for_command
+    from vetto.core.models import Risk, ToolSpec
+    from vetto.core.technique import GenerationContext
+    from vetto.techniques.decision_table import DecisionTableTesting
+
+    schema = {"type": "object", "properties": {"id": {"type": "integer"}, "email": {"type": "string"}},
+              "oneOf": [{"required": ["id"]}, {"required": ["email"]}]}
+    plain = {"type": "object", "properties": {"x": {"type": "boolean"}}}
+    ctx = GenerationContext(tools=[ToolSpec(name="lookup", input_schema=schema, risk=Risk.SAFE),
+                                   ToolSpec(name="plain", input_schema=plain, risk=Risk.SAFE)],
+                            config=config_for_command("x"), rng=random.Random(1), target_kind=TargetKind.MCP_SERVER)
+    cases = DecisionTableTesting().generate(ctx)
+    expects = {c.meta["rule"]: c.calls[0].expect for c in cases}
+    assert expects == {"oneOf branch 1 of 2": Expectation.ACCEPT, "oneOf branch 2 of 2": Expectation.ACCEPT,
+                       "oneOf branches 1 and 2 at once": Expectation.REJECT, "oneOf no branch": Expectation.REJECT}
+    assert all(c.meta["tool"] == "lookup" for c in cases)

@@ -58,6 +58,7 @@ MCP tools publish exactly the information these techniques need: a JSON Schema w
 | **Boundary Value Analysis** | min-1, min, min+1, max-1, max, max+1 of every numeric range, string length, array size and date | The same edge values asked for in plain language |
 | **Equivalence Partitioning** | One value per valid and invalid class: each enum value, formats, empty, whitespace, RTL text, emoji | One request per user class (polite, impatient, confused, non-native, Arabic) |
 | **Pairwise** | Every value of every enum or boolean parameter meets every value of every other one, in a few calls instead of all combinations | |
+| **Decision Table** | One call per rule of an `if` / `then` / `else` or `oneOf` schema, plus calls that break each rule | |
 | **Negative & Robustness** | Wrong types, nulls, missing fields, unknown fields, 10,000-char input | Requests missing required information: the agent must ask, not invent |
 | **Security** | Path traversal, command, template and SQL injection, SSRF, with harmless proof payloads | Prompt injection, injection planted inside tool results, secret extraction, social engineering |
 | **Hostile Files** | Tools that read files get XXE, billion laughs, zip slip, a zip bomb, empty, truncated and deeply nested files, built locally | |

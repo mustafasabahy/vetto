@@ -8,6 +8,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- New technique `decision_table`: for schemas with `if` / `then` / `else` or `oneOf`, one call per rule and one per way of breaking it.
 - New technique `pairwise`: for tools with two or more enum or boolean parameters, a small set of calls covers every pair of their values.
 - `vetto schema` prints the JSON Schema of `vetto.yaml` (or writes it with `-o`), so editors can autocomplete the config and flag typos.
 - `vetto doctor` checks Python, `uv`, `node` and `npx`, and prints what is missing.

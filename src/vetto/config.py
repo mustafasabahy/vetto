@@ -181,6 +181,7 @@ ALL_TECHNIQUES = [
     "boundary",
     "equivalence",
     "pairwise",
+    "decision_table",
     "negative",
     "security",
     "hostile_files",
