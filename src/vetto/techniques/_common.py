@@ -91,6 +91,9 @@ def mcp_cases_from_probes(ctx: GenerationContext, technique: str) -> list[TestCa
                 oracle_params["rejects_invalid"] = {"severity": sev.value, "lenient": True}
             if expect == Expectation.ACCEPT and "enum_value" in probe.tags:
                 oracle_params["accepts_valid"] = {"enum_value": True}
+            elif expect == Expectation.ACCEPT and "unicode_length" in probe.tags:
+                sev = Severity.LOW
+                oracle_params["accepts_valid"] = {"unicode_length": True}
             elif expect == Expectation.ACCEPT and _PROSE_LIMIT.search(field_description(tool.input_schema, probe.field)):
                 # the description states a limit the schema lacks: a rejection may be correct, so report it low
                 oracle_params["accepts_valid"] = {"prose_limit": True}
@@ -174,6 +177,8 @@ def base_request(tool: ToolSpec) -> tuple[dict[str, Any], bool]:
 def probe_for_agent(probe: Probe) -> bool:
     """Only probes a human user could plausibly say are useful for agents."""
     if probe.extra_field or probe.whole_args is not None:
+        return False
+    if "unicode_length" in probe.tags:  # a model cannot be trusted to copy exactly 50 emoji
         return False
     if probe.technique == "negative" and probe.label not in ("missing required field",):
         return False

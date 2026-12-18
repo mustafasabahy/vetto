@@ -278,6 +278,40 @@ def is_valid(args: dict[str, Any], schema: dict[str, Any]) -> tuple[bool, str]:
 _UNICODE = "مرحبا بالعالم"
 _EMOJI = "🎉🚀✅"
 _LONG = "A" * 10_000
+_RTL_LETTERS = "مرحبا"
+_E_ACUTE = "e\u0301"  # e + combining accent: 2 characters for JSON Schema, 1 on screen
+
+
+def _repeat(unit: str, n: int) -> str:
+    """Repeat ``unit`` and cut it to exactly ``n`` code points."""
+    return (unit * (n // len(unit) + 1))[:n]
+
+
+def _unicode_length_probes(name: str, mn: Any, mx: Any) -> list[Probe]:
+    """Length edges where the ways to count a string disagree.
+
+    JSON Schema counts Unicode code points. Servers often count something else: UTF-16 units
+    (JavaScript ``length``, an emoji is 2), UTF-8 bytes (an Arabic letter is 2, an emoji is 4) or
+    visible characters (a letter with a combining accent is 1).
+    """
+    p: list[Probe] = []
+
+    def add(label: str, why: str, value: str, *tags: str) -> None:
+        p.append(Probe(name, "boundary", label, why, value, tags=["unicode_length", *tags]))
+
+    if isinstance(mn, int) and mn > 1:
+        add(f"length min-1 in emoji ({mn - 1})", f"Below minLength {mn}, but long enough if the server counts "
+            "UTF-16 units or bytes.", _repeat("🎉", mn - 1), "lenient")
+        add(f"length min with combining accents ({mn})", f"Exactly minLength {mn}, but too short if the server "
+            "counts visible characters.", _repeat(_E_ACUTE, mn))
+    if isinstance(mx, int) and mx > 0:
+        add(f"length max in emoji ({mx})", f"Exactly maxLength {mx}, but too long if the server counts UTF-16 "
+            "units or bytes.", _repeat("🎉", mx))
+        add(f"length max in Arabic letters ({mx})", f"Exactly maxLength {mx} in right-to-left text, but too long "
+            "if the server counts bytes.", _repeat(_RTL_LETTERS, mx))
+        add(f"length max+1 with combining accents ({mx + 1})", f"Above maxLength {mx}, but short enough if the "
+            "server counts visible characters.", _repeat(_E_ACUTE, mx + 1), "lenient")
+    return p
 
 
 def _date_probes(name: str) -> list[Probe]:
@@ -401,6 +435,9 @@ def field_probes(name: str, schema: dict[str, Any], root: dict[str, Any], requir
         elif fmt == "uuid":
             p += [Probe(name, "equivalence", "malformed uuid", "Invalid UUID class.", "1234-not-a-uuid")]
         pattern = s.get("pattern")
+        if not enum and not fmt and not pattern and "const" not in s:
+            # an enum, a format or a pattern may forbid these characters, so length would not be what is tested
+            p += _unicode_length_probes(name, mn, mx)
         if pattern:
             for bad in ["!!!", " ", "\u0000"]:
                 try:

@@ -8,6 +8,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Boundary: `minLength` and `maxLength` are also tested with emoji, Arabic letters and combining accents, which finds servers that count UTF-16 units, bytes or visible characters instead of code points. Bug zoo: `buggy_profile`.
 - New technique `decision_table`: for schemas with `if` / `then` / `else` or `oneOf`, one call per rule and one per way of breaking it.
 - New technique `pairwise`: for tools with two or more enum or boolean parameters, a small set of calls covers every pair of their values.
 - `vetto schema` prints the JSON Schema of `vetto.yaml` (or writes it with `-o`), so editors can autocomplete the config and flag typos.

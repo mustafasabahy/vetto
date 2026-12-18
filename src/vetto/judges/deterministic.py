@@ -143,6 +143,11 @@ class AcceptsValid(Oracle):
                 if params.get("enum_value") and r.is_error:
                     return self.fail(f"'{st.call.tool}' lists this value in its enum but refused it here "
                                      f"(enum value not usable in this context): {msg}", Severity.LOW, step=i)
+                if params.get("unicode_length"):
+                    return self.fail(f"'{st.call.tool}' rejected text whose length its schema allows "
+                                     f"({st.call.label}). JSON Schema counts Unicode code points; the server may "
+                                     f"count UTF-16 units, bytes or visible characters, or not support these "
+                                     f"characters: {msg}", Severity.LOW, step=i)
                 if params.get("prose_limit"):
                     return self.fail(f"'{st.call.tool}' rejected input that its schema allows, but the field's "
                                      f"description states a limit the schema does not encode. Put the limit in the "

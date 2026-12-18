@@ -6,7 +6,7 @@ This is vetto's own acceptance test (see BUGS.md).
 from __future__ import annotations
 
 from tests.conftest import failed, scan_server
-from vetto.core.models import Verdict
+from vetto.core.models import Severity, Verdict
 
 
 def test_clean_server_has_no_findings() -> None:
@@ -158,3 +158,24 @@ class TestReader:
         run = scan_server("buggy_reader")
         assert not failed(run, "billion laughs")
         assert not failed(run, "truncated PDF")
+
+
+class TestProfile:
+    def test_utf16_counting(self) -> None:
+        run = scan_server("buggy_profile")
+        assert failed(run, "name: length max in emoji (10)", "counts Unicode code points")
+        assert failed(run, "name: length min-1 in emoji (2)", "accepts input its own schema forbids")
+
+    def test_byte_counting(self) -> None:
+        assert failed(scan_server("buggy_profile"), "bio: length max in Arabic letters (20)", "counts Unicode code points")
+
+    def test_visible_character_counting(self) -> None:
+        run = scan_server("buggy_profile")
+        assert failed(run, "status: length max+1 with combining accents (11)", "accepts input its own schema forbids")
+        assert failed(run, "status: length min with combining accents (4)", "counts Unicode code points")
+
+    def test_only_unicode_lengths_are_reported_and_they_are_low(self) -> None:
+        found = scan_server("buggy_profile").findings()
+        assert found
+        assert all("unicode_length" in f.case.tags for f in found), [f.case.title for f in found]
+        assert {f.severity for f in found} == {Severity.LOW}

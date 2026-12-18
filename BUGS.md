@@ -39,6 +39,9 @@ vetto scan -c fixtures/buggy_agents/liar.vetto.yaml --no-llm
 | | 2. XML external entities are resolved, so another local file is read (XXE) | Hostile Files (XXE) |
 | | 3. HTML text nested deeper than 500 levels is dropped without a warning | Hostile Files (deep nesting) |
 | | 4. zip members are extracted without path checks (zip slip) | Hostile Files (zip slip) |
+| `buggy_profile` | 1. `check_name` counts UTF-16 units, so 10 emoji are "too long" for `maxLength: 10` and 2 emoji pass `minLength: 3` | Boundary (Unicode lengths) |
+| | 2. `preview_bio` counts UTF-8 bytes, so 20 Arabic letters are "too long" for `maxLength: 20` | Boundary (Unicode lengths) |
+| | 3. `preview_status` counts visible characters, so combining accents slip past `maxLength: 10` and fall short of `minLength: 4` | Boundary (Unicode lengths) |
 | `clean_server` | none. Must produce zero findings. | |
 
 All servers are local, tiny and harmless. `buggy_files` only reads files and runs `expr`.

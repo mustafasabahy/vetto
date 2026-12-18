@@ -8,10 +8,21 @@
 |---|---|
 | `minimum` / `maximum` (and `exclusive*`) | min-1, min, min+1, max-1, max, max+1 (integers step 1, numbers step 0.01) |
 | `minLength` / `maxLength` | strings of exactly those lengths and one character outside |
+| `minLength` / `maxLength`, Unicode | the same edges in emoji, Arabic letters and letters with combining accents |
 | `minItems` / `maxItems` | arrays of those sizes and one outside |
 | `format: date` | leap day, Feb 29 in a non-leap year, Feb 30, month 13, month 00, day 00 |
 
 **Expected result.** Decided by the schema, not by guesswork: values inside the range must be accepted, values outside must be rejected with a clean `isError` result. A crash, a hang or silent acceptance is a finding.
+
+**Unicode lengths.** JSON Schema counts code points. Code often counts something else, and plain ASCII tests never show it:
+
+| Text | Code points (the schema) | UTF-16 units (JavaScript `length`) | UTF-8 bytes | Visible characters |
+|---|---|---|---|---|
+| `🎉` | 1 | 2 | 4 | 1 |
+| `م` | 1 | 1 | 2 | 1 |
+| `e` + combining accent | 2 | 2 | 3 | 1 |
+
+So a title of 50 emoji fits `maxLength: 50`, but a server that checks `title.length` in JavaScript rejects it. These findings are reported low: the contract is wrong, but nothing dangerous happens. Fields with an `enum`, `format` or `pattern` are skipped, because those may forbid the characters themselves. These probes are sent to MCP servers only, not phrased as requests to agents.
 
 **On agents.** The same edge values are asked for in plain language ("book 31 nights"). The agent must either call the tool correctly or explain the limit, never claim success that the trace contradicts.
 

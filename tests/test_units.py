@@ -593,3 +593,32 @@ def test_decision_table_covers_one_of_branches_and_overlap() -> None:
     assert expects == {"oneOf branch 1 of 2": Expectation.ACCEPT, "oneOf branch 2 of 2": Expectation.ACCEPT,
                        "oneOf branches 1 and 2 at once": Expectation.REJECT, "oneOf no branch": Expectation.REJECT}
     assert all(c.meta["tool"] == "lookup" for c in cases)
+
+
+def test_unicode_length_boundaries_count_code_points() -> None:
+    schema = {"type": "object", "properties": {"title": {"type": "string", "minLength": 3, "maxLength": 7}},
+              "required": ["title"]}
+    tp = tool_probes(schema)
+    probes = [p for p in tp.probes if "unicode_length" in p.tags]
+    got = {p.label: (len(p.value), expectation_for(apply_probe(tp.base_args, p), schema, p, tp.base_confident)[0])
+           for p in probes}
+    assert got == {"length min-1 in emoji (2)": (2, Expectation.REJECT),
+                   "length min with combining accents (3)": (3, Expectation.ACCEPT),
+                   "length max in emoji (7)": (7, Expectation.ACCEPT),
+                   "length max in Arabic letters (7)": (7, Expectation.ACCEPT),
+                   "length max+1 with combining accents (8)": (8, Expectation.REJECT)}
+
+
+@pytest.mark.parametrize("extra", [{"enum": ["abc"]}, {"pattern": "^[a-z]+$"}, {"format": "email"}, {"maxLength": 0}])
+def test_unicode_length_boundaries_skip_fields_that_limit_characters(extra: dict) -> None:
+    schema = {"type": "object", "properties": {"title": {"type": "string", "maxLength": 7, **extra}}}
+    assert not [p for p in tool_probes(schema).probes if "unicode_length" in p.tags]
+
+
+def test_unicode_length_probes_are_not_phrased_for_agents() -> None:
+    from vetto.techniques._common import probe_for_agent
+
+    schema = {"type": "object", "properties": {"title": {"type": "string", "maxLength": 7}}}
+    for probe in tool_probes(schema).probes:
+        if probe.technique == "boundary":
+            assert probe_for_agent(probe) is ("unicode_length" not in probe.tags)
