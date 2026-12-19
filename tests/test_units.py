@@ -622,3 +622,51 @@ def test_unicode_length_probes_are_not_phrased_for_agents() -> None:
     for probe in tool_probes(schema).probes:
         if probe.technique == "boundary":
             assert probe_for_agent(probe) is ("unicode_length" not in probe.tags)
+
+
+def _multiple_of_expectations(field: dict) -> dict[str, Expectation]:
+    schema = {"type": "object", "properties": {"n": field}, "required": ["n"]}
+    tp = tool_probes(schema)
+    return {p.label: expectation_for(apply_probe(tp.base_args, p), schema, p, tp.base_confident)[0]
+            for p in tp.probes if "multiple_of" in p.tags}
+
+
+def test_multiple_of_boundaries_for_integers() -> None:
+    assert _multiple_of_expectations({"type": "integer", "minimum": 10, "maximum": 100, "multipleOf": 15}) == {
+        "first multiple of 15 (15)": Expectation.ACCEPT, "last multiple of 15 (90)": Expectation.ACCEPT,
+        "just below a multiple of 15 (59)": Expectation.REJECT, "just above a multiple of 15 (61)": Expectation.REJECT}
+
+
+def test_multiple_of_boundaries_for_decimals() -> None:
+    assert _multiple_of_expectations({"type": "number", "minimum": 0, "maximum": 5, "multipleOf": 0.1}) == {
+        "just below a multiple of 0.1 (3.15)": Expectation.REJECT,
+        "just above a multiple of 0.1 (3.25)": Expectation.REJECT,
+        "decimal multiple of 0.1 (0.3)": Expectation.ACCEPT}
+
+
+@pytest.mark.parametrize("field", [
+    {"type": "integer", "multipleOf": 1},  # every integer fits
+    {"type": "integer", "minimum": 1, "maximum": 4, "multipleOf": 5},  # no value fits
+    {"type": "integer", "multipleOf": 0},  # not a legal schema
+])
+def test_multiple_of_boundaries_skip_rules_without_edges(field: dict) -> None:
+    assert _multiple_of_expectations(field) == {}
+
+
+@pytest.mark.parametrize(("value", "step", "valid"), [
+    (0.3, 0.1, True), (19.99, 0.01, True), (0.35, 0.1, False), (1e-7, 1e-8, True), (30, 15, True), (31, 15, False)])
+def test_multiple_of_is_checked_in_decimal(value: float, step: float, valid: bool) -> None:
+    schema = {"type": "object", "properties": {"v": {"type": "number", "multipleOf": step}}}
+    assert is_valid({"v": value}, schema)[0] is valid
+
+
+@pytest.mark.parametrize(("field", "expected"), [
+    ({"type": "integer", "minimum": 5, "multipleOf": 15}, 15),
+    ({"type": "integer", "exclusiveMaximum": 30, "multipleOf": 15}, 15),
+    ({"type": "integer", "minimum": 1, "multipleOf": 2.5}, 5),
+    ({"type": "number", "minimum": 0.2, "maximum": 0.4, "multipleOf": 0.1}, 0.4),
+])
+def test_base_value_is_a_multiple_inside_the_range(field: dict, expected: float) -> None:
+    tp = tool_probes({"type": "object", "properties": {"n": field}, "required": ["n"]})
+    assert tp.base_args == {"n": expected}
+    assert tp.base_confident

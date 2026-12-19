@@ -179,3 +179,20 @@ class TestProfile:
         assert found
         assert all("unicode_length" in f.case.tags for f in found), [f.case.title for f in found]
         assert {f.severity for f in found} == {Severity.LOW}
+
+
+class TestSlots:
+    def test_value_between_steps_accepted(self) -> None:
+        run = scan_server("buggy_slots")
+        assert failed(run, "minutes: just below a multiple of 15 (59)", "accepted silently")
+        assert failed(run, "minutes: just above a multiple of 15 (61)", "accepted silently")
+
+    def test_floating_point_remainder(self) -> None:
+        found = [f for f in scan_server("buggy_slots").findings() if "price: decimal multiple of 0.1 (0.3)" in f.case.title]
+        assert [f.severity for f in found] == [Severity.MEDIUM]
+        assert "binary floating point" in found[0].actual
+
+    def test_valid_multiples_pass(self) -> None:
+        run = scan_server("buggy_slots")
+        assert not failed(run, "minutes: first multiple")
+        assert not failed(run, "minutes: last multiple")

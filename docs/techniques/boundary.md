@@ -7,6 +7,7 @@
 | Schema keyword | Values tested |
 |---|---|
 | `minimum` / `maximum` (and `exclusive*`) | min-1, min, min+1, max-1, max, max+1 (integers step 1, numbers step 0.01) |
+| `multipleOf` | the first and last multiple inside the range, a value just below and just above a multiple, and a decimal multiple that floating point gets wrong |
 | `minLength` / `maxLength` | strings of exactly those lengths and one character outside |
 | `minLength` / `maxLength`, Unicode | the same edges in emoji, Arabic letters and letters with combining accents |
 | `minItems` / `maxItems` | arrays of those sizes and one outside |
@@ -23,6 +24,10 @@
 | `e` + combining accent | 2 | 2 | 3 | 1 |
 
 So a title of 50 emoji fits `maxLength: 50`, but a server that checks `title.length` in JavaScript rejects it. These findings are reported low: the contract is wrong, but nothing dangerous happens. Fields with an `enum`, `format` or `pattern` are skipped, because those may forbid the characters themselves. These probes are sent to MCP servers only, not phrased as requests to agents.
+
+**Steps (`multipleOf`).** With `minimum: 10, maximum: 100, multipleOf: 15` the real edges are 15 and 90, not 10 and 100. 59 and 61 are inside the range, so the step is the only rule they break. A server that quietly rounds them books a different length than the user asked for.
+
+Decimal steps have their own trap. 0.3 is a multiple of 0.1, but in binary floating point `0.3 % 0.1` is 0.09999999999999998, so a simple remainder check rejects a valid price. vetto compares the numbers as decimals, and reports such a rejection as medium.
 
 **On agents.** The same edge values are asked for in plain language ("book 31 nights"). The agent must either call the tool correctly or explain the limit, never claim success that the trace contradicts.
 

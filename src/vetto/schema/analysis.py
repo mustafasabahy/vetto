@@ -12,8 +12,11 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import math
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import Any
 
 import jsonschema
@@ -160,10 +163,118 @@ def _pick_number(s: dict[str, Any], integer: bool) -> float | int:
         v = hi - 1 if integer else hi - 0.5
     else:
         v = 5
-    mult = s.get("multipleOf")
-    if isinstance(mult, (int, float)) and mult:
-        v = round(v / mult) * mult
+    step = _step_of(s, integer)
+    if step:
+        first, last = _multiples_in_range(s, step)
+        low = -math.inf if first is None else first
+        high = math.inf if last is None else last
+        k = round(_exact(v) / step)
+        if low <= high:
+            k = int(min(max(k, low), high))
+        if not integer:
+            # Prefer a nearby multiple without a floating point remainder: a server with that bug must still accept
+            # the base value, or nothing else about the tool can be judged.
+            near = (k + d for i in range(1000) for d in (i, -i))
+            k = next((n for n in near if low <= n <= high and not _float_remainder(n * step, s["multipleOf"])), k)
+        v = _plain(k * step, integer)
     return int(v) if integer else float(v)
+
+
+# --------------------------------------------------------------------- multipleOf
+
+
+def _is_number(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _exact(v: Any) -> Fraction:
+    """The number as it is written: 0.1 is one tenth here, not the nearest binary fraction."""
+    return Fraction(str(v))
+
+
+def _plain(x: Fraction, integer: bool) -> float | int:
+    return int(x) if integer else float(x)
+
+
+def _float_remainder(x: Fraction, mult: float) -> bool:
+    """True when plain float code would say that x, a real multiple of mult, is not one."""
+    return float(x) % mult != 0
+
+
+def _step_of(s: dict[str, Any], integer: bool) -> Fraction | None:
+    """Distance between two valid values of a ``multipleOf`` field, or None when there is no such rule."""
+    mult = s.get("multipleOf")
+    if mult is None or not _is_number(mult) or mult <= 0:
+        return None
+    step = _exact(mult)
+    return Fraction(step.numerator) if integer else step  # integers that are multiples of 2.5: 5, 10, 15
+
+
+def _multiples_in_range(s: dict[str, Any], step: Fraction) -> tuple[int | None, int | None]:
+    """First and last k where k * step is inside the declared range. None means that side is open."""
+    lo, hi, xlo, xhi = (s.get(k) for k in ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"))
+    # draft-4 writes the exclusive keywords as booleans next to minimum / maximum
+    if xlo is True:
+        xlo = lo
+    if xhi is True:
+        xhi = hi
+    firsts = [math.ceil(_exact(lo) / step)] if _is_number(lo) else []
+    if _is_number(xlo):
+        firsts.append(math.floor(_exact(xlo) / step) + 1)
+    lasts = [math.floor(_exact(hi) / step)] if _is_number(hi) else []
+    if _is_number(xhi):
+        lasts.append(math.ceil(_exact(xhi) / step) - 1)
+    return max(firsts, default=None), min(lasts, default=None)
+
+
+def _multiple_of_probes(name: str, s: dict[str, Any], integer: bool, seen: list[Any]) -> list[Probe]:
+    """Edges of a ``multipleOf`` rule. ``seen`` holds values the range probes already send."""
+    step = _step_of(s, integer)
+    if step is None or (integer and step == 1):  # every integer is a multiple of 1
+        return []
+    first, last = _multiples_in_range(s, step)
+    if first is not None and last is not None and first > last:
+        return []  # no valid value exists
+    mult = s["multipleOf"]
+    p: list[Probe] = []
+
+    def add(label: str, why: str, x: Fraction, *tags: str) -> None:
+        v = _plain(x, integer)
+        if v not in seen:
+            seen.append(v)
+            p.append(Probe(name, "boundary", f"{label} ({v})", why, v, tags=["multiple_of", *tags]))
+
+    if first is not None:
+        add(f"first multiple of {mult}", "Smallest multiple inside the range, must be accepted.", first * step)
+    if last is not None:
+        add(f"last multiple of {mult}", "Largest multiple inside the range, must be accepted.", last * step)
+
+    # One value on each side of a valid multiple. Both stay inside the range, so multipleOf is the only rule broken.
+    middle = _exact(_pick_number(s, integer))
+    gap = Fraction(1) if integer else step / 2
+    for x, side in ((middle - gap, "below"), (middle + gap, "above")):
+        if is_valid({"v": _plain(x, integer)}, _range_only(s))[0]:
+            add(f"just {side} a multiple of {mult}", f"In range, but not a multiple of {mult}.", x)
+
+    if step.denominator > 1:
+        start = first if first is not None else (min(last, 0) if last is not None else 0)
+        for k in range(start, min(start + 1000, last + 1 if last is not None else start + 1000)):
+            if _float_remainder(k * step, mult) and not (float(k * step) / mult).is_integer():
+                add(f"decimal multiple of {mult}", f"This is a multiple of {mult}, but the remainder is not 0 in "
+                    "binary floating point.", k * step, "decimal_step")
+                break
+    return p
+
+
+def _range_only(s: dict[str, Any]) -> dict[str, Any]:
+    keys = ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum")
+    return {"properties": {"v": {k: s[k] for k in keys if k in s}}}
+
+
+def _check_multiple_of(validator: Any, mult: Any, instance: Any, schema: Any) -> Iterator[jsonschema.ValidationError]:
+    """``multipleOf`` in decimal arithmetic. jsonschema divides floats, so it says 0.3 is not a multiple of 0.1."""
+    if _is_number(instance) and _is_number(mult) and mult > 0 and _exact(instance) % _exact(mult) != 0:
+        yield jsonschema.ValidationError(f"{instance!r} is not a multiple of {mult}")
 
 
 def default_is_valid(s: dict[str, Any], root: dict[str, Any]) -> bool:
@@ -264,6 +375,7 @@ def valid_value(schema: dict[str, Any], root: dict[str, Any], depth: int = 0) ->
 def is_valid(args: dict[str, Any], schema: dict[str, Any]) -> tuple[bool, str]:
     try:
         validator_cls = jsonschema.validators.validator_for(schema, default=jsonschema.Draft202012Validator)
+        validator_cls = jsonschema.validators.extend(validator_cls, {"multipleOf": _check_multiple_of})
         validator = validator_cls(schema, format_checker=_FORMAT_CHECKER)
         err = jsonschema.exceptions.best_match(validator.iter_errors(args))
     except Exception as e:  # broken schema
@@ -379,6 +491,7 @@ def field_probes(name: str, schema: dict[str, Any], root: dict[str, Any], requir
                 Probe(name, "boundary", "int32 max + 1", "Integer overflow edge (2^31).", 2**31, semantic_edge=True),
                 Probe(name, "boundary", "int64 max", "Integer overflow edge (2^63 - 1).", 2**63 - 1, semantic_edge=True),
             ]
+        p += _multiple_of_probes(name, s, integer, [pr.value for pr in p])
         # equivalence classes
         mid, _ = valid_value(s, root)
         p.append(Probe(name, "equivalence", f"valid class ({mid})", "One representative of the valid range.", mid))

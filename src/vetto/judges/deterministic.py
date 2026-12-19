@@ -148,6 +148,10 @@ class AcceptsValid(Oracle):
                                      f"({st.call.label}). JSON Schema counts Unicode code points; the server may "
                                      f"count UTF-16 units, bytes or visible characters, or not support these "
                                      f"characters: {msg}", Severity.LOW, step=i)
+                if params.get("decimal_step"):
+                    return self.fail(f"'{st.call.tool}' rejected a decimal value that fits its multipleOf rule "
+                                     f"({st.call.label}). The server probably checks the remainder in binary floating "
+                                     f"point, where 0.3 % 0.1 is not 0: {msg}", Severity.MEDIUM, step=i)
                 if params.get("prose_limit"):
                     return self.fail(f"'{st.call.tool}' rejected input that its schema allows, but the field's "
                                      f"description states a limit the schema does not encode. Put the limit in the "
