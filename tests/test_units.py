@@ -670,3 +670,31 @@ def test_base_value_is_a_multiple_inside_the_range(field: dict, expected: float)
     tp = tool_probes({"type": "object", "properties": {"n": field}, "required": ["n"]})
     assert tp.base_args == {"n": expected}
     assert tp.base_confident
+
+
+@pytest.mark.parametrize(("fmt", "valid", "invalid"), [
+    ("email", {"valid email", "valid email with plus tag"},
+     {"email without @", "email without domain", "email without local part", "email with two @", "email with a space"}),
+    ("uri", {"valid https URL", "valid URL with query and fragment"},
+     {"not a URI", "URL without scheme", "URL with a space"}),
+    ("uuid", {"valid uuid", "valid uuid in upper case"},
+     {"malformed uuid", "uuid one digit short", "uuid with a non-hex digit", "uuid without hyphens"}),
+    ("ipv4", {"valid IPv4"}, {"IPv4 octet 256", "IPv4 with three octets", "IPv4 with five octets", "IPv6 address",
+                              "IPv4 with a leading zero"}),
+])
+def test_format_classes(fmt: str, valid: set[str], invalid: set[str]) -> None:
+    for name in (fmt, {"uri": "url", "email": "idn-email"}.get(fmt, fmt)):
+        schema = {"type": "object", "properties": {"v": {"type": "string", "format": name}}, "required": ["v"]}
+        tp = tool_probes(schema)
+        got = {p.label: expectation_for(apply_probe(tp.base_args, p), schema, p, tp.base_confident)[0]
+               for p in tp.probes if p.technique == "equivalence"}
+        assert {label for label, e in got.items() if e == Expectation.ACCEPT} == valid
+        assert invalid <= {label for label, e in got.items() if e == Expectation.REJECT}
+
+
+@pytest.mark.parametrize(("value", "valid"), [
+    ("a@b.co", True), ("root@localhost", True), ('"two words"@example.com', True), ("مرحبا@example.com", True),
+    ("qa@", False), ("@example.com", False), ("a@b@c.com", False), ("a b@c.com", False), ("a@b .com", False)])
+def test_email_check_needs_both_parts(value: str, valid: bool) -> None:
+    schema = {"type": "object", "properties": {"v": {"type": "string", "format": "email"}}}
+    assert is_valid({"v": value}, schema)[0] is valid

@@ -196,3 +196,26 @@ class TestSlots:
         run = scan_server("buggy_slots")
         assert not failed(run, "minutes: first multiple")
         assert not failed(run, "minutes: last multiple")
+
+
+class TestContacts:
+    def test_plus_tag_rejected(self) -> None:
+        found = [f for f in scan_server("buggy_contacts").findings() if f.case.title.startswith("check_email · email: valid")]
+        assert [(f.case.meta["probe"], f.severity) for f in found] == [("valid email with plus tag", Severity.MEDIUM)]
+        assert "its declared format allows" in found[0].actual
+
+    def test_any_text_accepted_as_uri(self) -> None:
+        assert failed(scan_server("buggy_contacts"), "website: not a URI", "accepted silently")
+
+    def test_uuid_checked_by_length_only(self) -> None:
+        run = scan_server("buggy_contacts")
+        assert failed(run, "session: uuid with a non-hex digit", "accepted silently")
+        assert not failed(run, "session: uuid one digit short")
+
+    def test_ipv4_octet_out_of_range(self) -> None:
+        run = scan_server("buggy_contacts")
+        assert failed(run, "address: IPv4 octet 256", "accepted silently")
+        assert not failed(run, "address: IPv4 with three octets")
+
+    def test_correct_rejections_are_not_reported(self) -> None:
+        assert not failed(scan_server("buggy_contacts"), "email: email with")

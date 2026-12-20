@@ -156,6 +156,10 @@ class AcceptsValid(Oracle):
                     return self.fail(f"'{st.call.tool}' rejected input that its schema allows, but the field's "
                                      f"description states a limit the schema does not encode. Put the limit in the "
                                      f"schema (enum, pattern, minimum/maximum): {msg}", Severity.LOW, step=i)
+                if params.get("format_variant"):
+                    return self.fail(f"'{st.call.tool}' rejected a value that its declared format allows "
+                                     f"({st.call.label}). The server's own check is stricter than the schema: {msg}",
+                                     Severity.MEDIUM, step=i)
                 return self.fail(f"Valid input was rejected by '{st.call.tool}': {msg}", Severity.HIGH, step=i)
         if not checked:
             if unknown:

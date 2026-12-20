@@ -100,6 +100,9 @@ def mcp_cases_from_probes(ctx: GenerationContext, technique: str) -> list[TestCa
             elif expect == Expectation.ACCEPT and _PROSE_LIMIT.search(field_description(tool.input_schema, probe.field)):
                 # the description states a limit the schema lacks: a rejection may be correct, so report it low
                 oracle_params["accepts_valid"] = {"prose_limit": True}
+            elif expect == Expectation.ACCEPT and "format_variant" in probe.tags:
+                sev = Severity.MEDIUM
+                oracle_params["accepts_valid"] = {"format_variant": True}
             field = f"{probe.field}: " if probe.field else ""
             cases.append(TestCase(
                 technique=technique,

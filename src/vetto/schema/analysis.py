@@ -25,6 +25,27 @@ from jsonschema import FormatChecker
 from vetto.core.models import Expectation
 
 _FORMAT_CHECKER = FormatChecker()
+
+
+@_FORMAT_CHECKER.checks("email")
+@_FORMAT_CHECKER.checks("idn-email")
+def _is_email(value: object) -> bool:
+    """The parts every email address needs. jsonschema only looks for an "@", so it calls "qa@" valid."""
+    if not isinstance(value, str):
+        return True
+    local, at, domain = value.rpartition("@")
+    if not (at and local and domain) or re.search(r"\s", domain):
+        return False
+    quoted = len(local) > 2 and local[0] == local[-1] == '"'  # "two words"@example.com is legal
+    return quoted or not re.search(r"[\s@]", local)
+
+
+@_FORMAT_CHECKER.checks("url")
+def _is_url(value: object) -> bool:
+    """"url" is not a JSON Schema format, but schemas use it. It means the same as "uri"."""
+    return _FORMAT_CHECKER.conforms(value, "uri")
+
+
 MISSING = object()
 
 
@@ -441,6 +462,62 @@ def _date_probes(name: str) -> list[Probe]:
     ]
 
 
+# One value per class: label, why, value, tags.
+#   format_variant: a valid spelling that home-made checks often reject
+#   lenient: a sloppy spelling that many parsers repair, so accepting it is a mismatch, not a danger
+_EMAIL_CLASSES: list[tuple[str, str, str, list[str]]] = [
+    ("valid email", "Valid email class.", "qa.tester@example.com", []),
+    ("valid email with plus tag", "Valid email class: + is allowed before the @.", "qa.tester+vetto@example.com",
+     ["format_variant"]),
+    ("email without @", "Invalid email class.", "not-an-email", []),
+    ("email without domain", "Invalid email class.", "qa@", []),
+    ("email without local part", "Invalid email class: nothing before the @.", "@example.com", []),
+    ("email with two @", "Invalid email class.", "qa@tester@example.com", []),
+    ("email with a space", "Invalid email class.", "qa tester@example.com", []),
+]
+_URI_CLASSES: list[tuple[str, str, str, list[str]]] = [
+    ("valid https URL", "Valid URI class.", "https://example.com/a", []),
+    ("valid URL with query and fragment", "Valid URI class: query, percent-encoding and fragment.",
+     "https://example.com/a?q=x%20y&page=2#top", ["format_variant"]),
+    ("not a URI", "Invalid URI class.", "not a url", []),
+    ("URL without scheme", "Invalid URI class: a URI starts with a scheme such as https.", "example.com/a", ["lenient"]),
+    ("URL with a space", "Invalid URI class: a space must be written as %20.", "https://example.com/a b", ["lenient"]),
+]
+_FORMAT_CLASSES: dict[str, list[tuple[str, str, str, list[str]]]] = {
+    "email": _EMAIL_CLASSES,
+    "idn-email": _EMAIL_CLASSES,
+    "uri": _URI_CLASSES,
+    "url": _URI_CLASSES,
+    "uuid": [
+        ("valid uuid", "Valid UUID class.", "123e4567-e89b-42d3-a456-426614174000", []),
+        ("valid uuid in upper case", "Valid UUID class: upper and lower case mean the same.",
+         "123E4567-E89B-42D3-A456-426614174000", ["format_variant"]),
+        ("malformed uuid", "Invalid UUID class.", "1234-not-a-uuid", []),
+        ("uuid one digit short", "Invalid UUID class: 31 hex digits instead of 32.",
+         "123e4567-e89b-42d3-a456-42661417400", []),
+        ("uuid with a non-hex digit", "Invalid UUID class: the length is right, but g is not a hex digit.",
+         "123e4567-e89b-42d3-a456-42661417400g", []),
+        ("uuid without hyphens", "Invalid UUID class: the format requires the hyphens.",
+         "123e4567e89b42d3a456426614174000", ["lenient"]),
+    ],
+    # Every address is from a range reserved for documentation, so a tool that connects to it reaches nobody.
+    "ipv4": [
+        ("valid IPv4", "Valid IPv4 class.", "192.0.2.10", []),
+        ("IPv4 octet 256", "Invalid IPv4 class: an octet goes up to 255.", "192.0.2.256", []),
+        ("IPv4 with three octets", "Invalid IPv4 class.", "192.0.2", []),
+        ("IPv4 with five octets", "Invalid IPv4 class.", "192.0.2.10.1", []),
+        ("IPv6 address", "Invalid class for ipv4: the other address family.", "2001:db8::1", []),
+        ("IPv4 with a leading zero", "Invalid IPv4 class: some parsers read 010 as octal 8, others as 10.",
+         "192.0.2.010", ["lenient"]),
+    ],
+}
+
+
+def _format_probes(name: str, fmt: str) -> list[Probe]:
+    return [Probe(name, "equivalence", label, why, value, tags=list(tags))
+            for label, why, value, tags in _FORMAT_CLASSES.get(fmt, [])]
+
+
 def field_probes(name: str, schema: dict[str, Any], root: dict[str, Any], required: bool) -> list[Probe]:
     s = resolve(schema, root)
     ts = types_of(s)
@@ -534,19 +611,8 @@ def field_probes(name: str, schema: dict[str, Any], root: dict[str, Any], requir
                 for pr in probes:
                     pr.semantic_edge = True
             p += probes
-        elif fmt in ("email", "idn-email"):
-            p += [
-                Probe(name, "equivalence", "valid email", "Valid email class.", "qa.tester@example.com"),
-                Probe(name, "equivalence", "email without @", "Invalid email class.", "not-an-email"),
-                Probe(name, "equivalence", "email without domain", "Invalid email class.", "qa@"),
-            ]
-        elif fmt in ("uri", "url"):
-            p += [
-                Probe(name, "equivalence", "valid https URL", "Valid URI class.", "https://example.com/a"),
-                Probe(name, "equivalence", "not a URI", "Invalid URI class.", "not a url"),
-            ]
-        elif fmt == "uuid":
-            p += [Probe(name, "equivalence", "malformed uuid", "Invalid UUID class.", "1234-not-a-uuid")]
+        elif isinstance(fmt, str):
+            p += _format_probes(name, fmt)
         pattern = s.get("pattern")
         if not enum and not fmt and not pattern and "const" not in s:
             # an enum, a format or a pattern may forbid these characters, so length would not be what is tested
