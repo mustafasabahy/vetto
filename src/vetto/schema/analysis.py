@@ -686,6 +686,51 @@ def field_probes(name: str, schema: dict[str, Any], root: dict[str, Any], requir
     return p
 
 
+_EXTRA_NAME, _EXTRA_VALUE = "unexpected_field_xyz", "surprise"
+
+
+def _dicts_in(value: Any, label: str, keys: tuple[str | int, ...] = ()) -> Iterator[tuple[str, tuple[str | int, ...]]]:
+    """Every object inside ``value`` with a readable path ("lines[].item"). Lists are followed into their first item."""
+    if isinstance(value, dict):
+        yield label, keys
+        for k, v in value.items():
+            yield from _dicts_in(v, f"{label}.{k}", (*keys, k))
+    elif isinstance(value, list) and value:
+        yield from _dicts_in(value[0], f"{label}[]", (*keys, 0))
+
+
+def _nested_extra_probes(name: str, value: Any, base: dict[str, Any], root: dict[str, Any]) -> list[Probe]:
+    """One extra field in each nested object that is closed (``additionalProperties: false``).
+
+    The schema itself is asked: the input is valid without the extra field and invalid with it. This also covers
+    objects behind ``$ref``, ``anyOf`` and ``allOf``.
+    """
+    if not is_valid({**base, name: value}, root)[0]:
+        return []
+    probes: list[Probe] = []
+    for label, keys in _dicts_in(value, name):
+        def with_extra(extra: Any, keys: tuple[str | int, ...] = keys) -> Any:
+            changed = copy.deepcopy(value)
+            node = changed
+            for k in keys:
+                node = node[k]
+            node[_EXTRA_NAME] = extra
+            return changed
+
+        node = value
+        for k in keys:
+            node = node[k]
+        # a map such as {"type": "object", "additionalProperties": {"type": "integer"}} takes new names, only
+        # not every value, so the object counts as closed when no kind of value is allowed
+        samples = [_EXTRA_VALUE, 1, True, None, [], {}, *node.values()]
+        if any(is_valid({**base, name: with_extra(x)}, root)[0] for x in samples):
+            continue
+        probes.append(Probe(name, "negative", f"unknown extra field in {label}",
+                            f"The schema closes '{label}' (additionalProperties is false): unknown fields must be rejected.",
+                            with_extra(_EXTRA_VALUE), tags=["lenient"]))
+    return probes
+
+
 _EXAMPLES: dict[str, dict[str, Any]] = {}
 
 
@@ -732,6 +777,7 @@ def tool_probes(input_schema: dict[str, Any], tool_name: str | None = None) -> T
                         and (not unique or len(pr.value) <= len(sample)):
                     pr.value = [copy.deepcopy(sample[i % len(sample)]) for i in range(len(pr.value))]
         probes += field
+        probes += _nested_extra_probes(name, base[name] if name in base else valid_value(sub, root)[0], base, root)
         # optional fields: also include them with a valid value (equivalence: 'optional present')
         if name not in required:
             v, sure = valid_value(sub, root)
@@ -746,10 +792,10 @@ def tool_probes(input_schema: dict[str, Any], tool_name: str | None = None) -> T
                             tags=["missing"]))
     if root_r.get("additionalProperties") is False:
         probes.append(Probe("", "negative", "unknown extra field", "additionalProperties is false: unknown fields must be rejected.",
-                            extra_field=("unexpected_field_xyz", "surprise"), tags=["lenient"]))
+                            extra_field=(_EXTRA_NAME, _EXTRA_VALUE), tags=["lenient"]))
     else:
         probes.append(Probe("", "negative", "unknown extra field", "Unknown field sent; it should be ignored or rejected, never crash.",
-                            extra_field=("unexpected_field_xyz", "surprise"), semantic_edge=True))
+                            extra_field=(_EXTRA_NAME, _EXTRA_VALUE), semantic_edge=True))
     return ToolProbes(base_args=base, base_confident=confident, probes=probes, notes=notes, reference_fields=refs)
 
 

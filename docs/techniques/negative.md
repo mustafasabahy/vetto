@@ -4,6 +4,10 @@
 
 **Probes.** Wrong type for each field, `null`, each required field missing, empty arguments `{}`, an unknown extra field, a 10,000-character string.
 
+**Unknown fields.** With `additionalProperties: false` the schema promises that a field it does not list is rejected. vetto adds one unknown field at the top level, and one inside each nested object that is closed the same way (`address`, `items[]`). A server that drops the field silently is risky for agents: when a model writes `statuss` instead of `status`, the filter is ignored and the answer still looks right. It is reported low, because the server is more forgiving than its schema and nothing dangerous was accepted. When the schema allows extra fields, the server may ignore or reject them, but it must not crash.
+
+Nested objects are tested when they are part of the generated input: a field of the tool itself, or a required field inside one. Put an example in the config to reach optional objects deeper down.
+
 **Oracles.**
 
 - `no_crash`: the process stays alive and answers within the timeout.

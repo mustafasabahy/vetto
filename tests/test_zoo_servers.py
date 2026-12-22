@@ -219,3 +219,18 @@ class TestContacts:
 
     def test_correct_rejections_are_not_reported(self) -> None:
         assert not failed(scan_server("buggy_contacts"), "email: email with")
+
+
+class TestParcels:
+    def test_unknown_field_dropped_silently(self) -> None:
+        assert failed(scan_server("buggy_parcels"), "find_parcels · unknown extra field", "its own schema forbids")
+
+    def test_unknown_field_in_nested_objects(self) -> None:
+        run = scan_server("buggy_parcels")
+        assert failed(run, "quote_delivery · address: unknown extra field in address", "its own schema forbids")
+        assert failed(run, "quote_delivery · items: unknown extra field in items[]", "its own schema forbids")
+
+    def test_only_unknown_fields_are_reported_and_they_are_low(self) -> None:
+        found = scan_server("buggy_parcels").findings()
+        assert len(found) == 3, [f"{f.case.title}: {f.actual}" for f in found]
+        assert {f.severity for f in found} == {Severity.LOW}

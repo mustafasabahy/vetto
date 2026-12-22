@@ -48,6 +48,8 @@ vetto scan -c fixtures/buggy_agents/liar.vetto.yaml --no-llm
 | | 2. `check_website` relies on `urlsplit`, which never fails, so `not a url` passes | Equivalence (uri) |
 | | 3. `check_session` only counts 36 characters, so a UUID with the letter g passes | Equivalence (uuid) |
 | | 4. `check_address` matches `\d{1,3}` per octet, so 192.0.2.256 passes | Equivalence (ipv4) |
+| `buggy_parcels` | 1. `find_parcels` drops fields it does not know, so a misspelled filter returns every parcel (`additionalProperties: false`) | Negative (unknown extra field) |
+| | 2. `quote_delivery` checks unknown fields at the top level only, not in `address` or `items[]` | Negative (unknown extra field in a nested object) |
 | `clean_server` | none. Must produce zero findings. | |
 
 All servers are local, tiny and harmless. `buggy_files` only reads files and runs `expr`.

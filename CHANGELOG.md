@@ -8,6 +8,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Negative: when a nested object or a list item sets `additionalProperties: false`, an unknown field inside it must be rejected too. Before, only the top level was tested. Bug zoo: `buggy_parcels`.
 - Equivalence: more valid and invalid classes for the formats `email`, `uri`, `uuid` and `ipv4`. vetto's own email check now needs text on both sides of the `@`, so a server that rejects `qa@` is no longer reported. `format: url` is checked like `uri`. Bug zoo: `buggy_contacts`.
 - Boundary: edges for `multipleOf` (first and last multiple in range, values just beside a multiple, decimals that break a floating point remainder check). vetto itself now checks `multipleOf` in decimal, so 0.3 counts as a multiple of 0.1. Bug zoo: `buggy_slots`.
 - Boundary: `minLength` and `maxLength` are also tested with emoji, Arabic letters and combining accents, which finds servers that count UTF-16 units, bytes or visible characters instead of code points. Bug zoo: `buggy_profile`.

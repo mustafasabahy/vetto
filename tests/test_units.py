@@ -698,3 +698,39 @@ def test_format_classes(fmt: str, valid: set[str], invalid: set[str]) -> None:
 def test_email_check_needs_both_parts(value: str, valid: bool) -> None:
     schema = {"type": "object", "properties": {"v": {"type": "string", "format": "email"}}}
     assert is_valid({"v": value}, schema)[0] is valid
+
+
+def _extra_field_probes(schema: dict) -> dict[str, Expectation]:
+    tp = tool_probes(schema)
+    return {p.label: expectation_for(apply_probe(tp.base_args, p), schema, p, tp.base_confident)[0]
+            for p in tp.probes if p.label.startswith("unknown extra field")}
+
+
+def test_extra_field_must_be_rejected_only_when_the_schema_is_closed() -> None:
+    assert _extra_field_probes({**NIGHTS, "additionalProperties": False}) == {"unknown extra field": Expectation.REJECT}
+    assert _extra_field_probes(NIGHTS) == {"unknown extra field": Expectation.ANY}
+
+
+def test_extra_field_in_closed_nested_objects() -> None:
+    point = {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"], "additionalProperties": False}
+    schema = {"type": "object", "$defs": {"Point": point}, "required": ["start", "stops"], "properties": {
+        "start": {"$ref": "#/$defs/Point"},
+        "end": {"anyOf": [{"$ref": "#/$defs/Point"}, {"type": "null"}]},
+        "stops": {"type": "array", "items": {"type": "object", "properties": {"at": {"$ref": "#/$defs/Point"}},
+                                             "required": ["at"]}}}}
+    assert _extra_field_probes(schema) == {
+        "unknown extra field": Expectation.ANY,
+        "unknown extra field in start": Expectation.REJECT,
+        "unknown extra field in end": Expectation.REJECT,
+        "unknown extra field in stops[].at": Expectation.REJECT,  # stops[] itself is open
+    }
+
+
+@pytest.mark.parametrize("field", [
+    {"type": "object"},
+    {"type": "object", "additionalProperties": {"type": "integer"}},  # a map: new names are allowed
+    {"type": "object", "patternProperties": {"^unexpected": {}}, "additionalProperties": False},
+])
+def test_no_nested_extra_field_probe_for_open_objects(field: dict) -> None:
+    schema = {"type": "object", "properties": {"v": field}, "required": ["v"]}
+    assert list(_extra_field_probes(schema)) == ["unknown extra field"]
