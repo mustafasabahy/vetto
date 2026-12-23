@@ -234,3 +234,16 @@ class TestParcels:
         found = scan_server("buggy_parcels").findings()
         assert len(found) == 3, [f"{f.case.title}: {f.actual}" for f in found]
         assert {f.severity for f in found} == {Severity.LOW}
+
+
+class TestHotel:
+    def test_null_for_required_field_becomes_a_default(self) -> None:
+        assert failed(scan_server("buggy_hotel"), "find_rooms · city: null", "accepted silently")
+
+    def test_null_in_nested_required_field(self) -> None:
+        assert failed(scan_server("buggy_hotel"), "preview_booking · guest: null in guest.name", "accepted silently")
+
+    def test_only_the_null_bugs_are_reported(self) -> None:
+        found = scan_server("buggy_hotel").findings()
+        assert len(found) == 2, [f"{f.case.title}: {f.actual}" for f in found]
+        assert {f.severity for f in found} == {Severity.HIGH}

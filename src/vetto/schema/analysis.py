@@ -518,10 +518,35 @@ def _format_probes(name: str, fmt: str) -> list[Probe]:
             for label, why, value, tags in _FORMAT_CLASSES.get(fmt, [])]
 
 
+def _with_declared_null(node: Any) -> Any:
+    """The same schema, with null spelled out where the author clearly meant to allow it.
+
+    ``nullable: true`` is OpenAPI and unknown to JSON Schema. ``type: [string, null]`` next to an enum without null
+    forbids null on paper only. Reporting a server that accepts null there would be noise.
+    """
+    if isinstance(node, list):
+        return [_with_declared_null(x) for x in node]
+    if not isinstance(node, dict):
+        return node
+    out = {k: _with_declared_null(v) for k, v in node.items()}
+    types = types_of({"type": node.get("type")})
+    if types and (node.get("nullable") is True or "null" in types):
+        out["type"] = list(dict.fromkeys([*types, "null"]))
+        if isinstance(node.get("enum"), list):
+            out["enum"] = [*node["enum"], None]
+    return out
+
+
+def _null_allowed(name: str, schema: dict[str, Any], root: dict[str, Any]) -> bool:
+    """Ask the schema itself, so ``$ref``, ``anyOf``, ``allOf`` and enums that contain null are all covered."""
+    only_field: dict[str, Any] = {k: root[k] for k in ("$schema", "$defs", "definitions") if k in root}
+    only_field["properties"] = {**(root.get("properties") or {}), name: schema}
+    return is_valid({name: None}, _with_declared_null(only_field))[0]
+
+
 def field_probes(name: str, schema: dict[str, Any], root: dict[str, Any], required: bool) -> list[Probe]:
     s = resolve(schema, root)
     ts = types_of(s)
-    nullable = "null" in ts or s.get("nullable") is True
     main = next((t for t in ts if t != "null"), ts[0] if ts else None)
     p: list[Probe] = []
 
@@ -675,7 +700,10 @@ def field_probes(name: str, schema: dict[str, Any], root: dict[str, Any], requir
     if required:
         p.append(Probe(name, "negative", "missing required field", f"'{name}' is required; omit it.", MISSING,
                        tags=["missing"]))
-    if not nullable:
+    if not ts and _null_allowed(name, schema, root):
+        p.append(Probe(name, "negative", "null", "The schema gives no type, so null is allowed; it must not crash.", None,
+                       semantic_edge=True))
+    elif not _null_allowed(name, schema, root):
         # null on an optional field is commonly read as "not sent": lenient, not dangerous
         p.append(Probe(name, "negative", "null", "Null where the schema does not allow null.", None,
                        tags=[] if required else ["lenient"]))
@@ -699,6 +727,44 @@ def _dicts_in(value: Any, label: str, keys: tuple[str | int, ...] = ()) -> Itera
         yield from _dicts_in(value[0], f"{label}[]", (*keys, 0))
 
 
+def _with_key(value: Any, keys: tuple[str | int, ...], key: str, new: Any) -> Any:
+    """A copy of ``value`` where the object at path ``keys`` has ``key`` set to ``new`` (MISSING removes it)."""
+    changed = copy.deepcopy(value)
+    node = changed
+    for k in keys:
+        node = node[k]
+    if new is MISSING:
+        node.pop(key, None)
+    else:
+        node[key] = new
+    return changed
+
+
+def _nested_null_probes(name: str, value: Any, base: dict[str, Any], root: dict[str, Any]) -> list[Probe]:
+    """Null for each required field inside a nested object, when the schema does not allow null there.
+
+    A field counts as required when the input is valid with it and invalid without it.
+    """
+    root = _with_declared_null(root)
+
+    def valid(v: Any) -> bool:
+        return is_valid({**base, name: v}, root)[0]
+
+    if not valid(value):
+        return []
+    probes: list[Probe] = []
+    for label, keys in _dicts_in(value, name):
+        node = value
+        for k in keys:
+            node = node[k]
+        for key in node:
+            with_null = _with_key(value, keys, key, None)
+            if not valid(with_null) and not valid(_with_key(value, keys, key, MISSING)):
+                probes.append(Probe(name, "negative", f"null in {label}.{key}",
+                                    f"'{label}.{key}' is required and the schema does not allow null.", with_null))
+    return probes
+
+
 def _nested_extra_probes(name: str, value: Any, base: dict[str, Any], root: dict[str, Any]) -> list[Probe]:
     """One extra field in each nested object that is closed (``additionalProperties: false``).
 
@@ -709,25 +775,17 @@ def _nested_extra_probes(name: str, value: Any, base: dict[str, Any], root: dict
         return []
     probes: list[Probe] = []
     for label, keys in _dicts_in(value, name):
-        def with_extra(extra: Any, keys: tuple[str | int, ...] = keys) -> Any:
-            changed = copy.deepcopy(value)
-            node = changed
-            for k in keys:
-                node = node[k]
-            node[_EXTRA_NAME] = extra
-            return changed
-
         node = value
         for k in keys:
             node = node[k]
         # a map such as {"type": "object", "additionalProperties": {"type": "integer"}} takes new names, only
         # not every value, so the object counts as closed when no kind of value is allowed
         samples = [_EXTRA_VALUE, 1, True, None, [], {}, *node.values()]
-        if any(is_valid({**base, name: with_extra(x)}, root)[0] for x in samples):
+        if any(is_valid({**base, name: _with_key(value, keys, _EXTRA_NAME, x)}, root)[0] for x in samples):
             continue
         probes.append(Probe(name, "negative", f"unknown extra field in {label}",
                             f"The schema closes '{label}' (additionalProperties is false): unknown fields must be rejected.",
-                            with_extra(_EXTRA_VALUE), tags=["lenient"]))
+                            _with_key(value, keys, _EXTRA_NAME, _EXTRA_VALUE), tags=["lenient"]))
     return probes
 
 
@@ -777,7 +835,9 @@ def tool_probes(input_schema: dict[str, Any], tool_name: str | None = None) -> T
                         and (not unique or len(pr.value) <= len(sample)):
                     pr.value = [copy.deepcopy(sample[i % len(sample)]) for i in range(len(pr.value))]
         probes += field
-        probes += _nested_extra_probes(name, base[name] if name in base else valid_value(sub, root)[0], base, root)
+        nested = base[name] if name in base else valid_value(sub, root)[0]
+        probes += _nested_null_probes(name, nested, base, root)
+        probes += _nested_extra_probes(name, nested, base, root)
         # optional fields: also include them with a valid value (equivalence: 'optional present')
         if name not in required:
             v, sure = valid_value(sub, root)

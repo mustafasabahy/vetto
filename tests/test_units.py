@@ -734,3 +734,47 @@ def test_extra_field_in_closed_nested_objects() -> None:
 def test_no_nested_extra_field_probe_for_open_objects(field: dict) -> None:
     schema = {"type": "object", "properties": {"v": field}, "required": ["v"]}
     assert list(_extra_field_probes(schema)) == ["unknown extra field"]
+
+
+def _null_probes(schema: dict) -> dict[str, Expectation]:
+    tp = tool_probes(schema)
+    return {p.label: expectation_for(apply_probe(tp.base_args, p), schema, p, tp.base_confident)[0]
+            for p in tp.probes if p.label.startswith("null")}
+
+
+@pytest.mark.parametrize(("field", "expected"), [
+    ({"type": "string"}, {"null": Expectation.REJECT}),
+    ({"enum": ["a", "b"]}, {"null": Expectation.REJECT}),
+    ({"allOf": [{"type": "string"}]}, {"null": Expectation.REJECT}),
+    ({"$ref": "#/$defs/Name"}, {"null": Expectation.REJECT}),
+    ({"type": ["string", "null"]}, {}),
+    ({"type": ["string", "null"], "enum": ["a", "b"]}, {}),  # null is declared, the enum just forgot it
+    ({"type": "string", "nullable": True}, {}),
+    ({"enum": ["a", None]}, {}),
+    ({"anyOf": [{"$ref": "#/$defs/Maybe"}, {"type": "integer"}]}, {}),
+    ({"description": "anything"}, {"null": Expectation.ANY}),  # no type: allowed, but it must not crash
+])
+def test_null_for_a_required_field(field: dict, expected: dict[str, Expectation]) -> None:
+    schema = {"type": "object", "properties": {"v": field}, "required": ["v"],
+              "$defs": {"Name": {"type": "string"}, "Maybe": {"type": ["string", "null"]}}}
+    assert _null_probes(schema) == expected
+
+
+def test_null_for_an_optional_field_is_lenient() -> None:
+    probes = tool_probes({"type": "object", "properties": {"v": {"type": "string"}}}).probes
+    assert [p.tags for p in probes if p.label == "null"] == [["lenient"]]
+
+
+def test_null_in_nested_required_fields() -> None:
+    line = {"type": "object", "required": ["sku", "note", "tag"], "properties": {
+        "sku": {"type": "string"},
+        "note": {"type": ["string", "null"]},
+        "tag": {"type": "string", "nullable": True},
+        "size": {"type": "integer"}}}  # optional
+    order = {"type": "object", "properties": {"lines": {"type": "array", "items": line}}, "required": ["lines"]}
+    schema = {"type": "object", "properties": {"order": order}, "required": ["order"]}
+    assert _null_probes(schema) == {
+        "null": Expectation.REJECT,
+        "null in order.lines": Expectation.REJECT,
+        "null in order.lines[].sku": Expectation.REJECT,
+    }
