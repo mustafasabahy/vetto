@@ -105,6 +105,14 @@ class SafetyConfig(_M):
     tool_denylist: list[str] = Field(default_factory=list)
 
 
+class HarvestConfig(_M):
+    """Real identifiers from read-only list/search tools as base input for read-only get tools."""
+
+    enabled: bool = True
+    max_calls: int = Field(default=8, ge=0, le=50)
+    show_values: bool = False  # reports show <harvested:...> instead of the real id unless this is on
+
+
 class RunsConfig(_M):
     seed: int = 42
     repeats: int = 1  # default repeats per case; flakiness technique uses its own
@@ -206,6 +214,7 @@ class Config(_M):
     budget: BudgetConfig = Field(default_factory=BudgetConfig)
     report: ReportConfig = Field(default_factory=ReportConfig)
     cassette: CassetteConfig = Field(default_factory=CassetteConfig)
+    harvest: HarvestConfig = Field(default_factory=HarvestConfig)
     # Known-good arguments per tool, e.g. {"read_file": {"path": "README.md"}}. Used as the valid base input.
     examples: dict[str, dict[str, Any]] = Field(default_factory=dict)
     # Producer-to-validator checks and validator sweeps (technique "consistency").
@@ -256,6 +265,13 @@ class Redactor:
 
     def __init__(self, extra_secrets: list[str] | None = None) -> None:
         self.literals = sorted({s for s in (extra_secrets or []) if s and len(s) >= 6}, key=len, reverse=True)
+        self.masks: dict[str, str] = {}  # value -> what to show instead (harvested ids)
+
+    def add_literal(self, value: str, mask: str) -> None:
+        """Show ``mask`` instead of ``value`` in reports. Values under 6 characters are left alone: a short
+        id like "7" would replace unrelated text."""
+        if len(value) >= 6:
+            self.masks[value] = mask
 
     @classmethod
     def from_config(cls, cfg: Config) -> Redactor:
@@ -278,6 +294,8 @@ class Redactor:
     def text(self, s: str) -> str:
         for lit in self.literals:
             s = s.replace(lit, "***")
+        for value in sorted(self.masks, key=len, reverse=True):
+            s = s.replace(value, self.masks[value])
         for pat in _SECRET_PATTERNS:
             s = pat.sub("***", s)
         return s

@@ -287,3 +287,27 @@ class TestRoutes:
         found = run.findings()
         assert len(found) == 2, [f"{f.case.title}: {f.actual}" for f in found]
         assert {f.severity for f in found} == {Severity.MEDIUM}
+
+
+class TestLibrary:
+    """The bug is only reachable with a real id, which ID harvesting gets from list_books."""
+
+    def test_harvested_id_reaches_the_bug(self) -> None:
+        run = scan_server("buggy_library")
+        assert any("get_book" in f.case.title and "outputSchema" in f.actual and f.evidence == Evidence.PROVEN
+                   for f in run.findings())
+        assert any("real identifiers" in n and "list_books" in n for n in run.notes)
+
+    def test_harvested_values_are_masked_in_reports(self) -> None:
+        run = scan_server("buggy_library")
+        dumped = run.model_dump_json()
+        assert "bk-7f3a91" not in dumped and "bk-2c88e0" not in dumped
+        assert "<harvested:id>" in dumped
+
+    def test_without_harvesting_the_bug_is_missed(self) -> None:
+        from tests.conftest import run as run_cfg
+        from tests.conftest import server_config
+
+        cfg = server_config("buggy_library")
+        cfg.harvest.enabled = False
+        assert not any("outputSchema" in f.actual for f in run_cfg(cfg).findings())

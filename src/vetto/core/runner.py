@@ -146,6 +146,8 @@ class Runner:
             tools = await target.tools()
             run.tools = tools
             run.notes += example_problems(cfg.examples, tools)
+            if cases is None and cfg.target.kind == TargetKind.MCP_SERVER and cfg.harvest.enabled:
+                await self._harvest(target, tools, run)
             if cases is None:
                 self.progress("planning", 0, 0)
                 writer = await self._writer()
@@ -243,6 +245,23 @@ class Runner:
                     f"Baseline input for '{t.name}' was rejected ({(rec.result_text or '')[:100]!r}). "
                     f"'Must accept' checks for it are skipped. Add real test data under examples: {{{t.name}: {{...}}}}.")
         return out
+
+    async def _harvest(self, target: Target, tools: list[ToolSpec], run: RunResult) -> None:
+        call = getattr(target, "call", None)
+        if call is None:
+            return
+        from vetto.harvest import harvest
+
+        self.progress("harvesting ids", 0, 0)
+        h = await harvest(call, tools, self.cfg, self.cfg.harvest.max_calls)
+        if not self.cfg.harvest.show_values:  # every collected id, used or not: they are real data
+            for vals in h.values.values():
+                for v, _noun in vals:
+                    self.redactor.add_literal(str(v), "<harvested:id>")
+        if h.examples:
+            # the user's examples win; harvested ones fill the gaps for this run only
+            self.cfg.examples = {**h.examples, **(self.cfg.examples or {})}
+            run.notes += h.notes
 
     async def _writer(self) -> Any:
         if self.cfg.target.kind != TargetKind.AGENT:

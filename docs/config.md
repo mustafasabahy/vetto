@@ -86,6 +86,28 @@ cassette:
   path: .vetto/cassette.json
 ```
 
+## Real identifiers (ID harvesting)
+
+A tool like `get_note(note_id)` rejects a made-up id, so vetto could only test how it says "not found".
+Before planning, vetto calls the read-only tools that need no arguments (`list_notes`, `search_docs` with
+its defaults), collects identifier values (`id`, `note_id`, `slug`, `path`, ...) from their JSON results,
+and uses a matching one as the base input of each read-only tool that takes an identifier.
+
+- A value is used only when its key matches the parameter (`note_id` to `note_id`), or it is a plain `id`
+  from a list of the same thing (`notes: [{id: ...}]` to `note_id` of `get_note`).
+- Harvested ids are never sent to a tool that writes or deletes, whatever the safety settings.
+- Your own `examples` always win: a tool that has one is left alone.
+- Reports show `<harvested:id>` instead of each collected id of 6 characters or more, because they are
+  real data and reports are often uploaded as CI artifacts.
+- The run notes list which tools got a real id and where it came from.
+
+```yaml
+harvest:
+  enabled: true      # false turns it off
+  max_calls: 8       # list/search calls at most
+  show_values: false # true shows the real ids in reports
+```
+
 ## Environment for the server
 
 A stdio server does not inherit your shell environment: the MCP client passes only a few safe variables such as `PATH` and `HOME`. Put what the server needs in `target.mcp.env`, or pass it on the command line:
