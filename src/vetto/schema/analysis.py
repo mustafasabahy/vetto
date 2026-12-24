@@ -328,10 +328,9 @@ def valid_value(schema: dict[str, Any], root: dict[str, Any], depth: int = 0) ->
                 if types_of(sub_r) != ["null"]:
                     return valid_value(sub_r, root, depth + 1)
     if isinstance(s.get("allOf"), list):
-        merged: dict[str, Any] = {}
-        for sub in s["allOf"]:
-            merged.update(resolve(sub, root))
-        return valid_value(merged, root, depth + 1)
+        merged = flatten_all_of(s, root)
+        value, conf = valid_value(merged, root, depth + 1)
+        return value, conf and _valid_in(value, s, root)
     ts = [t for t in types_of(s) if t != "null"] or types_of(s)
     t = ts[0] if ts else "string"
     if t == "integer":
@@ -346,23 +345,15 @@ def valid_value(schema: dict[str, Any], root: dict[str, Any], depth: int = 0) ->
         fmt = s.get("format")
         v = _FORMAT_SAMPLES.get(fmt, "example") if isinstance(fmt, str) else "example"
         pattern = s.get("pattern")
-        confident = True
-        if pattern:
-            for cand in [v, *_PATTERN_CANDIDATES]:
-                try:
-                    if re.search(pattern, cand):
-                        v = cand
-                        break
-                except re.error:
-                    break
-            else:
-                confident = False
         mn, mx = s.get("minLength", 0), s.get("maxLength")
+        if isinstance(pattern, str) and pattern:
+            found = string_for_pattern(pattern, mn, mx, prefer=[v, *_PATTERN_CANDIDATES])
+            return (found, True) if found is not None else (v, False)
         if len(v) < mn:
             v = v + "a" * (mn - len(v))
         if mx is not None and len(v) > mx:
             v = v[:mx]
-        return v, confident
+        return v, True
     if t == "array":
         item_schema = s.get("items", {}) if isinstance(s.get("items"), dict) else {}
         n = max(1, int(s.get("minItems", 1)))
@@ -393,7 +384,160 @@ def valid_value(schema: dict[str, Any], root: dict[str, Any], depth: int = 0) ->
     return "example", False
 
 
-def is_valid(args: dict[str, Any], schema: dict[str, Any]) -> tuple[bool, str]:
+
+# --------------------------------------------------------------------------- allOf
+
+_LOWER_BOUNDS = ("minimum", "exclusiveMinimum", "minLength", "minItems", "minProperties")
+_UPPER_BOUNDS = ("maximum", "exclusiveMaximum", "maxLength", "maxItems", "maxProperties")
+
+
+def flatten_all_of(schema: dict[str, Any], root: dict[str, Any], depth: int = 0) -> dict[str, Any]:
+    """Merge ``allOf`` branches into one schema an instance must satisfy all at once.
+
+    ``required`` lists are joined, ``properties`` are merged (a property named twice must satisfy both),
+    and numeric and length bounds keep the tightest value. Other keywords keep their first value.
+    """
+    parts = [{k: v for k, v in schema.items() if k != "allOf"}]
+    for sub in schema.get("allOf") or []:
+        sub_r = resolve(sub, root)
+        parts.append(flatten_all_of(sub_r, root, depth + 1) if depth < 10 and "allOf" in sub_r else sub_r)
+    out: dict[str, Any] = {}
+    for part in parts:
+        for key, value in part.items():
+            if key not in out:
+                out[key] = copy.deepcopy(value)
+            elif key == "required" and isinstance(value, list) and isinstance(out[key], list):
+                out[key] = out[key] + [x for x in value if x not in out[key]]
+            elif key == "properties" and isinstance(value, dict) and isinstance(out[key], dict):
+                for name, sub in value.items():
+                    have = out[key].get(name)
+                    out[key][name] = copy.deepcopy(sub) if have is None else {"allOf": [have, sub]}
+            elif key in _LOWER_BOUNDS and _is_number(value) and _is_number(out[key]):
+                out[key] = max(out[key], value)
+            elif key in _UPPER_BOUNDS and _is_number(value) and _is_number(out[key]):
+                out[key] = min(out[key], value)
+    return out
+
+
+def _valid_in(value: Any, schema: dict[str, Any], root: dict[str, Any]) -> bool:
+    """Check a value against a sub-schema, keeping the root's definitions so local $refs resolve."""
+    defs = {k: root[k] for k in ("$defs", "definitions") if isinstance(root.get(k), dict)}
+    ok, _ = is_valid(value, {**defs, **schema})
+    return ok
+
+
+# --------------------------------------------------------------------------- pattern
+
+_MAXREPEAT = 4294967295
+
+
+def _class_char(items: list[tuple[Any, Any]]) -> str | None:
+    """One character from a character class such as [A-Z0-9_]. Negated classes are not handled."""
+    import re._constants as c
+
+    for op, av in items:
+        if op is c.NEGATE:
+            return None
+        if op is c.LITERAL:
+            return chr(av)
+        if op is c.RANGE:
+            return chr(av[0])
+        if op is c.CATEGORY:
+            return {c.CATEGORY_DIGIT: "0", c.CATEGORY_WORD: "a", c.CATEGORY_SPACE: " ",
+                    c.CATEGORY_NOT_DIGIT: "a", c.CATEGORY_NOT_WORD: "-", c.CATEGORY_NOT_SPACE: "a"}.get(av)
+    return None
+
+
+def _build(parsed: Any, stretch: int, groups: dict[int, str]) -> str:
+    """The shortest string the parsed regex describes; repeats get ``stretch`` extra rounds when allowed."""
+    import re._constants as c
+
+    out: list[str] = []
+    for op, av in parsed:
+        if op is c.LITERAL:
+            out.append(chr(av))
+        elif op is c.NOT_LITERAL:
+            out.append("b" if chr(av) == "a" else "a")
+        elif op is c.ANY:
+            out.append("a")
+        elif op is c.IN:
+            ch = _class_char(av)
+            if ch is None:
+                raise ValueError("unsupported character class")
+            out.append(ch)
+        elif op in (c.MAX_REPEAT, c.MIN_REPEAT, getattr(c, "POSSESSIVE_REPEAT", None)):
+            lo, hi, sub = av
+            n = lo + stretch
+            if hi != _MAXREPEAT:
+                n = min(n, hi)
+            out.append("".join(_build(sub, stretch, groups) for _ in range(n)))
+        elif op is c.SUBPATTERN:
+            group, _add, _del, sub = av
+            text = _build(sub, stretch, groups)
+            if group is not None:
+                groups[group] = text
+            out.append(text)
+        elif op is c.BRANCH:
+            out.append(_build(av[1][0], stretch, groups))
+        elif op is c.GROUPREF:
+            out.append(groups.get(av, ""))
+        elif op in (c.AT, c.ASSERT, c.ASSERT_NOT):
+            continue  # anchors and lookarounds add no characters; the final check catches a mismatch
+        else:
+            raise ValueError(f"unsupported regex element {op}")
+    return "".join(out)
+
+
+def _hypothesis_string(pattern: str, mn: int, mx: int | None) -> str | None:
+    """With the optional ``hypothesis`` package installed, ask it for a matching string (deterministic)."""
+    try:
+        from hypothesis import HealthCheck, find, settings
+        from hypothesis import strategies as st
+    except ImportError:
+        return None
+    upper = mx if mx is not None else math.inf
+    try:
+        found: str = find(st.from_regex(pattern), lambda x: mn <= len(x) <= upper,
+                          settings=settings(database=None, derandomize=True, max_examples=300,
+                                            suppress_health_check=list(HealthCheck)))
+    except Exception:  # noqa: BLE001 - no example found or the regex is not supported
+        return None
+    return found
+
+
+def string_for_pattern(pattern: str, mn: int = 0, mx: int | None = None, prefer: list[str] | None = None) -> str | None:
+    """A string that matches ``pattern`` (JSON Schema search semantics) within the length limits, or None.
+
+    Realistic candidates are tried first, then a string built from the regex itself, then Hypothesis
+    when it is installed. Every answer is checked with ``re.search`` before it is returned.
+    """
+    try:
+        rx = re.compile(pattern)
+    except re.error:
+        return None
+
+    def fits(v: str) -> bool:
+        return mn <= len(v) and (mx is None or len(v) <= mx) and rx.search(v) is not None
+
+    for cand in prefer or []:
+        if fits(cand):
+            return cand
+    try:
+        import re._parser as sre_parse
+
+        parsed = sre_parse.parse(pattern)
+        for stretch in range(0, max(8, mn + 1)):
+            v = _build(parsed, stretch, {})
+            if fits(v):
+                return v
+            if mx is not None and len(v) > mx:
+                break
+    except (ValueError, TypeError, RecursionError, ImportError, re.error):
+        pass
+    return _hypothesis_string(pattern, mn, mx)
+
+
+def is_valid(args: Any, schema: dict[str, Any]) -> tuple[bool, str]:
     try:
         validator_cls = jsonschema.validators.validator_for(schema, default=jsonschema.Draft202012Validator)
         validator_cls = jsonschema.validators.extend(validator_cls, {"multipleOf": _check_multiple_of})
@@ -801,6 +945,8 @@ def set_examples(examples: dict[str, dict[str, Any]]) -> None:
 def tool_probes(input_schema: dict[str, Any], tool_name: str | None = None) -> ToolProbes:
     root = input_schema or {"type": "object", "properties": {}}
     root_r = resolve(root, root)
+    if isinstance(root_r.get("allOf"), list):
+        root_r = flatten_all_of(root_r, root)
     props: dict[str, Any] = root_r.get("properties", {}) or {}
     required = set(root_r.get("required", []) or [])
 

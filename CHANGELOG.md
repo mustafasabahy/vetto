@@ -6,6 +6,26 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- `vetto replay`: runs a sequence of tool calls in one session, carrying returned ids from step to step. Findings
+  with several steps or concurrent calls now print one `vetto replay` line that reproduces them; before, they printed
+  separate `vetto call` lines that each started a new server and lost its state.
+- An optional `gen` extra (Hypothesis) for regex patterns vetto's own generator cannot satisfy.
+
+### Fixed
+- `allOf` schemas: the valid base input kept only the last branch, so required fields from other branches were
+  missing and the input was wrong. Branches are now merged (required fields joined, the tightest bounds kept), also
+  at the top of a tool's schema.
+- Fields with a `pattern` such as `^ORD-\d{6}$` got the placeholder "example". vetto now builds a matching value
+  from the regex and checks it before using it.
+- A server reply with control characters (ESC, NUL) made the JUnit file invalid XML. They are now written as `\x1b`.
+
+### Changed
+- The GitHub Action no longer installs the `llm` extra by default (server scans never use it) and uploads SARIF
+  with `codeql-action/upload-sarif@v4`.
+- "Fault injection" no longer appears in the description of server scans: for servers vetto sends concurrent
+  identical calls; injected faults are part of the experimental agent testing.
+
 ## [0.1.0] - 2026-12-24
 
 The first release. It includes the changes below and the initial feature set listed under 0.1.0-dev.

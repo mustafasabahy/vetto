@@ -9,10 +9,27 @@ import re
 import shlex
 from pathlib import Path
 from typing import Any
-from xml.sax.saxutils import escape, quoteattr
+from xml.sax.saxutils import escape as _xml_escape
+from xml.sax.saxutils import quoteattr as _xml_quoteattr
 
 from vetto import __version__
 from vetto.core.models import CaseResult, Evidence, RunResult, Severity, Verdict
+
+# XML 1.0 forbids these characters even when escaped, so a server that returns one would break the JUnit file
+_XML_ILLEGAL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff\ud800-\udfff]")
+
+
+def _xml_safe(text: str) -> str:
+    return _XML_ILLEGAL.sub(lambda m: f"\\x{ord(m.group()):02x}" if ord(m.group()) < 0x100 else f"\\u{ord(m.group()):04x}", text)
+
+
+def escape(text: str, entities: dict[str, str] | None = None) -> str:
+    return _xml_escape(_xml_safe(text), entities or {})
+
+
+def quoteattr(text: str, entities: dict[str, str] | None = None) -> str:
+    return _xml_quoteattr(_xml_safe(text), entities or {})
+
 
 _SARIF_LEVEL = {Severity.CRITICAL: "error", Severity.HIGH: "error", Severity.MEDIUM: "warning",
                 Severity.LOW: "note", Severity.INFO: "note"}
