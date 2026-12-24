@@ -67,15 +67,18 @@ def _read_lead(ws: list[str]) -> int | None:
 def _action_words(ws: list[str], *, trust_reads: bool = False) -> list[tuple[str, bool]]:
     """(word, any_form) for each word that may be a verb. any_form=False: only the bare verb counts.
 
-    trust_reads: the server declared readOnlyHint=true. Then only the first word and words after a
-    conjunction count, so "get_kill_switch_status" is believed while "getAndDeleteUser" is not.
+    trust_reads: the server declared readOnlyHint=true. Then only the verb position (the first word, or
+    the second after a namespace word) and words after a conjunction count, so "get_kill_switch_status"
+    is believed while "chroma_delete_collection" and "getAndDeleteUser" are not.
     """
     lead = _read_lead(ws)
+    # the verb position: the first word, or the second after one namespace word ("chroma_delete_x")
+    verb_at = {0} if ws and ws[0].startswith(_READ) else {0, 1}
     out: list[tuple[str, bool]] = []
     for i, w in enumerate(ws):
         joined = i > 0 and ws[i - 1] in _JOIN
         if trust_reads:
-            if i == 0 or joined:
+            if i in verb_at or joined:
                 out.append((w, True))
         elif lead is None:
             out.append((w, True))
