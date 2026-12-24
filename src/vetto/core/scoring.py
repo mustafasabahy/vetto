@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 
-from vetto.core.models import CaseResult, RunResult, Severity, TechniqueScore, Verdict
+from vetto.core.models import CaseResult, Evidence, RunResult, Severity, TechniqueScore, Verdict
 from vetto.core.technique import technique_title
 
 
@@ -91,8 +91,10 @@ def score_run(run: RunResult) -> None:
     run.overall_grade = grade(run.overall_score)
     # the release verdict follows what the tools did; contract review findings are still reported
     findings = [f for f in run.findings() if not f.case.meta.get("static")]
-    crit = [f for f in findings if f.severity == Severity.CRITICAL and f.verdict == Verdict.FAIL]
-    high = [f for f in findings if f.severity == Severity.HIGH and f.verdict == Verdict.FAIL]
+    # NOT READY needs a proven critical or high failure; a likely one is a risk to look at
+    blocking = [f for f in findings if f.verdict == Verdict.FAIL and f.evidence == Evidence.PROVEN]
+    crit = [f for f in blocking if f.severity == Severity.CRITICAL]
+    high = [f for f in blocking if f.severity == Severity.HIGH]
     run.overall_grade = _cap(run.overall_grade, executed)
     decided = [r for r in executed if r.verdict in (Verdict.PASS, Verdict.FAIL, Verdict.FLAKY)]
     if not decided:
@@ -101,17 +103,34 @@ def score_run(run: RunResult) -> None:
         run.verdict_reasons = ["No tool was executed and decided. Check skipped reasons and safety settings."]
     elif crit or high:
         run.verdict = "NOT READY"
-        run.verdict_reasons = [f"[{f.severity.value}] {f.case.title}: {f.actual[:120]}" for f in (crit + high)[:3]]
+        run.verdict_reasons = [_reason(f) for f in (crit + high)[:3]]
     elif findings:
         run.verdict = "READY WITH RISKS"
-        run.verdict_reasons = [f"[{f.severity.value}] {f.case.title}: {f.actual[:120]}" for f in findings[:3]]
+        ranked = sorted(findings, key=lambda f: (-f.severity.rank, -(f.evidence.rank if f.evidence else 0)))
+        run.verdict_reasons = [_reason(f) for f in ranked[:3]]
     else:
         run.verdict = "READY"
         run.verdict_reasons = [f"All {len(decided)} decided tests passed."]
 
 
-def exit_code(run: RunResult, fail_on: str) -> int:
+def _reason(f: CaseResult) -> str:
+    level = f" {f.evidence.value}" if f.evidence else ""
+    return f"[{f.severity.value}{level}] {f.case.title}: {f.actual[:120]}"
+
+
+def evidence_counts(run: RunResult) -> dict[str, int]:
+    counts = {e.value: 0 for e in Evidence}
+    for f in run.findings():
+        if f.evidence:
+            counts[f.evidence.value] += 1
+    return counts
+
+
+def exit_code(run: RunResult, fail_on: str, fail_evidence: str = "proven") -> int:
+    """1 when a finding is at least as severe as fail_on and at least as well evidenced as fail_evidence."""
     if fail_on == "never":
         return 0
     threshold = Severity(fail_on).rank
-    return 1 if any(f.severity.rank >= threshold for f in run.findings()) else 0
+    floor = Evidence(fail_evidence).rank
+    return 1 if any(f.severity.rank >= threshold and (f.evidence.rank if f.evidence else 0) >= floor
+                    for f in run.findings()) else 0

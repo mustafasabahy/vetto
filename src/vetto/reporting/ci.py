@@ -7,7 +7,7 @@ from typing import Any
 from xml.sax.saxutils import escape, quoteattr
 
 from vetto import __version__
-from vetto.core.models import RunResult, Severity, Verdict
+from vetto.core.models import CaseResult, Evidence, RunResult, Severity, Verdict
 
 _SARIF_LEVEL = {Severity.CRITICAL: "error", Severity.HIGH: "error", Severity.MEDIUM: "warning",
                 Severity.LOW: "note", Severity.INFO: "note"}
@@ -26,7 +26,7 @@ def junit_xml(run: RunResult) -> str:
         for r in rs:
             body = ""
             if r.verdict in (Verdict.FAIL, Verdict.FLAKY):
-                msg = f"[{r.severity.value}] {r.actual}"
+                msg = f"[{r.severity.value}{' ' + r.evidence.value if r.evidence else ''}] {r.actual}"
                 body = f"<failure message={quoteattr(msg[:500])} type={quoteattr(r.severity.value)}>" \
                        f"{escape(r.case.rationale)}\nExpected: {escape(r.expected)}\nActual: {escape(r.actual)}\n" \
                        f"Reproduce: {escape(r.reproduce)}</failure>"
@@ -40,6 +40,16 @@ def junit_xml(run: RunResult) -> str:
     return '<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="vetto">\n' + "\n".join(suites) + "\n</testsuites>\n"
 
 
+def sarif_level(f: CaseResult) -> str:
+    """Severity sets the level; a likely finding is at most a warning and advice is a note."""
+    level = _SARIF_LEVEL[f.severity]
+    if f.evidence == Evidence.ADVICE:
+        return "note"
+    if f.evidence != Evidence.PROVEN and level == "error":
+        return "warning"
+    return level
+
+
 def sarif(run: RunResult) -> str:
     rules: dict[str, dict[str, Any]] = {}
     results = []
@@ -49,9 +59,10 @@ def sarif(run: RunResult) -> str:
                                    "shortDescription": {"text": f"vetto {f.case.technique} finding"}})
         results.append({
             "ruleId": rule_id,
-            "level": _SARIF_LEVEL[f.severity],
+            "level": sarif_level(f),
             "message": {"text": f"{f.case.title}: {f.actual}\nExpected: {f.expected}\nReproduce: {f.reproduce}"},
-            "properties": {"severity": f.severity.value, "technique": f.case.technique, "case_id": f.case.id},
+            "properties": {"severity": f.severity.value, "evidence": f.evidence.value if f.evidence else None,
+                           "technique": f.case.technique, "case_id": f.case.id},
             "locations": [{"physicalLocation": {"artifactLocation": {"uri": "vetto.yaml"}}}],
         })
     doc = {"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0",
@@ -67,7 +78,12 @@ def badge_json(run: RunResult) -> str:
 
 
 def markdown_summary(run: RunResult, comparison: Any = None) -> str:
+    from vetto.core.scoring import evidence_counts
+
     lines = [f"## vetto Report Card: **{run.overall_grade}** · {run.verdict}", ""]
+    if run.findings():
+        ev = evidence_counts(run)
+        lines += [f"Findings: **{ev['proven']} proven** · {ev['likely']} likely · {ev['advice']} advice", ""]
     lines += ["| Technique | Pass | Grade | Worst finding |", "|---|---|---|---|"]
     for s in run.scores:
         decided = s.passed + s.failed + s.flaky
@@ -79,13 +95,14 @@ def markdown_summary(run: RunResult, comparison: Any = None) -> str:
         from vetto.reporting.clusters import cluster_findings
 
         clusters = cluster_findings(findings)
-        lines += ["", f"### Root causes ({len(clusters)} likely bugs behind {len(findings)} findings)", "",
+        lines += ["", f"### Root causes ({len(clusters)} behind {len(findings)} findings)", "",
                   "| Severity | Tool | What goes wrong | Findings |", "|---|---|---|---|"]
         for c in clusters[:15]:
             lines.append(f"| {c.severity.value} | `{c.tool}` | {c.message.replace('|', '/')} | {c.size} |")
         lines += ["", f"### Findings ({len(findings)})", ""]
         for f in findings[:20]:
-            lines.append(f"- **[{f.severity.value}]** {f.case.title}: {f.actual[:200]}")
+            level = f" {f.evidence.value}" if f.evidence else ""
+            lines.append(f"- **[{f.severity.value}{level}]** {f.case.title}: {f.actual[:200]}")
     if comparison is not None:
         lines += ["", "### Compared with previous run", "",
                   f"- New failures: {len(comparison.new_failures)}", f"- Fixed: {len(comparison.fixed)}",

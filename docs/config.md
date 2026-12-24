@@ -79,6 +79,7 @@ report:
   formats: [terminal, html, json, junit, sarif, badge, markdown]
   output_dir: vetto-report
   fail_on: high                 # critical | high | medium | low | never
+  fail_evidence: proven         # proven | likely | advice: weakest evidence that fails the run
 
 cassette:
   mode: off                     # off | record | replay | replay_tools

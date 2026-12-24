@@ -96,6 +96,8 @@ def _resolve_config(target: str | None, config: Path | None, **flags: Any) -> Co
         cfg.report.output_dir = str(flags["output"])
     if flags.get("fail_on"):
         cfg.report.fail_on = flags["fail_on"]
+    if flags.get("fail_evidence"):
+        cfg.report.fail_evidence = _fail_evidence(flags["fail_evidence"])
     if flags.get("formats"):
         cfg.report.formats = [f.strip() for f in flags["formats"].split(",")]  # type: ignore[misc]
     if flags.get("cassette"):
@@ -142,7 +144,7 @@ def _execute(cfg: Config, plan: Path | None = None) -> int:
         print_report(run, console)
     for kind, p in paths.items():
         console.print(f"[dim]{kind}:[/] {p}")
-    return exit_code(run, cfg.report.fail_on)
+    return exit_code(run, cfg.report.fail_on, cfg.report.fail_evidence)
 
 
 Target = Annotated[str | None, typer.Argument(help="MCP server command (quoted), http(s) URL, or vetto.yaml")]
@@ -166,6 +168,8 @@ def scan(
     output: Annotated[Path | None, typer.Option("--output", "-o", help="Report directory")] = None,
     formats: Annotated[str | None, typer.Option(help="terminal,html,json,junit,sarif,badge,markdown")] = None,
     fail_on: Annotated[str | None, typer.Option(help="critical|high|medium|low|never")] = None,
+    fail_evidence: Annotated[str | None, typer.Option(
+        help="proven|likely|advice: the weakest evidence that may fail the run (default proven)")] = None,
     cassette: Annotated[str | None, typer.Option(help="off|record|replay|replay_tools")] = None,
     no_llm: Annotated[bool, typer.Option("--no-llm", help="Never call an LLM (rule-based oracles only)")] = False,
     env: EnvOpt = None,
@@ -173,7 +177,8 @@ def scan(
     """Generate test cases from the target's own contract, run them, and print the Report Card."""
     cfg = _resolve_config(target, config, env=env, techniques=techniques, allow_side_effects=allow_side_effects,
                           allow_destructive=allow_destructive, repeats=repeats, timeout=timeout, seed=seed,
-                          output=output, formats=formats, fail_on=fail_on, cassette=cassette, no_llm=no_llm)
+                          output=output, formats=formats, fail_on=fail_on, fail_evidence=fail_evidence,
+                          cassette=cassette, no_llm=no_llm)
     raise typer.Exit(_execute(cfg))
 
 
@@ -224,6 +229,8 @@ def run(
     target: Target = None,
     output: Annotated[Path | None, typer.Option("--output", "-o")] = None,
     fail_on: Annotated[str | None, typer.Option()] = None,
+    fail_evidence: Annotated[str | None, typer.Option(
+        help="proven|likely|advice: the weakest evidence that may fail the run (default proven)")] = None,
     cassette: Annotated[str | None, typer.Option(help="off|record|replay|replay_tools")] = None,
     allow_side_effects: Annotated[bool, typer.Option("--allow-side-effects")] = False,
     allow_destructive: Annotated[bool, typer.Option("--allow-destructive")] = False,
@@ -239,10 +246,17 @@ def run(
         cfg = Config(target=TargetConfig.model_validate(data["target"]))
     else:
         cfg = _resolve_config(target, config)
-    cfg = _resolve_config_overrides(cfg, output=output, fail_on=fail_on, cassette=cassette,
+    cfg = _resolve_config_overrides(cfg, output=output, fail_on=fail_on, fail_evidence=fail_evidence, cassette=cassette,
                                     allow_side_effects=allow_side_effects, allow_destructive=allow_destructive,
                                     timeout=timeout, formats=formats, no_llm=no_llm)
     raise typer.Exit(_execute(cfg, plan_file))
+
+
+def _fail_evidence(value: str) -> Any:
+    if value not in ("proven", "likely", "advice"):
+        err.print(f"[red]Config error:[/] --fail-evidence must be proven, likely or advice, not {escape(value)!r}.")
+        raise typer.Exit(EXIT_CONFIG)
+    return value
 
 
 def _resolve_config_overrides(cfg: Config, **flags: Any) -> Config:
@@ -250,6 +264,8 @@ def _resolve_config_overrides(cfg: Config, **flags: Any) -> Config:
         cfg.report.output_dir = str(flags["output"])
     if flags.get("fail_on"):
         cfg.report.fail_on = flags["fail_on"]
+    if flags.get("fail_evidence"):
+        cfg.report.fail_evidence = _fail_evidence(flags["fail_evidence"])
     if flags.get("cassette"):
         cfg.cassette.mode = flags["cassette"]
     if flags.get("allow_side_effects"):

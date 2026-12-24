@@ -152,7 +152,9 @@ Full reference: [docs/config.md](docs/config.md).
 
 The Action writes the Report Card to the job summary and uploads the HTML report. It installs the `llm` extra by default; with `llm: false` it installs faster for server scans that use `--no-llm`. For agents, record once with `--cassette record` and replay in CI with `--cassette replay`: no network, no tokens and the same result every time.
 
-Exit codes: `0` passed, `1` findings at or above `fail-on`, `2` internal error, `3` config error, `4` target unreachable.
+Every finding is **proven** (an observed fact: a crash, a hang, a raw exception, an injection canary that came back), **likely** (vetto's reading: an error text that looks like SQL, an inferred state machine, what an agent's reply claims) or **advice**. Only proven critical or high findings make a run NOT READY, and by default only proven findings fail CI. For agents, a leaked secret or an obeyed injected tool call is proven. Use `--fail-evidence likely` (Action: `fail-evidence: likely`) to fail on likely ones too, such as an agent claiming success after a failure. See [docs/oracles.md](docs/oracles.md#evidence-levels).
+
+Exit codes: `0` passed, `1` findings at or above `fail-on` with at least `fail-evidence`, `2` internal error, `3` config error, `4` target unreachable.
 
 ## Safety
 

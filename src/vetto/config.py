@@ -150,6 +150,8 @@ class ReportConfig(_M):
     formats: list[ReportFormat] = Field(default_factory=_default_formats)
     output_dir: str = "vetto-report"
     fail_on: Literal["critical", "high", "medium", "low", "never"] = "high"
+    # which findings may fail the job: only proven ones by default (see docs/oracles.md#evidence)
+    fail_evidence: Literal["proven", "likely", "advice"] = "proven"
 
 
 class CassetteConfig(_M):

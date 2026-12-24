@@ -47,6 +47,24 @@ class Severity(StrEnum):
         return {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}[self.value]
 
 
+class Evidence(StrEnum):
+    """How directly a finding was observed. Says nothing about how often vetto is right; see docs/oracles.md.
+
+    proven: an observed fact that needs no interpretation (the process died, the payload's product came
+    back, the output broke the tool's own outputSchema). likely: vetto's reading of what it saw (an error
+    text that looks like a SQL error, an inferred state machine, an agent's wording). advice: worth
+    knowing, not a defect on its own (a lenient parser, a slow call, a description problem).
+    """
+
+    PROVEN = "proven"
+    LIKELY = "likely"
+    ADVICE = "advice"
+
+    @property
+    def rank(self) -> int:
+        return {"proven": 3, "likely": 2, "advice": 1}[self.value]
+
+
 class Verdict(StrEnum):
     PASS = "pass"
     FAIL = "fail"
@@ -223,6 +241,7 @@ class OracleResult(Model):
     score: float | None = None
     severity: Severity | None = None
     evidence: dict[str, Any] = Field(default_factory=dict)
+    level: Evidence | None = None  # set on failures; see vetto.core.evidence
 
 
 # ------------------------------------------------------------------------- results
@@ -246,6 +265,7 @@ class CaseResult(Model):
     ci_low: float | None = None
     ci_high: float | None = None
     severity: Severity = Severity.MEDIUM
+    evidence: Evidence | None = None  # for failures: the level of the failing oracle that decided severity
     expected: str = ""
     actual: str = ""
     reproduce: str = ""

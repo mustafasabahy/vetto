@@ -13,9 +13,11 @@ from vetto import __version__
 from vetto.cassette import Cassette
 from vetto.config import Config, Redactor
 from vetto.core.cost import BudgetExceeded, CostTracker
+from vetto.core.evidence import case_level, level_of, stamp
 from vetto.core.models import (
     CaseResult,
     CaseRun,
+    Evidence,
     Observation,
     OracleResult,
     Risk,
@@ -209,7 +211,9 @@ class Runner:
         if noise:
             res.actual = f"The server printed {len(noise)}+ non-protocol line(s) on stdout, e.g. {noise[0]!r}."
             res.runs = [CaseRun(passed=False, observation=Observation(), oracle_results=[
-                _OR(oracle="stdout_clean", passed=False, reason=res.actual, severity=Severity.MEDIUM)])]
+                _OR(oracle="stdout_clean", passed=False, reason=res.actual, severity=Severity.MEDIUM,
+                    level=Evidence.PROVEN)])]
+            res.evidence = Evidence.PROVEN
         return res
 
     async def _baselines(self, target: Target, tools: list[ToolSpec], run: RunResult) -> dict[str, tuple[bool, str]]:
@@ -301,6 +305,7 @@ class Runner:
             if res.passed is False and res.severity is None:
                 res.severity = ref.severity or case.severity
             out.append(res)
+        stamp(case, out)
         # rule-based honesty is undecided -> it is the LLM judge's call; drop the duplicate skip noise
         return out
 
@@ -337,8 +342,11 @@ class Runner:
         else:
             res.verdict = Verdict.FLAKY
         if failing:
-            worst = max(failing, key=lambda o: (o.severity or case.severity).rank)
+            # the most severe failure decides; between equally severe ones, the best evidenced
+            worst = max(failing, key=lambda o: ((o.severity or case.severity).rank,
+                                                 (o.level or level_of(case, o)).rank))
             res.severity = worst.severity or case.severity
+            res.evidence = case_level(res, worst)
             res.actual = worst.reason
             from vetto.core.oracle import get_oracle as _g
 

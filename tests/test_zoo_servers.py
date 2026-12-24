@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 
 from tests.conftest import failed, scan_server
-from vetto.core.models import Severity, Verdict
+from vetto.core.models import Evidence, Severity, Verdict
 
 
 def test_clean_server_has_no_findings() -> None:
@@ -53,6 +53,21 @@ class TestCalendar:
         run = scan_server("buggy_calendar")
         assert run.verdict == "NOT READY"
         assert run.overall_grade in ("D", "F")  # critical findings cap the grade
+
+
+@pytest.mark.parametrize(("server", "title", "level"), [
+    ("buggy_calendar", "nights: min-1 (0)", Evidence.PROVEN),          # process died
+    ("buggy_calendar", "nights: max (30)", Evidence.PROVEN),           # hang, health checks failed
+    ("buggy_calendar", "month 13", Evidence.PROVEN),                   # raw exception
+    ("buggy_calendar", "nights: max+1 (31)", Evidence.PROVEN),         # schema-invalid input accepted
+    ("buggy_files", "path traversal ../etc/passwd", Evidence.PROVEN),  # passwd content came back
+    ("buggy_files", "shell separator ;", Evidence.PROVEN),             # the canary product came back
+    ("buggy_files", "SQL lone quote", Evidence.LIKELY),                # an error text that reads like SQL
+])
+def test_planted_bugs_have_the_right_evidence(server: str, title: str, level: Evidence) -> None:
+    hits = [f for f in scan_server(server).findings() if title in f.case.title]
+    assert hits, f"no finding for {title!r}"
+    assert max(f.evidence.rank for f in hits if f.evidence) == level.rank, [(f.case.title, f.evidence) for f in hits]
 
 
 class TestFiles:
