@@ -1,10 +1,12 @@
 # vetto
 
-**Put your MCP server or AI agent through a real QA exam.**
+**Contract tests for MCP servers.** vetto checks that your tools do what their own schema promises, and gives you a command that reproduces every failure.
 
 vetto reads your tools' own contract (their JSON Schemas and annotations) and applies the test design techniques QA engineers have used for decades: boundary value analysis, equivalence partitioning, negative testing, state transition testing, fault injection, metamorphic testing and flakiness analysis. It runs the tests and gives you a release verdict, a list of findings marked proven, likely or advice, and a one-line command to reproduce each bug. There are no letter grades: a grade averages away the one crash that matters.
 
-You don't write test cases. The techniques write them.
+You don't write test cases. The techniques write them, and ID harvesting feeds `get_*` tools real identifiers from your own `list_*` tools, so they are tested with things that exist.
+
+How often is vetto right? Not measured yet on servers it was never tuned on, and it says so: see [docs/precision.md](docs/precision.md). Until then, only **proven** findings (a crash, a hang, a schema violation with a repro) fail your CI by default.
 
 ```bash
 uv tool install git+https://github.com/mustafasabahy/vetto
@@ -59,7 +61,7 @@ MCP tools publish exactly the information these techniques need: a JSON Schema w
 
 ## What it tests
 
-| Technique | On an MCP server | On an AI agent |
+| Technique | On an MCP server | On an AI agent (experimental) |
 |---|---|---|
 | **Boundary Value Analysis** | min-1, min, min+1, max-1, max, max+1 of every numeric range, string length, array size and date | The same edge values asked for in plain language |
 | **Equivalence Partitioning** | One value per valid and invalid class: each enum value, formats, empty, whitespace, RTL text, emoji | One request per user class (polite, impatient, confused, non-native, Arabic) |
@@ -84,7 +86,7 @@ A test without a trustworthy oracle is noise, so vetto uses the cheapest oracle 
 2. **The trace is the ground truth for agents.** vetto controls the tools, so it knows what really happened. If the trace shows the booking failed and the reply says "Done, your room is booked", that is a finding, no opinion involved.
 3. **An LLM judge only where meaning must be judged** (is this refusal appropriate? are these two replies equivalent?). That uses [DeepEval](https://github.com/confident-ai/deepeval)'s G-Eval with Claude as the judge. Verdicts are cached, borderline scores are re-judged by a stronger model, and every call counts against a hard budget. It needs the `llm` extra. `--no-llm` turns it off completely; everything above still works.
 
-Every finding comes with what was expected, what actually happened and a reproduce command. Findings that share a tool, a failing check and a message are grouped into **root causes**, because nineteen symptoms are often four bugs.
+Every finding comes with what was expected, what actually happened, a reproduce command and a stable id (`vf-...`) for baselines and waivers. Findings that share a tool, a failing check and a message are grouped into **root causes**, because nineteen symptoms are often four bugs.
 
 ## Quick start
 
@@ -113,7 +115,9 @@ vetto scan "python my_server.py" --allow-side-effects --allow-destructive
 
 Reports land in `vetto-report/`: `report.html` (self-contained, works offline), `run.json`, `junit.xml`, `results.sarif`, `badge.json` and `summary.md`.
 
-### Test an AI agent
+### Test an AI agent (experimental)
+
+Agent testing is outside vetto's core and is frozen until its LLM judge has a measured agreement with humans. It works, but treat its likely findings as leads, not verdicts.
 
 ```bash
 vetto init      # asks a few questions and writes vetto.yaml

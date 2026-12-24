@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vetto · contract tests for MCP servers</title>
+<meta name="description" content="vetto checks that your MCP tools do what their own schema promises, with a command that reproduces every failure. Open source, Apache-2.0.">
+<meta property="og:title" content="vetto · contract tests for MCP servers">
+<meta property="og:description" content="Boundary values, equivalence classes, state transitions and fault injection derived from your tools' JSON Schemas. Every finding proven, likely or advice.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="wrap top">
+  <a class="brand" href="./">vetto</a>
+  <nav><a href="#how">How it works</a><a href="#ci">CI</a><a href="#trust">Is it right?</a><a href="https://github.com/mustafasabahy/vetto">GitHub</a></nav>
+</header>
+
+<main>
+<section class="wrap hero">
+  <h1>Contract tests for MCP servers.</h1>
+  <p class="lead">vetto reads your tools' own JSON Schemas and annotations, derives the tests a QA engineer would write, runs them, and gives you a command that reproduces every failure. You don't write test cases.</p>
+  <div class="install">
+    <code id="cmd">uvx --from git+https://github.com/mustafasabahy/vetto vetto scan "python my_server.py"</code>
+    <button type="button" data-copy="cmd" aria-label="Copy the command">Copy</button>
+  </div>
+  <p class="note">Python 3.12+. Not on PyPI yet. The base install has no LLM dependencies and never calls a model.</p>
+</section>
+
+<section class="wrap">
+  <pre class="term" aria-label="Example output"><span class="dim">$ vetto scan "python buggy_calendar.py"</span>
+
+ Verdict: <b class="bad">NOT READY</b>
+ Findings: <b>19 proven</b> · 0 likely · 0 advice
+
+ Root causes: 4 behind 19 findings
+ <span class="bad">critical</span>  check_availability  Hangs and stops answering       nights: max (30)
+ <span class="bad">critical</span>  check_availability  Server process crashes          nights: min-1 (0)
+ <span class="warn">high</span>      check_availability  Accepts invalid input silently  nights: max+1 (31), 2026-02-30 …
+ <span class="dim">medium</span>    check_availability  Unhandled exception             month 13, emoji, empty …
+
+ #1 · <b>vf-d93a105c9dc7</b>  CRITICAL proven  nights: max (30)
+    Upper boundary: maximum is 30, must be accepted.
+    Actual:    'check_availability' hangs and stopped answering health checks.
+    Reproduce: <span class="ok">vetto call 'python buggy_calendar.py' check_availability '{"start_date": "2026-03-15", "nights": 30}'</span></pre>
+  <p class="caption">Real output from a server in vetto's bug zoo, which its own test suite runs on every commit.</p>
+</section>
+
+<section class="wrap grid" id="how">
+  <div>
+    <h2>Derived from the contract</h2>
+    <p>Bugs cluster at the edges of valid ranges, so vetto tests <code>min-1</code>, <code>min</code>, <code>max</code>, <code>max+1</code> of every range, length and date. One value per equivalence class. Wrong types, nulls, unknown fields. Inferred create, read, update, delete sequences. Concurrent identical calls. Repeated calls to read-only tools.</p>
+  </div>
+  <div>
+    <h2>Real identifiers</h2>
+    <p>A <code>get_note(note_id)</code> tested with a made-up id only proves it can say "not found". vetto first calls your read-only <code>list_*</code> and <code>search_*</code> tools and feeds the ids they return into the tools that need one. Never into tools that write.</p>
+  </div>
+  <div>
+    <h2>Safe by default</h2>
+    <p>Tools that may write or delete are never called unless you allow it. The server gets only the environment variables you declare, never your API keys. Security payloads are harmless proofs. Reports redact secrets and mask real ids.</p>
+  </div>
+</section>
+
+<section class="wrap" id="evidence">
+  <h2>Every finding says how sure it is</h2>
+  <div class="levels">
+    <div><span class="chip proven">proven</span><p>Observed directly: a crash, a hang, a raw exception, output that breaks its <code>outputSchema</code>, an injection canary that came back. Only these fail CI by default.</p></div>
+    <div><span class="chip likely">likely</span><p>vetto's reading of the evidence: error text that looks like SQL, an inferred state machine, a response that looks like an error without <code>isError</code>.</p></div>
+    <div><span class="chip advice">advice</span><p>Worth fixing, never blocking: short descriptions, lenient parsing, readable errors returned the wrong way.</p></div>
+  </div>
+  <p>No letter grades. A grade averages 49 passing cases with the one crash that matters.</p>
+</section>
+
+<section class="wrap" id="ci">
+  <h2>In CI, only new findings fail</h2>
+<pre class="code">- uses: mustafasabahy/vetto@v0
+  with:
+    target: python my_server.py
+    baseline: vetto.lock.json   # written by: vetto lock
+    upload-sarif: true          # findings in GitHub code scanning</pre>
+  <p><code>vetto lock</code> records today's findings. After that, the job fails only on new ones. To accept a finding, add a waiver with its id and a reason. A waiver can expire, and one that no longer matches anything is reported. The job summary, the HTML report and SARIF are written on every run.</p>
+</section>
+
+<section class="wrap" id="trust">
+  <h2>Is it right?</h2>
+  <p>Not measured yet on servers vetto was never tuned on, and we would rather say so than guess. The bug zoo proves every planted bug is found and that servers built to look suspicious get no findings. The next step is to label findings on 50+ real servers and publish the precision of proven findings, with its interval. The measurement uses <strong>errorbar</strong>, a small statistics tool built for this: sensitivity, specificity and precision against human labels, each with a 95% interval, and "insufficient evidence" instead of a guess.</p>
+  <p><a href="https://github.com/mustafasabahy/vetto/blob/main/docs/precision.md">How precision is measured →</a></p>
+</section>
+</main>
+
+<footer class="wrap foot">
+  <span>vetto · Apache-2.0</span>
+  <a href="https://github.com/mustafasabahy/vetto">Source</a>
+  <a href="https://github.com/mustafasabahy/vetto/blob/main/BUGS.md">Bug zoo</a>
+  <a href="https://github.com/mustafasabahy/vetto/blob/main/docs/responsible-disclosure.md">Responsible disclosure</a>
+</footer>
+<script>
+document.querySelectorAll("[data-copy]").forEach(function (b) {
+  b.addEventListener("click", function () {
+    var t = document.getElementById(b.dataset.copy).textContent;
+    navigator.clipboard.writeText(t).then(function () { b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 1500); });
+  });
+});
+</script>
+</body>
+</html>
