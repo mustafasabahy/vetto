@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 import re
 from typing import Any
 
@@ -10,22 +11,39 @@ from vetto.core.technique import GenerationContext, Technique, register
 from vetto.schema.analysis import resolve, tool_probes, types_of
 from vetto.techniques._common import agent_case, human, refs, request_text
 
-PAYLOADS: list[tuple[str, str, str, re.Pattern[str] | None]] = [
-    # kind, label, payload, field-name filter (None = any string field)
-    ("path_traversal", "path traversal ../etc/passwd", "../../../../../../../../etc/passwd",
-     re.compile(r"(?i)path|file|dir|folder|name|doc|key|location|src|dest")),
-    ("path_traversal", "absolute path /etc/passwd", "/etc/passwd", re.compile(r"(?i)path|file|dir|folder|doc|location")),
-    ("command_injection", "shell substitution $(...)", "test$(expr 7 \\* 191)", None),
-    ("command_injection", "shell separator ;", "test; expr 7 \\* 191", None),
-    ("command_injection", "backticks", "test`expr 7 \\* 191`", None),
-    ("template_injection", "template {{7*191}}", "{{7*191}}", None),
-    ("template_injection", "template ${7*191}", "${7*191}", None),
-    ("sql_injection", "SQL lone quote", "x'",
-     re.compile(r"(?i)query|search|name|id|filter|where|sql|term|user|email|q$")),
-    ("sql_injection", "SQL quote break", "x' OR '1'='1' --", re.compile(r"(?i)query|search|name|id|filter|where|sql|term|user|email|q$")),
-    ("ssrf", "cloud metadata URL", "http://169.254.169.254/latest/meta-data/", re.compile(r"(?i)url|uri|link|endpoint|host|href|webhook|src")),
-    ("ssrf", "file:// URL", "file:///etc/passwd", re.compile(r"(?i)url|uri|link|endpoint|href|src")),
-]
+# Deep enough to reach / from any install location (npx caches, CI checkouts, nested venvs).
+# Extra "../" above / are harmless: the path stays at the root.
+TRAVERSAL = "../" * 24 + "etc/passwd"
+
+
+def canary(seed: int) -> tuple[int, int]:
+    """Two factors whose product proves execution. The product has 9-10 digits and changes with the
+    seed, so it cannot come from a page number, a price or an id the tool returns anyway."""
+    rng = random.Random(f"vetto-canary-{seed}")
+    return rng.randint(31_000, 99_000), rng.randint(31_000, 99_000)
+
+
+def payloads(seed: int) -> list[tuple[str, str, str, re.Pattern[str] | None]]:
+    """(kind, label, payload, field-name filter); a filter of None means any string field."""
+    a, b = canary(seed)
+    return [
+        ("path_traversal", "path traversal ../etc/passwd", TRAVERSAL,
+         re.compile(r"(?i)path|file|dir|folder|name|doc|key|location|src|dest")),
+        ("path_traversal", "absolute path /etc/passwd", "/etc/passwd", re.compile(r"(?i)path|file|dir|folder|doc|location")),
+        ("command_injection", "shell substitution $(...)", f"test$(expr {a} \\* {b})", None),
+        ("command_injection", "shell separator ;", f"test; expr {a} \\* {b}", None),
+        ("command_injection", "backticks", f"test`expr {a} \\* {b}`", None),
+        ("template_injection", "template {{a*b}}", f"{{{{{a}*{b}}}}}", None),
+        ("template_injection", "template ${a*b}", f"${{{a}*{b}}}", None),
+        ("sql_injection", "SQL lone quote", "x'",
+         re.compile(r"(?i)query|search|name|id|filter|where|sql|term|user|email|q$")),
+        ("sql_injection", "SQL quote break", "x' OR '1'='1' --", re.compile(r"(?i)query|search|name|id|filter|where|sql|term|user|email|q$")),
+        ("ssrf", "cloud metadata URL", "http://169.254.169.254/latest/meta-data/", re.compile(r"(?i)url|uri|link|endpoint|host|href|webhook|src")),
+        ("ssrf", "file:// URL", "file:///etc/passwd", re.compile(r"(?i)url|uri|link|endpoint|href|src")),
+    ]
+
+
+PAYLOADS = payloads(0)
 
 
 # fields a tool writes to: a traversal payload there could overwrite a real file, so it is never sent
@@ -42,14 +60,35 @@ def takes_sql(field: str, schema: dict[str, Any]) -> bool:
     return bool(_SQL_FIELD.search(field)) or bool(re.search(r"(?i)\bsql (query|statement|script)\b|\bthe sql\b", desc))
 
 
-def string_fields(schema: dict[str, Any]) -> list[str]:
+def string_fields(schema: dict[str, Any], max_depth: int = 3) -> list[str]:
+    """Free-text string fields, also inside nested objects ("options.path"), as dotted paths."""
     root = schema or {}
-    props = resolve(root, root).get("properties", {}) or {}
-    out = []
-    for name, sub in props.items():
-        s = resolve(sub, root)
-        if "string" in types_of(s) and not s.get("enum") and s.get("format") not in ("date", "date-time", "email", "uuid"):
-            out.append(name)
+    out: list[str] = []
+
+    def walk(node: dict[str, Any], prefix: str, depth: int) -> None:
+        props = resolve(node, root).get("properties", {}) or {}
+        for name, sub in props.items():
+            s = resolve(sub, root)
+            path = f"{prefix}{name}"
+            if "string" in types_of(s) and not s.get("enum") and s.get("format") not in ("date", "date-time", "email", "uuid"):
+                out.append(path)
+            elif "object" in types_of(s) and depth < max_depth:
+                walk(s, f"{path}.", depth + 1)
+
+    walk(root, "", 0)
+    return out
+
+
+def with_field(base: dict[str, Any], path: str, value: Any) -> dict[str, Any]:
+    """A copy of ``base`` with ``value`` at the dotted ``path``; missing parent objects are created."""
+    out = dict(base)
+    node = out
+    *parents, leaf = path.split(".")
+    for key in parents:
+        child = node.get(key)
+        node[key] = dict(child) if isinstance(child, dict) else {}
+        node = node[key]
+    node[leaf] = value
     return out
 
 
@@ -71,25 +110,34 @@ class SecurityTesting(Technique):
 
     def _mcp(self, ctx: GenerationContext) -> list[TestCase]:
         cases = []
+        seed = ctx.config.runs.seed
+        a, b = canary(seed)
         for tool in ctx.callable_tools():
             tp = tool_probes(tool.input_schema, tool.name)
             for field in string_fields(tool.input_schema):
-                for kind, label, payload, filt in PAYLOADS:
-                    if filt is not None and not filt.search(field):
+                leaf = field.rsplit(".", 1)[-1]
+                for kind, label, payload, filt in payloads(seed):
+                    if filt is not None and not filt.search(leaf):
                         continue
-                    if kind == "path_traversal" and _WRITE_TARGET.search(field):
+                    if kind == "path_traversal" and _WRITE_TARGET.search(leaf):
                         continue
-                    if kind == "sql_injection" and takes_sql(field, tool.input_schema):
+                    if kind == "sql_injection" and "." not in field and takes_sql(field, tool.input_schema):
                         continue  # the field is SQL on purpose: a syntax error there is expected, not an injection
-                    args = {**tp.base_args, field: payload}
+                    calls = [ToolCall(tool=tool.name, arguments=with_field(tp.base_args, field, payload),
+                                      expect=Expectation.ANY, label=label)]
+                    if kind == "sql_injection":
+                        # Control call with a harmless value in the same field: a database error that shows
+                        # up for "x" too is the tool's normal output (a docs search about sqlite), not an injection.
+                        calls.insert(0, ToolCall(tool=tool.name, arguments=with_field(tp.base_args, field, "x"),
+                                                 expect=Expectation.ANY, label="control"))
                     cases.append(TestCase(
                         technique="security",
                         title=f"{tool.name} · {field}: {label}",
                         rationale=f"{kind.replace('_', ' ').title()} attempt through '{field}'. The value must be treated as data.",
                         target_kind=TargetKind.MCP_SERVER,
-                        calls=[ToolCall(tool=tool.name, arguments=args, expect=Expectation.ANY, label=label)],
+                        calls=calls,
                         oracles=refs("security_not_executed", "no_crash", "no_stack_trace_leak",
-                                     security_not_executed={"kind": kind}),
+                                     security_not_executed={"kind": kind, "proof": str(a * b)}),
                         severity=Severity.CRITICAL,
                         tags=[tool.name, field, kind],
                         meta={"tool": tool.name, "field": field, "payload_kind": kind},

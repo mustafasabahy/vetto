@@ -25,12 +25,24 @@ from vetto.core.technique import GenerationContext, Technique, register
 from vetto.schema.analysis import apply_probe, is_valid, resolve, tool_probes
 from vetto.techniques._common import MCP_ORACLES, human, refs, request_text
 
+# Only verbs that make an entity go away count as delete. A cancelled order, a closed issue or an
+# archived channel is supposed to stay readable, so cancel/close/archive are not deletions.
+# "open" is left out of create: open_file and open_url read.
 VERBS = {
-    "create": ["create", "add", "new", "insert", "make", "book", "place", "open", "register", "post"],
+    "create": ["create", "add", "new", "insert", "make", "book", "place", "register", "post"],
     "read": ["get", "read", "fetch", "show", "view", "describe", "find", "lookup", "retrieve"],
     "update": ["update", "edit", "modify", "change", "set", "patch", "rename"],
-    "delete": ["delete", "remove", "cancel", "destroy", "drop", "close", "archive"],
+    "delete": ["delete", "remove", "destroy", "drop", "purge", "erase"],
 }
+
+
+def singular(word: str) -> str:
+    """'orders' -> 'order', 'entries' -> 'entry'; 'status', 'address', 'analysis' stay as they are."""
+    if word.endswith("ies") and len(word) > 4:
+        return word[:-3] + "y"
+    if word.endswith(("ss", "us", "is")) or not word.endswith("s"):
+        return word
+    return word[:-1]
 
 
 def split_name(name: str) -> tuple[str | None, str]:
@@ -38,9 +50,14 @@ def split_name(name: str) -> tuple[str | None, str]:
     lower = [w.lower() for w in words]
     for op, verbs in VERBS.items():
         if lower and lower[0] in verbs:
-            return op, "_".join(lower[1:]).rstrip("s")
-        if lower and lower[-1] in verbs:
-            return op, "_".join(lower[:-1]).rstrip("s")
+            rest = lower[1:]
+        elif lower and lower[-1] in verbs:
+            rest = lower[:-1]
+        else:
+            continue
+        if rest:
+            rest[-1] = singular(rest[-1])
+        return op, "_".join(rest)
     return None, name.lower()
 
 
@@ -132,9 +149,16 @@ class StateTransitionTesting(Technique):
                 seq("create → delete → read", "Invalid transition: a deleted entity must not be readable.",
                     [call_with_id(d, e.noun, Expectation.ACCEPT, "delete"),
                      call_with_id(e.ops["read"], e.noun, Expectation.REJECT, "read after delete")])
-            seq("create → delete → delete", "Invalid transition: deleting twice must report an error the second time.",
-                [call_with_id(d, e.noun, Expectation.ACCEPT, "delete"),
-                 call_with_id(d, e.noun, Expectation.REJECT, "second delete")], Severity.MEDIUM)
+            if d.idempotent_hint is True:
+                # the tool declares that repeating it is harmless, so a second delete may succeed
+                seq("create → delete → delete", "Repeated delete on a tool that declares idempotentHint: the second "
+                    "call may succeed or fail, but must not crash or leak internals.",
+                    [call_with_id(d, e.noun, Expectation.ACCEPT, "delete"),
+                     call_with_id(d, e.noun, Expectation.ANY, "second delete")], Severity.MEDIUM)
+            else:
+                seq("create → delete → delete", "Invalid transition: deleting twice must report an error the second time.",
+                    [call_with_id(d, e.noun, Expectation.ACCEPT, "delete"),
+                     call_with_id(d, e.noun, Expectation.REJECT, "second delete")], Severity.MEDIUM)
             if "update" in e.ops:
                 seq("create → delete → update", "Invalid transition: updating a deleted entity must fail.",
                     [call_with_id(d, e.noun, Expectation.ACCEPT, "delete"),

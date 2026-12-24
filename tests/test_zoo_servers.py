@@ -5,6 +5,8 @@ This is vetto's own acceptance test (see BUGS.md).
 
 from __future__ import annotations
 
+import pytest
+
 from tests.conftest import failed, scan_server
 from vetto.core.models import Severity, Verdict
 
@@ -18,6 +20,14 @@ def test_clean_server_has_no_findings() -> None:
 
 def test_clean_server_no_findings_with_side_effects_allowed() -> None:
     run = scan_server("clean_server", side_effects=True)
+    assert run.findings() == [], [f"{f.case.title}: {f.actual}" for f in run.findings()]
+
+
+@pytest.mark.parametrize("side_effects", [False, True])
+def test_sneaky_correct_server_has_no_findings(side_effects: bool) -> None:
+    """Correct behavior that looks suspicious (docs mentioning 1337 and sqlite3 errors, an idempotent
+    delete, closed tickets that stay readable) must not be reported."""
+    run = scan_server("sneaky_correct", side_effects=side_effects)
     assert run.findings() == [], [f"{f.case.title}: {f.actual}" for f in run.findings()]
 
 
@@ -55,7 +65,7 @@ class TestFiles:
         assert failed(scan_server("buggy_files"), "SQL lone quote", "Sql Injection")
 
     def test_template_injection(self) -> None:
-        assert failed(scan_server("buggy_files"), "template {{7*191}}", "Template Injection")
+        assert failed(scan_server("buggy_files"), "template {{a*b}}", "Template Injection")
 
     def test_command_injection(self) -> None:
         assert failed(scan_server("buggy_files"), "lookup_host · host: shell", "Command Injection")

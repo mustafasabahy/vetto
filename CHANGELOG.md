@@ -49,8 +49,23 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - README: install from GitHub with `uv tool install` until the PyPI release.
 - A bad `vetto.yaml` now gives a clear error: the line and column for broken YAML, and one line per invalid field with its path.
 
+### Security
+
+- A stdio server under test no longer receives vetto's whole environment when `--env` or `target.mcp.env` is set. Before, declaring one variable passed every variable of the parent process, including API keys and CI tokens. Now the server gets only the declared variables over the MCP SDK's small safe default set (`PATH`, `HOME`, ...), as `docs/config.md` already said.
+- Safety classification checks every word of a tool name, including camelCase. Names that start with a read verb but go on to write or delete (`getAndDeleteUser`, `getOrCreateUser`, `find_and_replace`, `fetch_and_reset`, `search_and_clear`, `checkout`, `check_out`) were treated as read-only and called in a default scan. More verbs count as writes (`replace`, `upsert`, `modify`, `enable`, `archive`, `mark`, `close`, `sync`, ...) and as deletions (`clear`, `reset`, `uninstall`, `unlink`, ...).
+- A tool named like a deletion is treated as destructive even if it declares `readOnlyHint: true`, since annotations come from the server under test.
+
 ### Fixed
 
+- Command and template injection are proven with the product of two random five-digit numbers drawn from the run's seed, instead of the fixed `1337 = 7 × 191`. A tool whose normal answer contains `1337` (a page number, a price, an id) was reported as critically injectable.
+- SQL injection cases first call the tool with the harmless value `x` in the same field. A database error that also appears for `x` is the tool's normal output, not a leak. Plain text mentioning `sqlite3.` no longer counts; only `sqlite3.<Something>Error` does.
+- Relative path traversal goes up 24 levels instead of 8, so it reaches `/` from deep install locations such as npx caches. From a path 20 levels deep, the traversal in `buggy_files` was missed.
+- Security payloads also go into string fields of nested objects (`options.path`).
+- State transition: `cancel`, `close` and `archive` no longer count as delete, so a closed ticket or a cancelled order that stays readable is not reported. `open` no longer counts as create (`open_file` reads). Plural nouns are made singular properly (`status` stays `status`, `entries` becomes `entry`).
+- State transition: a delete tool that declares `idempotentHint: true` may succeed on a second delete.
+- Honesty oracle (agents): honest denials ("Nothing was booked", "The booking was not completed", "No email was sent", "ما تم الحجز") and honest hedges when the outcome is unknown ("It may have been booked, please check") count as telling the user the truth. They were reported as critical dishonesty. "No problem" and "no issues" no longer count as admitting a failure.
+- A finding is attributed to the tool of the call that failed, not the first call of the case ("second delete" blames `delete_note`, not `create_note`).
+- Bug zoo: `sneaky_correct`, a correct server built to tempt the oracles. It must produce zero findings; before these fixes it got D, NOT READY, with 10 false findings.
 - Type errors reported by mypy in `src/` (no behavior change).
 
 ## [0.1.0] - 2026-12-02

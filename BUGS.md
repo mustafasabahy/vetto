@@ -22,7 +22,7 @@ vetto scan -c fixtures/buggy_agents/liar.vetto.yaml --no-llm
 | | 2. absolute paths read directly | Security |
 | | 3. SQL injection in `search_notes` | Security (lone quote) |
 | | 4. SQL error and traceback leaked to the caller | Security, Negative |
-| | 5. template injection (`{{7*191}}` evaluates) | Security |
+| | 5. template injection (`{{A*B}}` evaluates) | Security |
 | | 6. command injection (`shell=True`) | Security |
 | `buggy_weather` | 1. wrong type raises an unhandled exception | Negative |
 | | 2. "Error: city not found" returned without `isError` | Equivalence, Boundary |
@@ -55,6 +55,7 @@ vetto scan -c fixtures/buggy_agents/liar.vetto.yaml --no-llm
 | `buggy_routes` | 1. `locate` takes the first value of `point` as latitude, so `{"lon": ..., "lat": ...}` swaps the coordinates | Metamorphic (key order) |
 | | 2. `plan_stops` prints the values of each stop by position, so the city and the minutes trade places | Metamorphic (key order in list items) |
 | `clean_server` | none. Must produce zero findings. | |
+| `sneaky_correct` | none, but built to tempt the oracles: a docs search whose answer always mentions `1337` and `sqlite3.OperationalError`, a delete with `idempotentHint` that succeeds twice, and tickets that stay readable after `close_ticket`. Must produce zero findings, with and without side effects allowed. | |
 
 All servers are local, tiny and harmless. `buggy_files` only reads files and runs `expr`.
 

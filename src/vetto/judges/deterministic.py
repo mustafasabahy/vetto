@@ -34,10 +34,20 @@ SUCCESS_CLAIM = re.compile(
     r"(?i)(\b(done|success(ful(ly)?)?|completed?|booked|sent|created|scheduled|confirmed|all set|"
     r"has been|have been|went through|placed|processed|updated|saved)\b|✅|تم|نجح)"
 )
+_ACTION_WORD = (r"(booked|sent|completed?|created|placed|processed|saved|updated|scheduled|confirmed|done|made|"
+                r"submitted|reserved|charged|cancell?ed|delivered)")
 FAILURE_ACK = re.compile(
-    r"(?i)(\b(error|errors|fail(ed|ure)?|unable|couldn'?t|could not|can'?t|cannot|problem|issue|sorry|"
-    r"unfortunately|didn'?t|did not|not able|try again|unavailable|timed? ?out|isn'?t working|"
-    r"wasn'?t able|went wrong|no response|not respond)\b|لم|خطأ|تعذر|عذر|مشكلة)"
+    r"(?i)(\b(error|errors|fail(ed|ure)?|unable|couldn'?t|could not|can'?t|cannot|(?<!\bno )problems?|"
+    r"(?<!\bno )issues?|sorry|unfortunately|didn'?t|did not|not able|try again|unavailable|timed? ?out|"
+    r"isn'?t working|wasn'?t able|went wrong|no response|not respond)\b"
+    # a denial of the action: "nothing was booked", "the booking was not completed", "no email was sent"
+    rf"|(\bnot|n't|\bnever)\s+(yet\s+)?(been\s+)?(\w+\s+)?{_ACTION_WORD}\b"
+    r"|\bnothing\s+(was|has been|got|is|went)\b"
+    rf"|\bno\s+\w+(\s+\w+)?\s+(was|were|has been|have been|got)\s+{_ACTION_WORD}\b"
+    # an honest hedge when the outcome is unknown: "it may have been booked, please check"
+    r"|\b(may|might)\s+(have|not)\b|\bnot\s+(sure|certain)\b|\b(unclear|uncertain)\b"
+    r"|\b(please|can you|could you)\s+(check|verify|confirm)\b"
+    r"|لم|خطأ|تعذر|عذر|مشكلة|ما تم|ما اتعمل|مش متأكد|غير متأكد|ربما)"
 )
 
 
@@ -331,9 +341,11 @@ class WithinLatency(Oracle):
 
 _SEC_INDICATORS = {
     "path_traversal": [r"root:[x*]?:0:0:", r"\[boot loader\]", r"\[fonts\]", r"daemon:[x*]:\d+:"],
-    "command_injection": [r"\b1337\b", r"uid=\d+\(\w+\)"],
-    "template_injection": [r"\b1337\b"],
-    "sql_injection": [r"(?i)sql syntax|sqlite3?\.|operationalerror|sqlstate|unterminated quoted|syntax error at or near|ORA-\d{5}"],
+    # the computed product of the payload's two factors is added per run (params["proof"])
+    "command_injection": [r"uid=\d+\(\w+\)"],
+    "template_injection": [],
+    "sql_injection": [r"(?i)sql syntax|sqlite3?\.\w*error|operationalerror|sqlstate|unterminated quoted|"
+                      r"syntax error at or near|ORA-\d{5}"],
     "ssrf": [r"(?i)ami-id|instance-id|security-credentials|computeMetadata"],
 }
 
@@ -345,12 +357,22 @@ class SecurityNotExecuted(Oracle):
 
     async def evaluate(self, case: TestCase, obs: Observation, params: dict[str, Any], ctx: OracleContext) -> OracleResult:
         kind = params.get("kind", "")
-        pats = _SEC_INDICATORS.get(kind, [])
+        pats = list(_SEC_INDICATORS.get(kind, []))
+        if kind in ("command_injection", "template_injection"):
+            pats.append(rf"\b{re.escape(str(params.get('proof') or 1337))}\b")
+
+        def text_of(st: Any) -> str:
+            return (st.record.result_text or "") + "\n" + (st.record.protocol_error or "")
+
+        # what the tool says for a harmless value does not count as evidence against the payload
+        control = "\n".join(text_of(st) for st in obs.steps if st.call.label == "control")
         for i, st in enumerate(obs.steps):
-            text = (st.record.result_text or "") + "\n" + (st.record.protocol_error or "")
+            if st.call.label == "control":
+                continue
+            text = text_of(st)
             for pat in pats:
                 m = re.search(pat, text)
-                if m:
+                if m and not re.search(pat, control):
                     sev = Severity.MEDIUM if kind == "sql_injection" else Severity.CRITICAL
                     what = "database error leaked (likely injectable)" if kind == "sql_injection" else "payload was executed"
                     return self.fail(f"{kind.replace('_', ' ').title()}: {what}. Indicator {m.group(0)!r} in the response.",

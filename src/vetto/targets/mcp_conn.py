@@ -111,8 +111,11 @@ class MCPConnection:
     def _transport(self) -> tuple[Any, Any]:
         if self.cfg.transport == "stdio":
             argv = self.cfg.argv()
-            env = {**os.environ, **self.cfg.env} if self.cfg.env else None
-            params = StdioServerParameters(command=argv[0], args=argv[1:], env=env, cwd=self.cfg.cwd)
+            # Only the declared variables. The SDK merges them over its small safe default set
+            # (PATH, HOME, ...). Never pass os.environ: the server under test is untrusted and the
+            # parent environment holds API keys and CI tokens.
+            params = StdioServerParameters(command=argv[0], args=argv[1:], env=dict(self.cfg.env) or None,
+                                           cwd=self.cfg.cwd)
             errlog = open(self.stderr_path, "a", encoding="utf-8")  # noqa: SIM115
             return stdio_client(params, errlog=errlog), errlog
         assert self.cfg.url

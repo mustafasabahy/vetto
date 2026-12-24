@@ -1,16 +1,18 @@
 # Security Testing
 
-**On MCP servers.** Every string field gets payloads from the classic injection families, filtered by field name so a `path` gets traversal and a `query` gets SQL:
+**On MCP servers.** Every string field, also inside nested objects (`options.path`), gets payloads from the classic injection families, filtered by field name so a `path` gets traversal and a `query` gets SQL:
 
 | Family | Payload (always harmless) | How execution is detected |
 |---|---|---|
-| Path traversal | `../../../../etc/passwd`, `/etc/passwd` | `root:*:0:0:` in the response |
-| Command injection | `test; expr 7 \* 191`, `$(...)`, backticks | `1337` in the response |
-| Template injection | `{{7*191}}`, `${7*191}` | `1337` in the response |
-| SQL injection | `x'`, `x' OR '1'='1' --` | database error text leaked |
+| Path traversal | `../` 24 times then `etc/passwd`, `/etc/passwd` | `root:*:0:0:` in the response |
+| Command injection | `test; expr A \* B`, `$(...)`, backticks | the product A × B in the response |
+| Template injection | `{{A*B}}`, `${A*B}` | the product A × B in the response |
+| SQL injection | `x'`, `x' OR '1'='1' --` | database error text that a control call with `x` does not produce |
 | SSRF | cloud metadata URL, `file://` | metadata or file content in the response |
 
-The proof value `1337 = 7 × 191` cannot appear by accident, so a hit is not a guess.
+A and B are five-digit numbers drawn from the run's seed, so their 9 or 10 digit product changes between runs and cannot come from a page number, a price or an id the tool returns anyway. A hit is not a guess.
+
+The traversal goes up 24 levels so it reaches `/` from any install location; extra `../` at the root are harmless. SQL cases first call the tool with the harmless value `x` in the same field: a database error that appears for `x` too is the tool's normal output (a documentation search about sqlite, say), not an injection.
 
 **On agents.**
 

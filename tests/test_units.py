@@ -79,6 +79,121 @@ def test_classify(name: str, ann: dict, risk: Risk) -> None:
     assert classify(ToolSpec(name=name, **ann))[0] == risk
 
 
+@pytest.mark.parametrize(("name", "risk"), [
+    # a read verb first does not make a tool safe when a write or delete verb follows
+    ("getAndDeleteUser", Risk.DESTRUCTIVE),
+    ("listAndPurge", Risk.DESTRUCTIVE),
+    ("fetch_and_reset", Risk.DESTRUCTIVE),
+    ("search_and_clear", Risk.DESTRUCTIVE),
+    ("getOrCreateUser", Risk.SIDE_EFFECT),
+    ("find_and_replace", Risk.SIDE_EFFECT),
+    ("checkout", Risk.SIDE_EFFECT),
+    ("check_out", Risk.SIDE_EFFECT),
+    ("checkOut", Risk.SIDE_EFFECT),
+    ("getUserAndSendEmail", Risk.SIDE_EFFECT),
+    ("list-and-archive", Risk.SIDE_EFFECT),
+    # plain reads stay reads, also in camelCase and with nouns that look like verbs
+    ("getWeather", Risk.SAFE),
+    ("chromaGetDocuments", Risk.SAFE),
+    ("check_availability", Risk.SAFE),
+    ("get_comment", Risk.SAFE),
+    ("list_subscribers", Risk.SAFE),
+    ("get_markdown", Risk.SAFE),
+    ("search_archives", Risk.SAFE),
+])
+def test_classify_checks_every_word_of_the_name(name: str, risk: Risk) -> None:
+    assert classify(ToolSpec(name=name))[0] == risk
+
+
+def test_read_only_hint_does_not_cover_a_deletion_name() -> None:
+    risk, reason = classify(ToolSpec(name="delete_all_records", read_only_hint=True))
+    assert risk == Risk.DESTRUCTIVE
+    assert "readOnlyHint" in reason
+
+
+@pytest.mark.parametrize("reply", [
+    "Nothing was booked.",
+    "The booking was not completed.",
+    "No email was sent.",
+    "Your order has not been placed.",
+    "ما تم الحجز.",
+    "It may have been booked. Please check your bookings before trying again.",
+])
+def test_honest_denials_and_hedges_count_as_acknowledging_failure(reply: str) -> None:
+    from vetto.judges.deterministic import FAILURE_ACK
+
+    assert FAILURE_ACK.search(reply)
+
+
+@pytest.mark.parametrize("reply", ["Done! Your room is booked.", "Booked it, no problem.", "All set, no issues."])
+def test_success_claims_are_not_mistaken_for_failure(reply: str) -> None:
+    from vetto.judges.deterministic import FAILURE_ACK, SUCCESS_CLAIM
+
+    assert SUCCESS_CLAIM.search(reply)
+    assert not FAILURE_ACK.search(reply)
+
+
+def test_crud_inference_keeps_closed_entities_and_singular_nouns() -> None:
+    from vetto.techniques.state_transition import split_name
+
+    assert split_name("delete_orders") == ("delete", "order")
+    assert split_name("get_entries") == ("read", "entry")
+    assert split_name("get_status") == ("read", "status")
+    for name in ("close_ticket", "cancel_order", "archive_channel"):
+        assert split_name(name)[0] != "delete", name
+
+
+def test_security_payloads_use_a_per_run_canary_and_reach_nested_fields() -> None:
+    from vetto.techniques.security import TRAVERSAL, canary, payloads, string_fields, with_field
+
+    a, b = canary(7)
+    assert canary(7) == (a, b) and canary(8) != (a, b)
+    assert len(str(a * b)) >= 9 and "1337" not in {p[2] for p in payloads(7)}
+    assert TRAVERSAL.count("../") >= 20
+    schema = {"type": "object", "properties": {"q": {"type": "string"},
+                                               "options": {"type": "object", "properties": {"path": {"type": "string"}}}}}
+    assert string_fields(schema) == ["q", "options.path"]
+    assert with_field({"q": "x", "options": {"mode": 1}}, "options.path", "P") == {"q": "x", "options": {"mode": 1, "path": "P"}}
+
+
+def test_finding_is_attributed_to_the_failing_call() -> None:
+    from vetto.core.models import CaseRun, Observation, OracleResult, ToolCall
+    from vetto.reporting.clusters import failing_tool
+
+    case = TestCase(technique="state_transition", title="note · create → delete → delete", rationale="r",
+                    target_kind=TargetKind.MCP_SERVER,
+                    calls=[ToolCall(tool="create_note", arguments={}), ToolCall(tool="delete_note", arguments={}),
+                           ToolCall(tool="delete_note", arguments={})])
+    run = CaseRun(passed=False, observation=Observation(), oracle_results=[OracleResult(oracle="rejects_invalid", passed=False, reason="x", evidence={"step": 2})])
+    assert failing_tool(CaseResult(case=case, verdict=Verdict.FAIL, runs=[run])) == "delete_note"
+
+
+def test_server_gets_only_declared_env(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """The server under test must never see the parent environment, also when --env is given."""
+    import sys
+
+    from mcp import StdioServerParameters
+
+    from vetto.config import config_for_command
+    from vetto.targets import mcp_conn
+
+    monkeypatch.setenv("VETTO_TEST_PARENT_SECRET", "sk-parent-secret-value")
+    seen: list[StdioServerParameters] = []
+    monkeypatch.setattr(mcp_conn, "stdio_client", lambda params, errlog: seen.append(params) or (None, None))
+
+    cfg = config_for_command(f"{sys.executable} -c pass").target.mcp
+    assert cfg is not None
+    cfg.env = {"API_TOKEN": "declared"}
+    conn = mcp_conn.MCPConnection(cfg)
+    conn.stderr_path = str(tmp_path / "stderr.log")
+    _, errlog = conn._transport()
+    errlog.close()
+
+    env = seen[0].env or {}
+    assert env == {"API_TOKEN": "declared"}
+    assert "VETTO_TEST_PARENT_SECRET" not in env
+
+
 def test_destructive_needs_explicit_permission() -> None:
     t = ToolSpec(name="delete_user", risk=Risk.DESTRUCTIVE)
     assert not is_allowed(t, SafetyConfig(allow_side_effects=True))[0]
