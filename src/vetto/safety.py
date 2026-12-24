@@ -117,7 +117,9 @@ def classify(tool: ToolSpec) -> tuple[Risk, str]:
 
 # Tools that are slow on purpose: probing them only waits for timeouts. The name decides; a description
 # phrase must be explicit ("long-running"), since "waits for" or "delay" also describe ordinary tools.
-_SLOW_NAME = re.compile(r"(?i)long[_-]?running|\bslow\b|(^|[_-])(sleep|wait|delay)([_-]|$)|(?<=[a-z])(Sleep|Wait|Delay)\b")
+# the name has to say the tool itself waits: sleep, wait_for_x, long_running_task. A tool that reads a delay
+# (get_flight_delay, get_wait_time) is an ordinary tool.
+_SLOW_NAME = re.compile(r"(?i)long[_-]?running|^slow([_-]|$)|^(sleep|wait|delay)([_-]|$|(?-i:[A-Z]))")
 _SLOW_TEXT = re.compile(r"(?i)\blong[- ]running (operation|task|job)\b|\btakes (several|many) (seconds|minutes)\b")
 
 

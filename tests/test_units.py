@@ -845,6 +845,9 @@ def test_slow_tools_are_skipped_by_name() -> None:
 
     assert slow_by_design(ToolSpec(name="trigger-long-running-operation"))
     assert slow_by_design(ToolSpec(name="sleep"))
+    assert slow_by_design(ToolSpec(name="wait_for_job")) and slow_by_design(ToolSpec(name="sleepFor"))
+    for ordinary in ("get_flight_delay", "get_wait_time", "getDelay", "fetch_sleep_log"):
+        assert not slow_by_design(ToolSpec(name=ordinary)), ordinary
     assert not slow_by_design(ToolSpec(name="get_weather", description="Waits for the weather API to answer."))
     slow = ToolSpec(name="sleep", risk=Risk.SAFE)
     assert not is_allowed(slow, SafetyConfig())[0]
@@ -884,11 +887,13 @@ async def test_stack_trace_needs_an_exact_signature_in_an_error(text: str, is_er
     assert (res.passed is False) == found
 
 
-@pytest.mark.parametrize(("crash_again", "verdict", "level", "confirmed"), [
-    (True, Verdict.FAIL, Evidence.FAIL, True),
-    (False, Verdict.FLAKY, Evidence.NOTE, False),  # only happened after earlier cases: a note
+@pytest.mark.parametrize(("kind", "again", "verdict", "level", "confirmed"), [
+    ("crash", True, Verdict.FAIL, Evidence.FAIL, True),
+    ("crash", False, Verdict.FAIL, Evidence.FAIL, False),        # a dead process stays a fail, with a remark
+    ("internal", True, Verdict.FAIL, Evidence.FAIL, True),
+    ("internal", False, Verdict.FLAKY, Evidence.NOTE, False),    # -32603 only after earlier cases: a note
 ])
-async def test_a_fail_must_happen_again_in_a_fresh_process(crash_again: bool, verdict: Verdict, level: Evidence,
+async def test_a_fail_must_happen_again_in_a_fresh_process(kind: str, again: bool, verdict: Verdict, level: Evidence,
                                                          confirmed: bool) -> None:
     from vetto.config import config_for_command
     from vetto.core.models import OracleRef, StepOutcome, ToolCall
@@ -910,13 +915,69 @@ async def test_a_fail_must_happen_again_in_a_fresh_process(crash_again: bool, ve
             self.restarted = True
 
         async def execute(self, case: TestCase) -> Observation:
-            alive = self.restarted and not crash_again
-            return Observation(steps=[StepOutcome(call=call, record=ToolCallRecord(tool="t", protocol_error="closed"),
-                                                  server_alive_after=alive)])
+            bad = not self.restarted or again
+            if kind == "crash":
+                rec = ToolCallRecord(tool="t", protocol_error="closed")
+                return Observation(steps=[StepOutcome(call=call, record=rec, server_alive_after=not bad)])
+            rec = ToolCallRecord(tool="t", protocol_error="boom" if bad else None,
+                                 protocol_error_code=-32603 if bad else None)
+            return Observation(steps=[StepOutcome(call=call, record=rec)])
 
+    oracle = "no_crash" if kind == "crash" else "no_unhandled_exception"
     case = TestCase(technique="negative", title="t", rationale="r", target_kind=TargetKind.MCP_SERVER, calls=[call],
-                    oracles=[OracleRef(name="no_crash")])
+                    oracles=[OracleRef(name=oracle)])
     fake = Fake()
     res = await Runner(config_for_command("x")).run_case(fake, case)
     assert fake.restarted
     assert (res.verdict, res.evidence, res.confirmed) == (verdict, level, confirmed)
+
+
+def test_a_fail_decides_over_a_more_severe_note() -> None:
+    from vetto.config import config_for_command
+    from vetto.core.models import CaseRun, OracleResult, Severity, ToolCall
+    from vetto.core.runner import Runner
+
+    case = TestCase(technique="equivalence", title="t", rationale="r", target_kind=TargetKind.MCP_SERVER,
+                    calls=[ToolCall(tool="t", arguments={})])
+    note = OracleResult(oracle="accepts_valid", passed=False, severity=Severity.HIGH, level=Evidence.NOTE, reason="n")
+    fail = OracleResult(oracle="no_stack_trace_leak", passed=False, severity=Severity.MEDIUM, level=Evidence.FAIL,
+                        reason="f")
+    runs = [CaseRun(passed=False, oracle_results=[note, fail], observation=Observation())]
+    res = Runner(config_for_command("x")).aggregate(case, runs, "")
+    assert (res.evidence, res.severity) == (Evidence.FAIL, Severity.MEDIUM)
+
+
+def test_unknown_technique_is_a_config_error() -> None:
+    from pydantic import ValidationError
+
+    from vetto.config import Config
+
+    with pytest.raises(ValidationError, match="unknown technique pairwise"):
+        Config.model_validate({"target": {"kind": "mcp_server", "mcp": {"command": "x"}}, "techniques": ["pairwise"]})
+
+
+async def test_an_unanswered_call_is_skipped_not_passed() -> None:
+    from vetto.config import config_for_command
+    from vetto.core.models import OracleRef, StepOutcome, ToolCall
+    from vetto.core.runner import Runner
+    from vetto.targets.base import Target
+
+    call = ToolCall(tool="t", arguments={})
+
+    class Slow(Target):
+        kind = TargetKind.MCP_SERVER
+
+        async def start(self) -> None: ...
+        async def stop(self) -> None: ...
+        async def tools(self) -> list: return []
+        def describe(self) -> dict: return {}
+        async def fresh(self) -> None: ...
+
+        async def execute(self, case: TestCase) -> Observation:
+            rec = ToolCallRecord(tool="t", timed_out=True, protocol_error="no response")
+            return Observation(steps=[StepOutcome(call=call, record=rec, server_alive_after=True)])
+
+    case = TestCase(technique="boundary", title="t", rationale="r", target_kind=TargetKind.MCP_SERVER, calls=[call],
+                    oracles=[OracleRef(name="no_crash"), OracleRef(name="no_unhandled_exception")])
+    res = await Runner(config_for_command("x")).run_case(Slow(), case)
+    assert res.verdict == Verdict.SKIPPED and "did not answer" in (res.skip_reason or "")

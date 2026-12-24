@@ -10,7 +10,15 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from vetto.core.models import TargetKind
 
@@ -129,6 +137,15 @@ class Config(_M):
     waivers: list[Waiver] = Field(default_factory=list)
     # Known-good arguments per tool, e.g. {"read_file": {"path": "README.md"}}. Used as the valid base input.
     examples: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+    @field_validator("techniques")
+    @classmethod
+    def _known_techniques(cls, v: list[str]) -> list[str]:
+        # an old config naming a removed technique would otherwise test nothing and pass
+        unknown = [t for t in v if t not in ALL_TECHNIQUES]
+        if unknown:
+            raise ValueError(f"unknown technique {', '.join(unknown)}; choose from {', '.join(ALL_TECHNIQUES)}")
+        return v
 
 
 def config_json_schema() -> dict[str, Any]:

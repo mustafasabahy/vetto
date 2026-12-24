@@ -35,6 +35,16 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   advice are notes).
 - A call that times out while the server still answers a health check is no longer a finding, and tools
   whose name says they wait on purpose (`sleep`, `long_running_*`) are skipped.
+- When a case has both a fail and a note, the fail decides. A call that gets no answer while the server
+  still answers a health check is skipped with its reason, not passed. A crash or hang that does not happen
+  again alone in a fresh process stays a fail, marked as possibly depending on earlier calls.
+- The health check after a timeout waits as long as a call may, so a server that works through queued
+  calls one at a time is not reported as hung.
+- An unknown technique name (such as a removed one) and bad `--fail-on` or `--formats` values are config
+  errors (exit 3), not a scan that tests nothing.
+- The GitHub Action installs vetto in its own virtual environment, so it no longer changes the packages your
+  server runs with, and it has an `artifact-name` input. `fail-on` is empty by default, so the config file
+  decides; `vetto init` writes `fail_on: low`.
 - A stack trace counts only with an exact signature (`Traceback (most recent call last)`, a Node or Java
   frame, a Go panic) in an error. A path with a line number alone, or a trace in normal content, does not.
 - The GitHub Action uploads SARIF with `codeql-action/upload-sarif@v4`.

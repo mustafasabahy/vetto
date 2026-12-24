@@ -13,6 +13,8 @@ workflows and site are ready for it.
 3. Publish the draft GitHub Release `v0.2.0` of vetto, after the work on `main` is merged. Publishing creates
    the tag on `main` and runs `release.yml`: tests, build, a clean-install scan, then the upload to PyPI.
    Do not publish `v0.1.0`: that tag holds the code from before the cut (agent testing, LLM judge).
+   Before publishing, change "## [0.2.0] - not released yet" in CHANGELOG.md to the date, and check that the
+   `official-servers` workflow is green on `main`: `release.yml` does not wait for it.
 4. GitHub Marketplace: open `action.yml` on GitHub, choose "Draft a release", tick "Publish this Action to
    the GitHub Marketplace" (it asks you to accept the Marketplace terms once), and use the same `v0.2.0`
    release. Then move the `v0` tag to it, so `uses: mustafasabahy/vetto@v0` gets the new version.

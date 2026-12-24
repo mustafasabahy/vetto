@@ -22,25 +22,31 @@ jobs:
         include:
           # versions are pinned: a new release is a deliberate update here, not a surprise
           - name: everything
+            min: 100  # decided cases; the pilot decided about 1.5 times this
             cmd: node $SERVERS/node_modules/@modelcontextprotocol/server-everything/dist/index.js stdio
           - name: filesystem
+            min: 400
             cmd: node $SERVERS/node_modules/@modelcontextprotocol/server-filesystem/dist/index.js $WORK/fs
             extra: --allow-side-effects --allow-destructive
           - name: memory
+            min: 80
             cmd: node $SERVERS/node_modules/@modelcontextprotocol/server-memory/dist/index.js
             extra: --allow-side-effects --allow-destructive --env MEMORY_FILE_PATH=$WORK/memory.json
           - name: sequential-thinking
+            min: 1
             cmd: node $SERVERS/node_modules/@modelcontextprotocol/server-sequential-thinking/dist/index.js
           - name: git
+            min: 250
             cmd: $PYSERVERS/bin/mcp-server-git --repository $WORK/repo
           - name: time
+            min: 80
             cmd: $PYSERVERS/bin/mcp-server-time
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "24"  # the pinned npm servers declare node >= 24
       - run: uv sync
       - name: Install the pinned servers into a throwaway folder
         run: |
@@ -60,6 +66,7 @@ jobs:
           CMD: ${{ matrix.cmd }}
           EXTRA: ${{ matrix.extra }}
           NAME: ${{ matrix.name }}
+          MIN: ${{ matrix.min }}
         run: |
           export SERVERS="$RUNNER_TEMP/servers" PYSERVERS="$RUNNER_TEMP/py" WORK="$RUNNER_TEMP/work"
           cmd=$(envsubst <<< "$CMD")
@@ -69,6 +76,10 @@ jobs:
           code=$?
           set -e
           { echo "### $NAME"; cat "out/$NAME/summary.md"; } >> "$GITHUB_STEP_SUMMARY"
+          # zero fails means nothing if nothing was tested: require the cases the server can really decide
+          decided=$(uv run python -c "import json,sys; d=json.load(open(sys.argv[1])); print(sum(r['verdict'] in ('pass','fail','flaky') for r in d['results']))" "out/$NAME/run.json")
+          echo "$NAME: $decided decided cases (need $MIN)"
+          test "$decided" -ge "$MIN" || { echo "::error::$NAME: only $decided decided cases, need $MIN"; exit 1; }
           exit $code
       - uses: actions/upload-artifact@v4
         if: always()

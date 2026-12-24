@@ -129,6 +129,6 @@ def print_report(run: RunResult, console: Console | None = None, max_findings: i
         for i, f in enumerate(findings[:max_findings], 1):
             console.print(finding_block(f, i))
         if len(findings) > max_findings:
-            console.print(Text(f"... {len(findings) - max_findings} more in the HTML/JSON report.", style="dim"))
+            console.print(Text(f"... {len(findings) - max_findings} more in run.json and summary.md.", style="dim"))
     for note in run.notes[:8]:
         console.print(Text(f"note: {note}", style="dim"))

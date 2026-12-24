@@ -13,6 +13,7 @@ from typing import Annotated, Any
 
 import typer
 import yaml
+from pydantic import ValidationError
 from rich.console import Console
 from rich.markup import escape
 from rich.progress import (
@@ -26,7 +27,14 @@ from rich.progress import (
 from rich.table import Table
 
 from vetto import __version__
-from vetto.config import ALL_TECHNIQUES, Config, ConfigError, config_for_command, load_config
+from vetto.config import (
+    ALL_TECHNIQUES,
+    Config,
+    ConfigError,
+    config_for_command,
+    format_validation_error,
+    load_config,
+)
 
 app = typer.Typer(add_completion=False, no_args_is_help=True, rich_markup_mode="rich",
                   help="Contract tests for MCP servers, generated from each tool's own JSON Schema. A finding is a "
@@ -99,6 +107,11 @@ def _resolve_config(target: str | None, config: Path | None, **flags: Any) -> Co
         cfg.report.baseline = str(flags["baseline"])
     if flags.get("formats"):
         cfg.report.formats = [f.strip() for f in flags["formats"].split(",")]  # type: ignore[misc]
+    try:  # flags are set after loading, so check the result once more: a typo must not scan, then crash or pass
+        Config.model_validate(cfg.model_dump())
+    except ValidationError as e:
+        err.print(f"[red]Config error:[/] {escape(format_validation_error(e))}")
+        raise typer.Exit(EXIT_CONFIG) from e
     return cfg
 
 
@@ -386,7 +399,7 @@ def init(path: Annotated[Path, typer.Option("--path")] = Path("vetto.yaml")) -> 
     data: dict[str, Any] = {"target": {"kind": "mcp_server", "mcp": mcp}}
     side = typer.confirm("Is this a sandbox where tools may create/change data?", default=False)
     data["safety"] = {"allow_side_effects": side, "allow_destructive": False}
-    data["report"] = {"formats": ["terminal", "json", "markdown"], "fail_on": "high"}
+    data["report"] = {"formats": ["terminal", "json", "markdown"], "fail_on": "low"}
     path.write_text("# vetto configuration. Docs: docs/config.md\n" + yaml.safe_dump(data, sort_keys=False))
     console.print(f"[green]Wrote {path}.[/] Next: [bold]vetto scan -c {path}[/]")
 

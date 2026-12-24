@@ -30,6 +30,8 @@ What follows:
 - **Verdict.** Any fail makes a run NOT READY. Notes alone make it READY WITH NOTES.
 - **Exit code.** A fail at or above `--fail-on` (default `low`) fails the run. Notes never do.
 - **SARIF.** A fail gets the level of its severity. A note is a `note`.
-- **Confirmation.** Each fail runs again in a fresh server process (`runs.max_confirmations`, default 40 per scan). The report says "Happened again in a fresh server process".
+- **Confirmation.** Each fail runs again, alone, in a fresh server process (up to `runs.max_confirmations`, default 40 per scan; past that, a fail is reported without it). If it happens again, the report says "Happened again in a fresh server process". If it does not, it becomes a note, except a crash or a hang: the process really died or stopped, so it stays a fail and the report says it may depend on earlier calls. Over HTTP, vetto cannot restart the server, so the second run goes to the same server.
+- **Precedence.** When one case has a fail and a note, the fail decides, whatever the note's severity.
+- **Timeouts.** A call that gets no answer while the server still answers a health check is skipped, with the reason, not passed.
 
 The outcome of each oracle is set in `src/vetto/core/evidence.py`. An oracle can turn one branch into a note with `self.fail(..., level=Evidence.NOTE)`. A test fails if an oracle has none. Reports from earlier versions load: proven becomes fail, likely and advice become notes.

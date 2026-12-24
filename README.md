@@ -6,14 +6,14 @@ vetto reads your tools' own contract (their JSON Schemas and annotations) and tu
 
 You don't write test cases. The techniques write them, and ID harvesting feeds `get_*` tools real identifiers from your own `list_*` tools, so they are tested with things that exist.
 
-Every finding is a **fail** or a **note**. A fail is an observed fact (a crash, a hang that a health check confirms, a raw exception, a broken `outputSchema`, an executed payload) that happened again in a fresh server process. Only a fail fails your CI. How vetto checks itself: [docs/precision.md](docs/precision.md).
+Every finding is a **fail** or a **note**. A fail is an observed fact: a crash, a hang that a health check confirms, a raw exception, a broken `outputSchema`, an executed payload. Before it is reported, the call runs again in a fresh server process, and the report says whether it happened again. Only a fail fails your CI. How vetto checks itself: [docs/precision.md](https://github.com/mustafasabahy/vetto/blob/main/docs/precision.md).
 
 ```bash
 uv tool install git+https://github.com/mustafasabahy/vetto
 vetto scan "python my_mcp_server.py"
 ```
 
-To run it once without installing: `uvx --from git+https://github.com/mustafasabahy/vetto vetto scan "python my_mcp_server.py"`. A PyPI release is coming. Until then, `pip install vetto` will not work.
+To run it once without installing: `uvx --from git+https://github.com/mustafasabahy/vetto vetto scan "python my_mcp_server.py"`. From version 0.2.0, `pip install vetto` and `uv tool install vetto` work too.
 
 vetto never calls a model. Every verdict is a rule applied to what the server returned, so the same server gives the same result every time.
 
@@ -48,7 +48,7 @@ Root causes: 4 behind 19 finding(s)
     Reproduce: vetto call 'python buggy_calendar.py' check_availability '{"start_date": "2026-03-15", "nights": 30}'
 ```
 
-That output is real. It comes from one of the servers in the [bug zoo](BUGS.md), which vetto's own test suite runs on every commit.
+That output is real. It comes from one of the servers in the [bug zoo](https://github.com/mustafasabahy/vetto/blob/main/BUGS.md), which vetto's own test suite runs on every commit.
 
 A finding that needs several steps gets one `vetto replay` line instead. It runs every step in a single session, so the server keeps its state, which separate `vetto call` lines would lose. Concurrent findings replay with `--concurrent`.
 
@@ -66,7 +66,7 @@ MCP tools publish what these techniques need: a JSON Schema with `minimum`, `max
 | **Concurrency** | The same read-only call several times at once |
 | **Protocol** | A call to a tool that does not exist; stdout of a stdio server must carry only JSON-RPC |
 
-Each technique has a page in [docs/techniques](docs/techniques/) written the way a QA engineer would explain it.
+Each technique has a page in [docs/techniques](https://github.com/mustafasabahy/vetto/blob/main/docs/techniques/) written the way a QA engineer would explain it.
 
 ## How it decides pass or fail (the oracles)
 
@@ -111,7 +111,7 @@ vetto scan "python my_server.py" --allow-side-effects --allow-destructive
 
 Reports land in `vetto-report/`: `run.json` and `summary.md` by default; add `junit`, `sarif` or `badge` with `--formats`.
 
-Full reference: [docs/config.md](docs/config.md).
+Full reference: [docs/config.md](https://github.com/mustafasabahy/vetto/blob/main/docs/config.md).
 
 ## In CI
 
@@ -125,7 +125,7 @@ Full reference: [docs/config.md](docs/config.md).
 
 The Action writes the report to the job summary and uploads the report folder.
 
-A fail makes the run NOT READY and fails the job; notes only make it READY WITH NOTES. `--fail-on high` (Action: `fail-on: high`) fails the job only on fails of that severity or worse. See [docs/oracles.md](docs/oracles.md#fail-and-note).
+A fail makes the run NOT READY and fails the job; notes only make it READY WITH NOTES. `--fail-on high` (Action: `fail-on: high`) fails the job only on fails of that severity or worse. See [docs/oracles.md](https://github.com/mustafasabahy/vetto/blob/main/docs/oracles.md#fail-and-note).
 
 **Only new findings, once you have looked at the old ones.** `vetto lock` scans and writes today's findings to `vetto.lock.json`. Commit it, then run `vetto scan --baseline vetto.lock.json` (Action: `baseline: vetto.lock.json`): findings listed there are still reported, marked as known, but only new ones fail the job. To accept one finding for good, add a waiver with its id (shown as `vf-...` on every finding) and a reason:
 
@@ -151,8 +151,8 @@ vetto is built to be pointed at real systems, so it is careful by default:
 - Secrets from your config and environment are redacted from every report.
 - A stdio server gets only the environment variables you pass with `--env`, not your whole shell.
 
-Found a security issue in someone else's server with vetto? Please read [responsible disclosure](docs/responsible-disclosure.md) first.
-Found a security issue in vetto itself? See [SECURITY.md](SECURITY.md).
+Found a security issue in someone else's server with vetto? Please read [responsible disclosure](https://github.com/mustafasabahy/vetto/blob/main/docs/responsible-disclosure.md) first.
+Found a security issue in vetto itself? See [SECURITY.md](https://github.com/mustafasabahy/vetto/blob/main/SECURITY.md).
 
 ## How it compares
 
@@ -162,7 +162,7 @@ Found a security issue in vetto itself? See [SECURITY.md](SECURITY.md).
 
 ## The bug zoo
 
-`fixtures/` holds MCP servers with **planted bugs**, documented in [BUGS.md](BUGS.md), plus clean controls. The test suite asserts that the planted bugs are found and that the clean servers produce **zero findings**. A QA tool that cries wolf is worse than none.
+`fixtures/` holds MCP servers with **planted bugs**, documented in [BUGS.md](https://github.com/mustafasabahy/vetto/blob/main/BUGS.md), plus clean controls. The test suite asserts that the planted bugs are found and that the clean servers produce **zero findings**. A QA tool that cries wolf is worse than none.
 
 ```bash
 uv run pytest
@@ -170,7 +170,7 @@ uv run pytest
 
 ## Contributing
 
-New techniques and oracles are plugins (Python entry points). See [CONTRIBUTING.md](CONTRIBUTING.md) for a 30-line example. Design decisions are recorded in [docs/decisions.md](docs/decisions.md).
+New techniques and oracles are plugins (Python entry points). See [CONTRIBUTING.md](https://github.com/mustafasabahy/vetto/blob/main/CONTRIBUTING.md) for a 30-line example. Design decisions are recorded in [docs/decisions.md](https://github.com/mustafasabahy/vetto/blob/main/docs/decisions.md).
 
 ## License
 

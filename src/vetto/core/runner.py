@@ -247,6 +247,12 @@ class Runner:
         res = self.aggregate(case, runs, target.reproduce(case))
         if res.verdict == Verdict.FAIL and res.evidence == Evidence.FAIL:
             await self._confirm(target, case, res)
+        if res.verdict == Verdict.PASS:
+            slow = [st.call.tool for r in runs for st in r.observation.steps if st.record.timed_out]
+            if slow:  # no answer is not a pass: say the case was not decided
+                res.verdict = Verdict.SKIPPED
+                res.skip_reason = (f"'{slow[0]}' did not answer within {self.cfg.runs.timeout_seconds:g}s, though "
+                                   "the server kept answering health checks. Not a finding; raise --timeout to test it.")
         return res
 
     async def _confirm(self, target: Target, case: TestCase, res: CaseResult) -> None:
@@ -266,10 +272,17 @@ class Runner:
         again = [r for r in results if r.passed is False and r.level == Evidence.FAIL]
         res.runs.append(CaseRun(passed=not again, oracle_results=results, observation=obs))
         res.confirmed = bool(again)
-        if not again:
-            res.verdict = Verdict.FLAKY
-            res.evidence = Evidence.NOTE
-            res.actual = f"Did not happen again in a fresh server process. First run: {res.actual}"
+        if again:
+            return
+        first = next((o for r in res.runs[:-1] for o in r.oracle_results if o.passed is False), None)
+        if first is not None and first.oracle == "no_crash":
+            # a dead or hung process is a fact even when it needs the calls before it: it stays a fail
+            res.actual = (f"{res.actual} It did not happen again with this call alone in a fresh server process, "
+                          "so it may depend on earlier calls.")
+            return
+        res.verdict = Verdict.FLAKY
+        res.evidence = Evidence.NOTE
+        res.actual = f"Did not happen again in a fresh server process. First run: {res.actual}"
 
     async def evaluate(self, case: TestCase, obs: Observation) -> list[OracleResult]:
         out: list[OracleResult] = []
@@ -315,9 +328,9 @@ class Runner:
         else:
             res.verdict = Verdict.FLAKY
         if failing:
-            # the most severe failure decides; between equally severe ones, the best evidenced
-            worst = max(failing, key=lambda o: ((o.severity or case.severity).rank,
-                                                 (o.level or level_of(case, o)).rank))
+            # a fail decides over any note, whatever the note's severity; then the most severe
+            worst = max(failing, key=lambda o: ((o.level or level_of(case, o)).rank,
+                                                 (o.severity or case.severity).rank))
             res.severity = worst.severity or case.severity
             res.evidence = case_level(res, worst)
             res.actual = worst.reason
