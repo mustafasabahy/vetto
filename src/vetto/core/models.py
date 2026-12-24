@@ -270,6 +270,8 @@ class CaseResult(Model):
     actual: str = ""
     reproduce: str = ""
     skip_reason: str | None = None
+    fingerprint: str = ""  # stable id of a finding, for baselines and waivers (see vetto/baseline.py)
+    suppressed: str | None = None  # "waived: <reason>" or "in baseline": reported, but does not count
 
 
 class TechniqueScore(Model):
@@ -280,8 +282,12 @@ class TechniqueScore(Model):
     flaky: int = 0
     skipped: int = 0
     errors: int = 0
-    score: float | None = None  # 0..100, weighted
-    grade: str = "-"
+    score: float | None = None  # 0..100, severity-weighted pass rate
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_grade(cls, data: Any) -> Any:  # results.json written before grades were removed
+        return {k: v for k, v in data.items() if k != "grade"} if isinstance(data, dict) else data
     worst: str | None = None
 
 
@@ -303,13 +309,22 @@ class RunResult(Model):
     tools: list[ToolSpec] = Field(default_factory=list)
     results: list[CaseResult] = Field(default_factory=list)
     scores: list[TechniqueScore] = Field(default_factory=list)
-    overall_score: float | None = None
-    overall_grade: str = "-"
+    overall_score: float | None = None  # severity-weighted pass rate of executed cases, not a grade
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_grade(cls, data: Any) -> Any:  # results.json written before grades were removed
+        return {k: v for k, v in data.items() if k != "overall_grade"} if isinstance(data, dict) else data
     verdict: Literal["READY", "READY WITH RISKS", "NOT READY", "NO DATA"] = "NO DATA"
     verdict_reasons: list[str] = Field(default_factory=list)
     cost: CostSummary = Field(default_factory=CostSummary)
     notes: list[str] = Field(default_factory=list)
 
     def findings(self) -> list[CaseResult]:
-        bad = [r for r in self.results if r.verdict in (Verdict.FAIL, Verdict.FLAKY)]
+        """Failures that count. Waived and baselined ones are in suppressed_findings()."""
+        bad = [r for r in self.results if r.verdict in (Verdict.FAIL, Verdict.FLAKY) and r.suppressed is None]
+        return sorted(bad, key=lambda r: (-r.severity.rank, r.case.technique, r.case.title))
+
+    def suppressed_findings(self) -> list[CaseResult]:
+        bad = [r for r in self.results if r.verdict in (Verdict.FAIL, Verdict.FLAKY) and r.suppressed is not None]
         return sorted(bad, key=lambda r: (-r.severity.rank, r.case.technique, r.case.title))

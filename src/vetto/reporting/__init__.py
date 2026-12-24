@@ -41,7 +41,9 @@ def write_reports(run: RunResult, cfg: Config | None, report_cfg: ReportConfig |
         from vetto.reporting.ci import sarif
 
         p = out / "results.sarif"
-        p.write_text(sarif(run), encoding="utf-8")
+        from vetto.reporting.ci import sarif_location
+
+        p.write_text(sarif(run, sarif_location(cfg)), encoding="utf-8")
         paths["sarif"] = str(p)
     if "badge" in files:
         from vetto.reporting.ci import badge_json

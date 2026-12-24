@@ -16,7 +16,6 @@ SEV_STYLE = {
     Severity.LOW: "cyan",
     Severity.INFO: "dim",
 }
-GRADE_STYLE = {"A": "bold green", "B": "green", "C": "yellow", "D": "bold red", "F": "bold white on red", "-": "dim"}
 EVIDENCE_STYLE = {Evidence.PROVEN: "bold", Evidence.LIKELY: "", Evidence.ADVICE: "dim"}
 VERDICT_STYLE = {"READY": "bold green", "READY WITH RISKS": "bold yellow", "NOT READY": "bold red", "NO DATA": "dim"}
 
@@ -34,27 +33,26 @@ def report_card(run: RunResult) -> Panel:
     t.add_column("Technique", ratio=3, no_wrap=True)
     t.add_column("", width=12)
     t.add_column("pass", justify="right", width=7)
-    t.add_column("grade", justify="center", width=5)
+    t.add_column("failed", justify="right", width=6)
     t.add_column("Worst finding", ratio=6, overflow="ellipsis", no_wrap=True)
     for s in run.scores:
         decided = s.passed + s.failed + s.flaky
         if decided == 0 and s.skipped and not s.failed:
             continue
         frac = f"{s.passed}/{decided}" if decided else "-"
-        t.add_row(s.title, bar(s.score), frac, Text(s.grade, style=GRADE_STYLE.get(s.grade, "")),
+        bad = s.failed + s.flaky
+        t.add_row(s.title, bar(s.score), frac, Text(str(bad), style="red" if bad else "dim"),
                   Text(s.worst or "✓", style="dim" if not s.worst else ""))
     target = run.target.get("target", "")
     title = Text.assemble(("vetto ", "bold"), ("Report Card", "bold magenta"), ("  ·  ", "dim"), (str(target), "cyan"))
-    overall = Text.assemble(
-        ("Overall ", "bold"), (run.overall_grade, GRADE_STYLE.get(run.overall_grade, "")),
-        (f" ({run.overall_score:.0f}/100)" if run.overall_score is not None else "", "dim"),
-        ("   Verdict: ", "bold"), (run.verdict, VERDICT_STYLE.get(run.verdict, "")),
-    )
+    overall = Text.assemble(("Verdict: ", "bold"), (run.verdict, VERDICT_STYLE.get(run.verdict, "")))
     reasons = Text("\n".join(f"  • {r}" for r in run.verdict_reasons), style="dim")
     counts = _counts(run)
     parts: list[Table | Text] = [t, Text(""), overall]
     if run.findings():
         parts.append(evidence_line(run))
+    if run.suppressed_findings():
+        parts.append(suppressed_line(run))
     return Panel(Group(*parts, reasons, Text(""), Text(counts, style="dim")), title=title,
                  title_align="left", border_style="magenta")
 
@@ -66,6 +64,13 @@ def evidence_line(run: RunResult) -> Text:
     return Text.assemble(("Findings: ", "bold"), (f"{c['proven']} proven", "bold"), " · ", f"{c['likely']} likely",
                          " · ", (f"{c['advice']} advice", "dim"),
                          ("   (only proven critical/high findings make it NOT READY)", "dim"))
+
+
+def suppressed_line(run: RunResult) -> Text:
+    s = run.suppressed_findings()
+    waived = sum(1 for r in s if (r.suppressed or "").startswith("waived"))
+    return Text(f"Not counted: {len(s) - waived} in baseline · {waived} waived (listed in the HTML and JSON reports)",
+                style="dim")
 
 
 def _counts(run: RunResult) -> str:
@@ -94,7 +99,8 @@ def finding_block(r: CaseResult, i: int) -> Panel:
     lines.append(Text.assemble(("Actual:   ", "bold"), r.actual))
     if r.reproduce:
         lines.append(Text.assemble(("Reproduce: ", "bold"), (r.reproduce, "green")))
-    return Panel(Group(*lines), title=f"#{i} · {r.case.technique}", title_align="left",
+    fp = f" · {r.fingerprint}" if r.fingerprint else ""
+    return Panel(Group(*lines), title=f"#{i} · {r.case.technique}{fp}", title_align="left",
                  border_style=SEV_STYLE[r.severity].split()[-1] if r.severity != Severity.CRITICAL else "red")
 
 

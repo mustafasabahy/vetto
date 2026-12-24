@@ -5,11 +5,12 @@ from __future__ import annotations
 import os
 import re
 import shlex
+from datetime import date
 from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
 
 from vetto.core.models import TargetKind
 
@@ -160,6 +161,16 @@ class ReportConfig(_M):
     fail_on: Literal["critical", "high", "medium", "low", "never"] = "high"
     # which findings may fail the job: only proven ones by default (see docs/oracles.md#evidence)
     fail_evidence: Literal["proven", "likely", "advice"] = "proven"
+    # vetto.lock.json from `vetto lock`: findings listed there are reported but do not fail the run
+    baseline: str | None = None
+
+
+class Waiver(_M):
+    """Accept one finding, by the fingerprint the reports show (vf-...). The reason is required."""
+
+    id: str = Field(pattern=r"^vf-[0-9a-f]{12}$")
+    reason: str = Field(min_length=3)
+    expires: date | None = None
 
 
 class CassetteConfig(_M):
@@ -205,6 +216,7 @@ ALL_TECHNIQUES = [
 
 
 class Config(_M):
+    _source: str | None = PrivateAttr(default=None)  # the vetto.yaml this came from, if any
     target: TargetConfig
     techniques: list[str] = Field(default_factory=lambda: list(ALL_TECHNIQUES))
     safety: SafetyConfig = Field(default_factory=SafetyConfig)
@@ -215,6 +227,7 @@ class Config(_M):
     report: ReportConfig = Field(default_factory=ReportConfig)
     cassette: CassetteConfig = Field(default_factory=CassetteConfig)
     harvest: HarvestConfig = Field(default_factory=HarvestConfig)
+    waivers: list[Waiver] = Field(default_factory=list)
     # Known-good arguments per tool, e.g. {"read_file": {"path": "README.md"}}. Used as the valid base input.
     examples: dict[str, dict[str, Any]] = Field(default_factory=dict)
     # Producer-to-validator checks and validator sweeps (technique "consistency").
@@ -364,9 +377,11 @@ def load_config(path: str | Path) -> Config:
     if not isinstance(raw, dict):
         raise ConfigError(f"{p} must be a mapping of settings (key: value), got a YAML {type(raw).__name__}")
     try:
-        return Config.model_validate(interpolate_env(raw))
+        cfg = Config.model_validate(interpolate_env(raw))
     except ValidationError as e:
         raise ConfigError(f"Invalid config {p}, {format_validation_error(e)}") from e
+    cfg._source = str(p)
+    return cfg
 
 
 def config_for_command(command: str, **overrides: Any) -> Config:

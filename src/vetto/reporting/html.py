@@ -22,8 +22,9 @@ main{max-width:1080px;margin:0 auto;padding:28px 16px 80px}
 h1{font-size:22px;margin:0}h2{font-size:17px;margin:32px 0 12px}.mute{color:var(--mute)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px}
 .hero{display:grid;grid-template-columns:auto 1fr;gap:22px;align-items:center}
-.grade{font-size:64px;font-weight:800;line-height:1;width:96px;height:96px;border-radius:22px;display:grid;place-items:center;color:#fff}
-.gA{background:#15803d}.gB{background:#65a30d}.gC{background:#d97706}.gD{background:#ea580c}.gF{background:#b91c1c}.g-{background:#9ca3af}
+.tile{width:110px;height:96px;border-radius:22px;display:grid;place-items:center;align-content:center;color:#fff;text-align:center}
+.tile b{font-size:44px;font-weight:800;line-height:1}.tile span{font-size:12px;opacity:.9}
+.t-READY{background:#15803d}.t-RISK{background:#d97706}.t-NOT{background:#b91c1c}.t-NO{background:#9ca3af}
 .verdict{font-weight:700;letter-spacing:.02em}.v-READY{color:var(--ok)}.v-NOT{color:var(--crit)}.v-READY-WITH{color:var(--med)}
 table{width:100%;border-collapse:collapse}td,th{padding:9px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
 th{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--mute);font-weight:600}
@@ -43,12 +44,11 @@ code,pre{font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}pre{backgro
 @media (max-width:640px){.hero{grid-template-columns:1fr}.kv{grid-template-columns:1fr}td:nth-child(5),th:nth-child(5){display:none}}
 </style></head><body><main>
 <div class="card hero">
-  <div class="grade g{{ run.overall_grade }}">{{ run.overall_grade }}</div>
+  <div class="tile t-{{ {'READY': 'READY', 'READY WITH RISKS': 'RISK', 'NOT READY': 'NOT'}.get(run.verdict, 'NO') }}"><b>{{ evidence.proven if evidence else 0 }}</b><span>proven</span></div>
   <div>
     <h1>vetto Report Card</h1>
     <div class="mute">{{ run.target_kind.value.replace('_',' ') }} · <code>{{ target }}</code></div>
     <div style="margin-top:8px"><span class="verdict v-{{ run.verdict.split(' ')[0] }}{% if run.verdict=='READY WITH RISKS' %} v-READY-WITH{% endif %}">{{ run.verdict }}</span>
-    {% if run.overall_score is not none %}<span class="mute"> · score {{ '%.0f' % run.overall_score }}/100</span>{% endif %}
     {% if evidence %}<span class="mute"> · findings: <b>{{ evidence.proven }} proven</b> · {{ evidence.likely }} likely · {{ evidence.advice }} advice</span>{% endif %}</div>
     <ul class="mute" style="margin:6px 0 0;padding-left:18px">{% for r in run.verdict_reasons %}<li>{{ r }}</li>{% endfor %}</ul>
   </div>
@@ -63,20 +63,20 @@ code,pre{font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}pre{backgro
 </div>
 
 <h2>Techniques</h2>
-<div class="card"><table><tr><th>Technique</th><th>Score</th><th>Pass</th><th>Grade</th><th>Worst finding</th></tr>
+<div class="card"><table><tr><th>Technique</th><th>Score</th><th>Pass</th><th>Failed</th><th>Worst finding</th></tr>
 {% for s in run.scores %}{% set d = s.passed + s.failed + s.flaky %}{% if d %}
 <tr><td><b>{{ s.title }}</b></td>
 <td><div class="bar"><i style="width:{{ s.score or 0 }}%;background:{{ 'var(--ok)' if (s.score or 0)>=80 else ('var(--med)' if (s.score or 0)>=60 else 'var(--crit)') }}"></i></div></td>
 <td>{{ s.passed }}/{{ d }}{% if s.flaky %} <span class="pill">{{ s.flaky }} flaky</span>{% endif %}</td>
-<td><b>{{ s.grade }}</b></td><td class="mute">{{ (s.worst or '✓')[:160] }}</td></tr>{% endif %}{% endfor %}
+<td><b>{{ s.failed + s.flaky }}</b></td><td class="mute">{{ (s.worst or '✓')[:160] }}</td></tr>{% endif %}{% endfor %}
 </table></div>
 
 {% if comparison %}<h2>Compared with previous run</h2><div class="card">
-<p>Grade <b>{{ comparison.old_grade }} → {{ comparison.new_grade }}</b> · {{ comparison.new_failures|length }} new failure(s) · {{ comparison.fixed|length }} fixed</p>
+<p>Verdict <b>{{ comparison.old_verdict }} → {{ comparison.new_verdict }}</b> · {{ comparison.new_failures|length }} new failure(s) · {{ comparison.fixed|length }} fixed</p>
 <ul>{% for r in comparison.new_failures %}<li class="bad">new: {{ r.case.title }}: {{ r.actual[:140] }}</li>{% endfor %}
 {% for r in comparison.fixed %}<li class="ok">fixed: {{ r.case.title }}</li>{% endfor %}</ul></div>{% endif %}
 
-{% if clusters %}<h2>Root causes</h2><div class="card"><p class="mute">{{ clusters|length }} likely bug(s) behind {{ findings|length }} finding(s). Findings with the same tool, failing check and message are grouped.</p>
+{% if clusters %}<h2>Root causes</h2><div class="card"><p class="mute">{{ clusters|length }} problem(s) behind {{ findings|length }} finding(s). Findings with the same tool, failing check and message are grouped.</p>
 <table><tr><th>Severity</th><th>Tool</th><th>What goes wrong</th><th>#</th><th>Seen with</th></tr>
 {% for c in clusters %}<tr><td><span class="sev s-{{ c.severity.value }}">{{ c.severity.value }}</span></td><td><code>{{ c.tool }}</code></td><td>{{ c.message }}{% if c.flaky %} <span class="mute">(flaky)</span>{% endif %}</td><td>{{ c.size }}</td><td class="mute">{{ c.examples|join(', ') }}</td></tr>{% endfor %}
 </table></div>{% endif %}
@@ -90,7 +90,8 @@ code,pre{font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}pre{backgro
 <div class="body"><p class="mute">{{ f.case.rationale }}</p>
 <div class="kv"><b>Expected</b><span>{{ f.expected }}</span><b>Actual</b><span>{{ f.actual }}</span>
 {% if f.ci_low is not none %}<b>Pass rate</b><span>{{ f.passes }}/{{ f.total }} (95% CI {{ '%.0f' % (f.ci_low*100) }}–{{ '%.0f' % (f.ci_high*100) }}%)</span>{% endif %}
-<b>Case id</b><span><code>{{ f.case.id }}</code></span></div>
+<b>Case id</b><span><code>{{ f.case.id }}</code></span>
+{% if f.fingerprint %}<b>Finding id</b><span><code>{{ f.fingerprint }}</code> <span class="mute">(for waivers and baselines)</span></span>{% endif %}</div>
 {% if f.reproduce %}<p><b>Reproduce</b></p><pre>{{ f.reproduce }}</pre>{% endif %}
 {% set run0 = f.runs[0] if f.runs else none %}
 {% if run0 and run0.observation.steps %}<p><b>Calls</b></p><pre>{% for st in run0.observation.steps %}{{ st.call.tool }}({{ st.call.arguments|tojson }}) expect={{ st.call.expect.value }}
@@ -107,6 +108,9 @@ AGENT: {{ run0.observation.replies[loop.index0] if loop.index0 < run0.observatio
 <code>{{ o.oracle }}</code> <span class="mute">{{ o.reason[:300] }}</span></li>{% endfor %}</ul>
 </div></details>
 {% else %}<p class="ok">No findings. 🎉</p>{% endfor %}
+
+{% if suppressed %}<h2>Not counted ({{ suppressed|length }})</h2><div class="card"><p class="mute">Waived in vetto.yaml or listed in the baseline. They do not change the verdict or the exit code.</p><table><tr><th>Severity</th><th>Finding</th><th>Why not counted</th><th>Id</th></tr>
+{% for f in suppressed %}<tr><td><span class="sev s-{{ f.severity.value }}">{{ f.severity.value }}</span></td><td>{{ f.case.title }}<div class="mute">{{ f.actual[:160] }}</div></td><td>{{ f.suppressed }}</td><td><code>{{ f.fingerprint }}</code></td></tr>{% endfor %}</table></div>{% endif %}
 
 <h2>Skipped & notes</h2><div class="card"><ul>
 {% for r in skipped[:40] %}<li><b>{{ r.case.title }}</b> <span class="mute">{{ r.skip_reason }}</span></li>{% endfor %}
@@ -144,4 +148,5 @@ def render_html(run: RunResult, comparison: Any = None) -> str:
         techs=sorted({f.case.technique for f in findings}),
         skipped=[r for r in run.results if r.verdict == Verdict.SKIPPED],
         comparison=comparison, json=json, clusters=cluster_findings(findings),
+        suppressed=run.suppressed_findings(),
     )

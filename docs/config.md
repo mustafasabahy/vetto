@@ -86,6 +86,23 @@ cassette:
   path: .vetto/cassette.json
 ```
 
+## Baselines and waivers
+
+```yaml
+report:
+  baseline: vetto.lock.json   # same as --baseline
+waivers:
+  - id: vf-d93a105c9dc7       # the finding id every report shows
+    reason: slow by design, tracked in #42   # required
+    expires: 2027-03-01       # optional
+```
+
+- `vetto lock [target]` scans and writes every current finding to `vetto.lock.json` (`--out` for another path).
+- With a baseline, findings listed in it are reported as "in baseline" and do not change the verdict or the exit code. The run notes say how many are new, known and fixed.
+- A waiver accepts one finding. After `expires` it counts again, and the notes say so. A waiver that matches no finding is reported.
+- The finding id comes from the technique and the case title, which come from the tool's schema. It does not change with the seed, the order of the run or harvested ids. Renaming a tool or changing a range changes it, on purpose.
+- SARIF results carry the id as `partialFingerprints`, so code scanning tracks the same finding across runs.
+
 ## Real identifiers (ID harvesting)
 
 A tool like `get_note(note_id)` rejects a made-up id, so vetto could only test how it says "not found".

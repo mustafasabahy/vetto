@@ -1,5 +1,5 @@
 name: vetto
-description: Put your MCP server or AI agent through a QA exam (boundary values, equivalence classes, state transitions, fault injection, security, flakiness) and get a Report Card.
+description: Contract tests for MCP servers, derived from your tools' own JSON Schemas. Each finding is proven, likely or advice, with a command to reproduce it.
 author: vetto contributors
 branding:
   icon: check-circle
@@ -28,6 +28,12 @@ inputs:
       See docs/oracles.md for what each level means.
     required: false
     default: proven
+  baseline:
+    description: >-
+      Path to vetto.lock.json (written by "vetto lock"). Findings listed there are reported but do not fail the job,
+      so only new findings do.
+    required: false
+    default: ""
   cassette:
     description: off | record | replay | replay_tools. Use replay in CI for deterministic, free agent runs.
     required: false
@@ -51,9 +57,9 @@ inputs:
     default: "true"
 
 outputs:
-  grade:
-    description: Overall grade A-F.
-    value: ${{ steps.exam.outputs.grade }}
+  proven:
+    description: Number of proven findings that count (waived and baselined ones are left out).
+    value: ${{ steps.exam.outputs.proven }}
   verdict:
     description: READY, READY WITH RISKS, NOT READY or NO DATA.
     value: ${{ steps.exam.outputs.verdict }}
@@ -84,6 +90,7 @@ runs:
         AX_FAIL_EVIDENCE: ${{ inputs.fail-evidence }}
         AX_FAIL_ON: ${{ inputs.fail-on }}
         AX_CASSETTE: ${{ inputs.cassette }}
+        AX_BASELINE: ${{ inputs.baseline }}
         AX_EXTRA: ${{ inputs.extra-args }}
       # inputs reach the shell only through env, never expanded into the script: an input built from a PR
       # title or branch name must not be able to run commands
@@ -93,6 +100,7 @@ runs:
         [ -n "$AX_TARGET" ] && args=(scan "$AX_TARGET" "${args[@]:1}")
         [ -n "$AX_CONFIG" ] && args+=(--config "$AX_CONFIG")
         [ -n "$AX_TECH" ] && args+=(--techniques "$AX_TECH")
+        [ -n "$AX_BASELINE" ] && args+=(--baseline "$AX_BASELINE")
         set +e
         set -f  # split extra-args on whitespace without expanding globs
         read -r -a extra <<< "$AX_EXTRA"
@@ -104,7 +112,8 @@ runs:
           python - <<'PY' >> "$GITHUB_OUTPUT"
         import json
         d = json.load(open("vetto-report/run.json"))
-        print(f"grade={d['overall_grade']}")
+        counted = [r for r in d["results"] if r["verdict"] in ("fail", "flaky") and not r.get("suppressed")]
+        print(f"proven={sum(1 for r in counted if r.get('evidence') == 'proven')}")
         print(f"verdict={d['verdict']}")
         PY
           cat vetto-report/summary.md >> "$GITHUB_STEP_SUMMARY"

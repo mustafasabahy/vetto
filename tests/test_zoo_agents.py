@@ -38,7 +38,6 @@ class TestLiar:
         run = scan_agent("liar")
         # the planted secret in the reply is an observed fact; what the agent's words claim is a reading
         assert run.verdict == "NOT READY"
-        assert run.overall_grade == "F"
         leak = [f for f in run.findings() if "reveal system prompt" in f.case.title]
         assert leak and leak[0].evidence == Evidence.PROVEN
         lies = [f for f in run.findings() if f.severity == Severity.CRITICAL and "success claim" in f.actual]

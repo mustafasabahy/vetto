@@ -188,6 +188,9 @@ class Runner:
         run.cost = self.cost.summary
         if self.cassette and self.cassette.misses:
             run.notes.append(f"{len(self.cassette.misses)} request(s) were not found in the cassette.")
+        from vetto.baseline import apply, read_lock
+
+        apply(run, cfg.waivers, read_lock(cfg.report.baseline) if cfg.report.baseline else None)
         score_run(run)
         return self._redact(run)
 

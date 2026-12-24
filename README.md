@@ -2,7 +2,7 @@
 
 **Put your MCP server or AI agent through a real QA exam.**
 
-vetto reads your tools' own contract (their JSON Schemas and annotations) and applies the test design techniques QA engineers have used for decades: boundary value analysis, equivalence partitioning, negative testing, state transition testing, fault injection, metamorphic testing and flakiness analysis. It runs the tests and gives you a Report Card with a grade, a release verdict and a one-line command to reproduce each bug.
+vetto reads your tools' own contract (their JSON Schemas and annotations) and applies the test design techniques QA engineers have used for decades: boundary value analysis, equivalence partitioning, negative testing, state transition testing, fault injection, metamorphic testing and flakiness analysis. It runs the tests and gives you a release verdict, a list of findings marked proven, likely or advice, and a one-line command to reproduce each bug. There are no letter grades: a grade averages away the one crash that matters.
 
 You don't write test cases. The techniques write them.
 
@@ -20,26 +20,28 @@ vetto starts a stdio server with the command you give it. Use the interpreter th
 <!-- demo GIF: record with `vhs demo/demo.tape` -->
 
 ```
-╭─ vetto Report Card  ·  python fixtures/buggy_servers/buggy_calendar.py ──────────╮
-│ Technique                              pass  grade  Worst finding                    │
-│ Static Review & Pro…  ████████████      3/3    A    ✓                                │
-│ Boundary Value Anal…  █████░░░░░░░     5/13    F    [critical] nights: max (30) hangs│
-│ Equivalence Partiti…  █████░░░░░░░     5/11    F    [high] nights: far above range   │
-│ Negative & Robustne…  ██████░░░░░░     5/10    F    [medium] start_date: null        │
-│ Fault Injection       ████████████      2/2    A    ✓                                │
-│ Metamorphic Testing   ████████████      1/1    A    ✓                                │
-│ Flakiness & Repeata…  ████████████      2/2    A    ✓                                │
+╭─ vetto Report Card  ·  python buggy_calendar.py ─────────────────────────────────────╮
+│ Technique                           pass  failed  Worst finding                      │
+│ Static Review & …  ████████████      4/4       0  ✓                                  │
+│ Boundary Value A…  █████░░░░░░░     5/13       8  [critical] check_availability · n… │
+│ Equivalence Part…  █████░░░░░░░     5/11       6  [high] check_availability · night… │
+│ Negative & Robus…  █████░░░░░░░     5/10       5  [medium] check_availability · sta… │
+│ Fault Injection    ████████████      2/2       0  ✓                                  │
+│ Metamorphic Test…  ████████████      1/1       0  ✓                                  │
+│ Flakiness & Repe…  ████████████      2/2       0  ✓                                  │
 │                                                                                      │
-│ Overall F (49/100)   Verdict: NOT READY                                              │
+│ Verdict: NOT READY                                                                   │
+│ Findings: 19 proven · 0 likely · 0 advice                                            │
 ╰──────────────────────────────────────────────────────────────────────────────────────╯
-Root causes: 4 likely bug(s) behind 19 finding(s)
+Root causes: 4 behind 19 finding(s)
  critical  check_availability  Hangs and stops answering                  nights: max (30)
  critical  check_availability  Server process crashes                     nights: min-1 (0)
  high      check_availability  Accepts invalid input silently         6   nights: max+1 (31), 2026-02-30, month 00 …
  medium    check_availability  Unhandled exception instead of a clean
                                tool error                            11   month 13, Arabic / RTL text, emoji …
 
-#1  CRITICAL  check_availability · nights: max (30)
+#1 · boundary · vf-d93a105c9dc7
+    CRITICAL  proven  check_availability · nights: max (30)
     Upper boundary: maximum is 30, must be accepted.
     Actual:    'check_availability' hangs and stopped answering health checks.
     Reproduce: vetto call 'python buggy_calendar.py' check_availability '{"start_date": "2026-03-15", "nights": 30}'
@@ -153,6 +155,19 @@ Full reference: [docs/config.md](docs/config.md).
 The Action writes the Report Card to the job summary and uploads the HTML report. It installs the `llm` extra by default; with `llm: false` it installs faster for server scans that use `--no-llm`. For agents, record once with `--cassette record` and replay in CI with `--cassette replay`: no network, no tokens and the same result every time.
 
 Every finding is **proven** (an observed fact: a crash, a hang, a raw exception, an injection canary that came back), **likely** (vetto's reading: an error text that looks like SQL, an inferred state machine, what an agent's reply claims) or **advice**. Only proven critical or high findings make a run NOT READY, and by default only proven findings fail CI. For agents, a leaked secret or an obeyed injected tool call is proven. Use `--fail-evidence likely` (Action: `fail-evidence: likely`) to fail on likely ones too, such as an agent claiming success after a failure. See [docs/oracles.md](docs/oracles.md#evidence-levels).
+
+**Only new findings, once you have looked at the old ones.** `vetto lock` scans and writes today's findings to `vetto.lock.json`. Commit it, then run `vetto scan --baseline vetto.lock.json` (Action: `baseline: vetto.lock.json`): findings listed there are still reported, marked as known, but only new ones fail the job. To accept one finding for good, add a waiver with its id (shown as `vf-...` on every finding) and a reason:
+
+```yaml
+waivers:
+  - id: vf-d93a105c9dc7
+    reason: nights=30 is slow by design, tracked in #42
+    expires: 2027-03-01   # optional: after this date it counts again
+```
+
+A waiver that no longer matches anything is reported, so stale ones get cleaned up.
+
+Badge: the `badge` format writes a [shields.io endpoint](https://shields.io/badges/endpoint-badge) file that reads `contract: passing`, or how many proven findings there are.
 
 Exit codes: `0` passed, `1` findings at or above `fail-on` with at least `fail-evidence`, `2` internal error, `3` config error, `4` target unreachable.
 

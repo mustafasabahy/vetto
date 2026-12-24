@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
+import re
+import shlex
+from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape, quoteattr
 
@@ -50,21 +55,49 @@ def sarif_level(f: CaseResult) -> str:
     return level
 
 
-def sarif(run: RunResult) -> str:
+def sarif_location(cfg: Any) -> str | None:
+    """A file in the repository the findings can point at: the config, else the server script, else (in
+    GitHub Actions) the workflow file that ran vetto, else none.
+
+    Code scanning needs a location on every result, and pointing at a vetto.yaml that does not exist
+    shows the finding on a missing file."""
+    src = getattr(cfg, "_source", None) if cfg is not None else None
+    cwd = Path.cwd().resolve()
+    candidates: list[str] = [src] if src else []
+    mcp = getattr(getattr(cfg, "target", None), "mcp", None)
+    if mcp is not None and mcp.command:
+        with contextlib.suppress(ValueError):  # unbalanced quotes: no script to point at
+            candidates += [w for w in shlex.split(mcp.command)[1:] if not w.startswith("-")]
+    for c in candidates:
+        p = Path(c)
+        p = (cwd / p if not p.is_absolute() else p).resolve()
+        if p.is_file() and p.is_relative_to(cwd):
+            return p.relative_to(cwd).as_posix()
+    # GITHUB_WORKFLOW_REF = owner/repo/.github/workflows/ci.yml@refs/heads/main
+    ref = os.environ.get("GITHUB_WORKFLOW_REF", "")
+    if "/.github/workflows/" in ref:
+        return ".github/workflows/" + ref.split("/.github/workflows/", 1)[1].split("@", 1)[0]
+    return None
+
+
+def sarif(run: RunResult, location: str | None = None) -> str:
     rules: dict[str, dict[str, Any]] = {}
     results = []
     for f in run.findings():
         rule_id = f"vetto/{f.case.technique}"
         rules.setdefault(rule_id, {"id": rule_id, "name": f.case.technique,
                                    "shortDescription": {"text": f"vetto {f.case.technique} finding"}})
-        results.append({
+        res: dict[str, Any] = {
             "ruleId": rule_id,
             "level": sarif_level(f),
             "message": {"text": f"{f.case.title}: {f.actual}\nExpected: {f.expected}\nReproduce: {f.reproduce}"},
+            "partialFingerprints": {"vettoFinding/v1": f.fingerprint or f.case.id},
             "properties": {"severity": f.severity.value, "evidence": f.evidence.value if f.evidence else None,
-                           "technique": f.case.technique, "case_id": f.case.id},
-            "locations": [{"physicalLocation": {"artifactLocation": {"uri": "vetto.yaml"}}}],
-        })
+                           "technique": f.case.technique, "case_id": f.case.id, "fingerprint": f.fingerprint},
+        }
+        if location:
+            res["locations"] = [{"physicalLocation": {"artifactLocation": {"uri": location}}}]
+        results.append(res)
     doc = {"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0",
            "runs": [{"tool": {"driver": {"name": "vetto", "version": __version__,
                                          "informationUri": "https://github.com/mustafasabahy/vetto",
@@ -73,23 +106,51 @@ def sarif(run: RunResult) -> str:
 
 
 def badge_json(run: RunResult) -> str:
-    color = {"A": "brightgreen", "B": "green", "C": "yellow", "D": "orange", "F": "red"}.get(run.overall_grade, "lightgrey")
-    return json.dumps({"schemaVersion": 1, "label": "QA exam", "message": f"grade {run.overall_grade}", "color": color})
+    """shields.io endpoint: 'contract: passing', or how many proven findings there are. No letter grade."""
+    from vetto.core.scoring import evidence_counts
+
+    proven = evidence_counts(run)["proven"]
+    if run.verdict == "NO DATA":
+        message, color = "no data", "lightgrey"
+    elif proven:
+        message, color = f"{proven} proven", "red"
+    else:
+        message, color = "passing", "brightgreen"
+    return json.dumps({"schemaVersion": 1, "label": "contract", "message": message, "color": color})
+
+
+_MD_SPECIAL = re.compile(r"([\\`*_{}\[\]()#+!|~>-])")
+
+
+def md(text: Any, limit: int = 200) -> str:
+    """Server text as inert Markdown: one line, no HTML, no links or images, no table breaks.
+
+    Tool names, titles and results come from the server under test, and the summary is posted on the
+    job page, so a hostile server must not be able to add links, images, HTML or fake headings to it."""
+    s = " ".join(str(text).split())
+    if len(s) > limit:
+        s = s[: limit - 1] + "…"
+    s = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return _MD_SPECIAL.sub(r"\\\1", s)
 
 
 def markdown_summary(run: RunResult, comparison: Any = None) -> str:
     from vetto.core.scoring import evidence_counts
 
-    lines = [f"## vetto Report Card: **{run.overall_grade}** · {run.verdict}", ""]
+    lines = [f"## vetto: {run.verdict}", ""]
     if run.findings():
         ev = evidence_counts(run)
         lines += [f"Findings: **{ev['proven']} proven** · {ev['likely']} likely · {ev['advice']} advice", ""]
-    lines += ["| Technique | Pass | Grade | Worst finding |", "|---|---|---|---|"]
+    suppressed = run.suppressed_findings()
+    if suppressed:
+        waived = sum(1 for r in suppressed if (r.suppressed or "").startswith("waived"))
+        lines += [f"Not counted: {len(suppressed) - waived} in baseline · {waived} waived", ""]
+    lines += ["| Technique | Pass | Failed | Worst finding |", "|---|---|---|---|"]
     for s in run.scores:
         decided = s.passed + s.failed + s.flaky
         if not decided:
             continue
-        lines.append(f"| {s.title} | {s.passed}/{decided} | {s.grade} | {(s.worst or '✓').replace('|', '/')[:120]} |")
+        lines.append(f"| {md(s.title, 60)} | {s.passed}/{decided} | {s.failed + s.flaky} | {md(s.worst or '✓', 120)} |")
     findings = run.findings()
     if findings:
         from vetto.reporting.clusters import cluster_findings
@@ -98,13 +159,14 @@ def markdown_summary(run: RunResult, comparison: Any = None) -> str:
         lines += ["", f"### Root causes ({len(clusters)} behind {len(findings)} findings)", "",
                   "| Severity | Tool | What goes wrong | Findings |", "|---|---|---|---|"]
         for c in clusters[:15]:
-            lines.append(f"| {c.severity.value} | `{c.tool}` | {c.message.replace('|', '/')} | {c.size} |")
+            lines.append(f"| {c.severity.value} | {md(c.tool, 60)} | {md(c.message, 160)} | {c.size} |")
         lines += ["", f"### Findings ({len(findings)})", ""]
         for f in findings[:20]:
             level = f" {f.evidence.value}" if f.evidence else ""
-            lines.append(f"- **[{f.severity.value}{level}]** {f.case.title}: {f.actual[:200]}")
+            fp = f" `{f.fingerprint}`" if f.fingerprint else ""
+            lines.append(f"- **[{f.severity.value}{level}]**{fp} {md(f.case.title, 120)}: {md(f.actual, 200)}")
     if comparison is not None:
         lines += ["", "### Compared with previous run", "",
                   f"- New failures: {len(comparison.new_failures)}", f"- Fixed: {len(comparison.fixed)}",
-                  f"- Grade: {comparison.old_grade} → {comparison.new_grade}"]
+                  f"- Verdict: {comparison.old_verdict} → {comparison.new_verdict}"]
     return "\n".join(lines) + "\n"

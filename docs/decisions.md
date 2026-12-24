@@ -16,4 +16,4 @@
 
 **Findings are grouped into root causes.** Many failing cases usually share one bug. Grouping by tool, failing oracle and normalized message keeps the report readable.
 
-**Grades cannot hide risk.** A critical finding caps the grade at D and a high finding at C, whatever the pass percentage.
+**No letter grades.** Earlier versions graded A to F, with a critical finding capping the grade at D. A grade still averages: 49 passing boundary cases make one crash look like a C. The verdict and the count of proven findings say what matters, so the grade, the grade column and the grade badge are gone. The badge says `contract: passing` or how many proven findings there are.

@@ -15,7 +15,6 @@ def test_clean_server_has_no_findings() -> None:
     run = scan_server("clean_server")
     assert run.findings() == [], [f"{f.case.title}: {f.actual}" for f in run.findings()]
     assert run.verdict == "READY"
-    assert run.overall_grade == "A"
 
 
 def test_clean_server_no_findings_with_side_effects_allowed() -> None:
@@ -49,10 +48,9 @@ class TestCalendar:
         assert failed(run, "2026-02-30", "accepted silently")
         assert failed(run, "non-leap 2026-02-29", "accepted silently")
 
-    def test_grade_and_verdict(self) -> None:
+    def test_verdict(self) -> None:
         run = scan_server("buggy_calendar")
         assert run.verdict == "NOT READY"
-        assert run.overall_grade in ("D", "F")  # critical findings cap the grade
 
 
 @pytest.mark.parametrize(("server", "title", "level"), [

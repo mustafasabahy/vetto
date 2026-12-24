@@ -23,7 +23,7 @@ from vetto.core.models import (
     ToolSpec,
     Verdict,
 )
-from vetto.core.scoring import _cap, exit_code, grade, score_run, wilson
+from vetto.core.scoring import exit_code, score_run, wilson
 from vetto.reporting.clusters import cluster_findings, normalize
 from vetto.safety import classify, is_allowed
 from vetto.schema.analysis import apply_probe, expectation_for, is_valid, tool_probes
@@ -294,10 +294,6 @@ def test_wilson_interval_is_honest_for_small_samples() -> None:
     assert wilson(0, 0) == (0.0, 1.0)
 
 
-def test_grades() -> None:
-    assert grade(95) == "A" and grade(85) == "B" and grade(55) == "F" and grade(None) == "-"
-
-
 def _result(sev: Severity, verdict: Verdict = Verdict.FAIL, title: str = "t", actual: str = "x",
             evidence: Evidence | None = Evidence.PROVEN) -> CaseResult:
     case = TestCase(technique="boundary", title=title, rationale="", target_kind=TargetKind.MCP_SERVER, severity=sev)
@@ -305,18 +301,55 @@ def _result(sev: Severity, verdict: Verdict = Verdict.FAIL, title: str = "t", ac
     return CaseResult(case=case, verdict=verdict, severity=sev, actual=actual, evidence=evidence if failed else None)
 
 
-def test_critical_caps_grade_at_d_and_high_at_c() -> None:
-    assert _cap("A", [_result(Severity.CRITICAL)]) == "D"
-    assert _cap("A", [_result(Severity.HIGH)]) == "C"
-    assert _cap("F", [_result(Severity.HIGH)]) == "F"
-    assert _cap("A", [_result(Severity.LOW)]) == "A"
+def test_no_letter_grades_anywhere() -> None:
+    from vetto.core.models import TechniqueScore
+    from vetto.reporting.ci import badge_json, markdown_summary
+
+    run = RunResult(vetto_version="t", target={}, target_kind=TargetKind.MCP_SERVER, seed=1,
+                    results=[_result(Severity.HIGH)])
+    score_run(run)
+    assert "overall_grade" not in run.model_dump() and "grade" not in TechniqueScore.model_fields
+    assert json.loads(badge_json(run)) == {"schemaVersion": 1, "label": "contract", "message": "1 proven",
+                                            "color": "red"}
+    assert "Grade" not in markdown_summary(run)
+    # results.json files written before grades were removed still load
+    old = run.model_dump(mode="json") | {"overall_grade": "F"}
+    old["scores"] = [s | {"grade": "F"} for s in old["scores"]]
+    assert RunResult.model_validate(old).verdict == run.verdict
+
+
+def test_badge_passing_and_no_data() -> None:
+    from vetto.reporting.ci import badge_json
+
+    run = RunResult(vetto_version="t", target={}, target_kind=TargetKind.MCP_SERVER, seed=1,
+                    results=[_result(Severity.HIGH, Verdict.PASS), _result(Severity.LOW, evidence=Evidence.LIKELY)])
+    score_run(run)
+    assert json.loads(badge_json(run))["message"] == "passing"
+    empty = RunResult(vetto_version="t", target={}, target_kind=TargetKind.MCP_SERVER, seed=1)
+    score_run(empty)
+    assert json.loads(badge_json(empty))["message"] == "no data"
+
+
+def test_markdown_summary_neutralizes_hostile_server_text() -> None:
+    from vetto.reporting.ci import markdown_summary
+
+    evil = "![x](https://evil.example/p.png) <img src=x onerror=alert(1)> [click](javascript:alert(1)) | x\n## Fake"
+    run = RunResult(vetto_version="t", target={}, target_kind=TargetKind.MCP_SERVER, seed=1,
+                    results=[_result(Severity.HIGH, title=f"evil_tool · {evil}", actual=evil)])
+    score_run(run)
+    md = markdown_summary(run)
+    assert "<img" not in md and "](" not in md and "![" not in md
+    assert "\n## Fake" not in md and "## Fake" not in md
+    for line in md.splitlines():
+        if line.startswith("| ") and "evil" in line:
+            assert line.count(" | ") == 3, line  # the pipe in the text does not add a column
 
 
 def test_verdicts() -> None:
     passing = [_result(Severity.HIGH, Verdict.PASS) for _ in range(20)]
     run = RunResult(vetto_version="t", target={}, target_kind=TargetKind.MCP_SERVER, seed=1, results=passing)
     score_run(run)
-    assert run.verdict == "READY" and run.overall_grade == "A"
+    assert run.verdict == "READY"
     run.results.append(_result(Severity.LOW))
     score_run(run)
     assert run.verdict == "READY WITH RISKS"
@@ -325,7 +358,7 @@ def test_verdicts() -> None:
     assert run.verdict == "READY WITH RISKS", "a likely critical finding is a risk, not a blocker"
     run.results.append(_result(Severity.CRITICAL))
     score_run(run)
-    assert run.verdict == "NOT READY" and run.overall_grade in ("D", "F")
+    assert run.verdict == "NOT READY"
     assert run.verdict_reasons[0].startswith("[critical proven]")
 
 
