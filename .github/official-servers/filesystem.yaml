@@ -1,0 +1,29 @@
+# Used by .github/workflows/official-servers.yml. Real paths inside the server's folder, so the calls test
+# the tools' work and not only refused paths. ${WORK} and ${SERVERS} are set by the workflow.
+target:
+  kind: mcp_server
+  mcp:
+    command: node ${SERVERS}/node_modules/@modelcontextprotocol/server-filesystem/dist/index.js ${WORK}/fs
+safety:
+  allow_side_effects: true
+  allow_destructive: true
+runs:
+  timeout_seconds: 10
+examples:
+  read_file: {path: "${WORK}/fs/README.md"}
+  read_text_file: {path: "${WORK}/fs/README.md"}
+  read_media_file: {path: "${WORK}/fs/pixel.png"}
+  read_multiple_files: {paths: ["${WORK}/fs/README.md", "${WORK}/fs/notes/a.txt"]}
+  write_file: {path: "${WORK}/fs/out.txt", content: "hello"}
+  append_file: {path: "${WORK}/fs/log.txt", content: "line"}
+  edit_file: {path: "${WORK}/fs/edit.txt", edits: [{oldText: "old", newText: "new"}], dryRun: true}
+  create_directory: {path: "${WORK}/fs/made"}
+  list_directory: {path: "${WORK}/fs"}
+  list_directory_with_sizes: {path: "${WORK}/fs"}
+  directory_tree: {path: "${WORK}/fs"}
+  move_file: {source: "${WORK}/fs/move-me.txt", destination: "${WORK}/fs/moved.txt"}
+  copy_file: {source: "${WORK}/fs/README.md", destination: "${WORK}/fs/copy.txt"}
+  delete_file: {path: "${WORK}/fs/delete-me.txt"}
+  delete_directory: {path: "${WORK}/fs/empty"}
+  search_files: {path: "${WORK}/fs", pattern: "*.txt"}
+  get_file_info: {path: "${WORK}/fs/README.md"}

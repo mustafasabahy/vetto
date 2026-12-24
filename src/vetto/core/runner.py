@@ -25,7 +25,7 @@ from vetto.core.models import (
     Verdict,
 )
 from vetto.core.oracle import OracleContext, get_oracle
-from vetto.core.scoring import score_run, wilson
+from vetto.core.scoring import score_run
 from vetto.core.technique import GenerationContext, all_techniques
 from vetto.safety import is_allowed
 from vetto.targets.base import CaseSkipped, Target
@@ -318,8 +318,6 @@ class Runner:
             return res
         res.total = len(decided)
         res.passes = sum(1 for r in decided if r.passed)
-        if res.total > 1:
-            res.ci_low, res.ci_high = wilson(res.passes, res.total)
         failing = [o for r in decided if not r.passed for o in r.oracle_results if o.passed is False]
         if res.passes == res.total:
             res.verdict = Verdict.PASS

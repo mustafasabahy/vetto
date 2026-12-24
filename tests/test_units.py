@@ -22,7 +22,7 @@ from vetto.core.models import (
     ToolSpec,
     Verdict,
 )
-from vetto.core.scoring import exit_code, score_run, wilson
+from vetto.core.scoring import exit_code, score_run
 from vetto.reporting.clusters import cluster_findings, normalize
 from vetto.safety import classify, is_allowed
 from vetto.schema.analysis import apply_probe, expectation_for, is_valid, tool_probes
@@ -228,12 +228,6 @@ def test_destructive_needs_explicit_permission() -> None:
 
 
 # ------------------------------------------------------------------------ scoring
-
-
-def test_wilson_interval_is_honest_for_small_samples() -> None:
-    lo, hi = wilson(5, 5)
-    assert hi == 1.0 and lo < 0.6  # 5/5 does not prove 100%
-    assert wilson(0, 0) == (0.0, 1.0)
 
 
 def _result(sev: Severity, verdict: Verdict = Verdict.FAIL, title: str = "t", actual: str = "x",

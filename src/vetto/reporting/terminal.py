@@ -20,11 +20,12 @@ EVIDENCE_STYLE = {Evidence.FAIL: "bold red", Evidence.NOTE: "dim"}
 VERDICT_STYLE = {"READY": "bold green", "READY WITH NOTES": "bold yellow", "NOT READY": "bold red", "NO DATA": "dim"}
 
 
-def bar(score: float | None, width: int = 12) -> Text:
-    if score is None:
+def bar(passed: int, decided: int, width: int = 12) -> Text:
+    """How many decided cases passed, drawn as a bar: a count, not a score."""
+    if decided == 0:
         return Text("·" * width, style="dim")
-    filled = round(score / 100 * width)
-    style = "green" if score >= 80 else "yellow" if score >= 60 else "red"
+    filled = round(passed / decided * width)
+    style = "green" if passed == decided else "red"
     return Text("█" * filled, style=style) + Text("░" * (width - filled), style="dim")
 
 
@@ -41,7 +42,7 @@ def report_card(run: RunResult) -> Panel:
             continue
         frac = f"{s.passed}/{decided}" if decided else "-"
         bad = s.failed + s.flaky
-        t.add_row(s.title, bar(s.score), frac, Text(str(bad), style="red" if bad else "dim"),
+        t.add_row(s.title, bar(s.passed, decided), frac, Text(str(bad), style="red" if bad else "dim"),
                   Text(s.worst or "✓", style="dim" if not s.worst else ""))
     target = run.target.get("target", "")
     title = Text.assemble(("vetto ", "bold"), ("Report Card", "bold magenta"), ("  ·  ", "dim"), (str(target), "cyan"))
@@ -90,8 +91,8 @@ def finding_block(r: CaseResult, i: int) -> Panel:
     level = Text(f" {r.evidence.value} ", style=EVIDENCE_STYLE[r.evidence]) if r.evidence else Text("")
     head = Text.assemble(sev, level, " ", (r.case.title, "bold"))
     lines = [head, Text(r.case.rationale, style="dim")]
-    if r.verdict == Verdict.FLAKY and r.ci_low is not None:
-        lines.append(Text(f"Pass rate {r.passes}/{r.total} (95% CI {r.ci_low:.0%}–{r.ci_high:.0%})", style="yellow"))
+    if r.verdict == Verdict.FLAKY and r.total > 1:
+        lines.append(Text(f"Passed {r.passes} of {r.total} runs", style="yellow"))
     if r.confirmed:
         lines.append(Text("Happened again in a fresh server process.", style="dim"))
     lines.append(Text.assemble(("Expected: ", "bold"), r.expected))

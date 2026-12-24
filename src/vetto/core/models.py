@@ -230,13 +230,12 @@ class CaseRun(Model):
 
 
 class CaseResult(Model):
+    _LEGACY = frozenset({"ci_low", "ci_high"})
     case: TestCase
     verdict: Verdict
     runs: list[CaseRun] = Field(default_factory=list)
     passes: int = 0
     total: int = 0
-    ci_low: float | None = None
-    ci_high: float | None = None
     severity: Severity = Severity.MEDIUM
     evidence: Evidence | None = None  # for failures: the level of the failing oracle that decided severity
     expected: str = ""
@@ -256,9 +255,7 @@ class TechniqueScore(Model):
     flaky: int = 0
     skipped: int = 0
     errors: int = 0
-    score: float | None = None  # 0..100, severity-weighted pass rate
-
-    _LEGACY = frozenset({"grade"})
+    _LEGACY = frozenset({"grade", "score"})
     worst: str | None = None
 
 
@@ -272,9 +269,8 @@ class RunResult(Model):
     tools: list[ToolSpec] = Field(default_factory=list)
     results: list[CaseResult] = Field(default_factory=list)
     scores: list[TechniqueScore] = Field(default_factory=list)
-    overall_score: float | None = None  # severity-weighted pass rate of executed cases, not a grade
 
-    _LEGACY = frozenset({"overall_grade", "cost"})
+    _LEGACY = frozenset({"overall_grade", "overall_score", "cost"})
 
     @model_validator(mode="before")
     @classmethod

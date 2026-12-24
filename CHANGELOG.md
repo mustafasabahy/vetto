@@ -45,6 +45,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The GitHub Action installs vetto in its own virtual environment, so it no longer changes the packages your
   server runs with, and it has an `artifact-name` input. `fail-on` is empty by default, so the config file
   decides; `vetto init` writes `fail_on: low`.
+- No scores: the severity-weighted pass rate per technique and overall, and the confidence interval on
+  flaky cases, are gone. The report card shows counts. Old reports still load.
 - A stack trace counts only with an exact signature (`Traceback (most recent call last)`, a Node or Java
   frame, a Go panic) in an error. A path with a line number alone, or a trace in normal content, does not.
 - The GitHub Action uploads SARIF with `codeql-action/upload-sarif@v4`.

@@ -26,8 +26,7 @@ jobs:
             cmd: node $SERVERS/node_modules/@modelcontextprotocol/server-everything/dist/index.js stdio
           - name: filesystem
             min: 400
-            cmd: node $SERVERS/node_modules/@modelcontextprotocol/server-filesystem/dist/index.js $WORK/fs
-            extra: --allow-side-effects --allow-destructive
+            config: .github/official-servers/filesystem.yaml  # real paths as examples
           - name: memory
             min: 80
             cmd: node $SERVERS/node_modules/@modelcontextprotocol/server-memory/dist/index.js
@@ -36,8 +35,8 @@ jobs:
             min: 1
             cmd: node $SERVERS/node_modules/@modelcontextprotocol/server-sequential-thinking/dist/index.js
           - name: git
-            min: 250
-            cmd: $PYSERVERS/bin/mcp-server-git --repository $WORK/repo
+            min: 450
+            config: .github/official-servers/git.yaml
           - name: time
             min: 80
             cmd: $PYSERVERS/bin/mcp-server-time
@@ -50,29 +49,30 @@ jobs:
       - run: uv sync
       - name: Install the pinned servers into a throwaway folder
         run: |
-          mkdir -p "$RUNNER_TEMP/servers" "$RUNNER_TEMP/work/fs" "$RUNNER_TEMP/work/repo"
+          mkdir -p "$RUNNER_TEMP/servers"
           npm install --prefix "$RUNNER_TEMP/servers" --no-audit --no-fund \
             @modelcontextprotocol/server-everything@2.5.0 @modelcontextprotocol/server-filesystem@2.5.0 \
             @modelcontextprotocol/server-memory@2.2.4 @modelcontextprotocol/server-sequential-thinking@2.2.2
           uv venv "$RUNNER_TEMP/py"
           uv pip install --python "$RUNNER_TEMP/py" mcp-server-git==2026.12.18 mcp-server-time==2026.12.18
-          echo "hello" > "$RUNNER_TEMP/work/fs/README.md"
-          git -C "$RUNNER_TEMP/work/repo" init -q
-          echo "hello" > "$RUNNER_TEMP/work/repo/README.md"
-          git -C "$RUNNER_TEMP/work/repo" add README.md
-          git -C "$RUNNER_TEMP/work/repo" -c user.name=ci -c user.email=ci@example.com commit -qm init
+          bash .github/official-servers/setup.sh "$RUNNER_TEMP/work"
       - name: vetto must report zero fails
         env:
           CMD: ${{ matrix.cmd }}
+          CONFIG: ${{ matrix.config }}
           EXTRA: ${{ matrix.extra }}
           NAME: ${{ matrix.name }}
           MIN: ${{ matrix.min }}
         run: |
           export SERVERS="$RUNNER_TEMP/servers" PYSERVERS="$RUNNER_TEMP/py" WORK="$RUNNER_TEMP/work"
-          cmd=$(envsubst <<< "$CMD")
-          read -r -a extra <<< "$(envsubst <<< "$EXTRA")"
           set +e
-          uv run vetto scan "$cmd" "${extra[@]}" --timeout 10 --fail-on low --formats json,markdown -o "out/$NAME"
+          if [ -n "$CONFIG" ]; then
+            uv run vetto scan --config "$CONFIG" --fail-on low --formats json,markdown -o "out/$NAME"
+          else
+            cmd=$(envsubst <<< "$CMD")
+            read -r -a extra <<< "$(envsubst <<< "$EXTRA")"
+            uv run vetto scan "$cmd" "${extra[@]}" --timeout 10 --fail-on low --formats json,markdown -o "out/$NAME"
+          fi
           code=$?
           set -e
           { echo "### $NAME"; cat "out/$NAME/summary.md"; } >> "$GITHUB_STEP_SUMMARY"

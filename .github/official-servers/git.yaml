@@ -1,0 +1,26 @@
+# Used by .github/workflows/official-servers.yml. ${WORK} and ${PYSERVERS} are set by the workflow.
+target:
+  kind: mcp_server
+  mcp:
+    command: ${PYSERVERS}/bin/mcp-server-git --repository ${WORK}/repo
+safety:
+  allow_side_effects: true
+  allow_destructive: true
+runs:
+  timeout_seconds: 10
+examples:
+  git_status: {repo_path: "${WORK}/repo"}
+  git_diff_unstaged: {repo_path: "${WORK}/repo"}
+  git_diff_staged: {repo_path: "${WORK}/repo"}
+  git_diff: {repo_path: "${WORK}/repo", target: "HEAD"}
+  git_diff_summary: {repo_path: "${WORK}/repo", scope: "unstaged"}
+  git_commit: {repo_path: "${WORK}/repo", message: "ci"}
+  git_add: {repo_path: "${WORK}/repo", files: ["README.md"]}
+  git_reset: {repo_path: "${WORK}/repo"}
+  git_log: {repo_path: "${WORK}/repo", max_count: 5}
+  git_create_branch: {repo_path: "${WORK}/repo", branch_name: "feature"}
+  git_checkout: {repo_path: "${WORK}/repo", branch_name: "main"}
+  git_merge: {repo_path: "${WORK}/repo", source_branch: "side"}
+  git_show: {repo_path: "${WORK}/repo", revision: "HEAD"}
+  git_branch: {repo_path: "${WORK}/repo", branch_type: "local"}
+  git_remote: {repo_path: "${WORK}/repo"}
