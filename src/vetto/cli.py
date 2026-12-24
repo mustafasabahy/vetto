@@ -225,6 +225,26 @@ def lock(
                   + f". Commit it, then run: vetto scan --baseline {out}")
 
 
+@app.command("export-labels")
+def export_labels(
+    run_json: Annotated[Path, typer.Argument(help="run.json from a scan")],
+    out: Annotated[Path, typer.Option("--out", help="Folder for queue.jsonl and predictions.jsonl")] = Path("labels"),
+    passes: Annotated[int, typer.Option(help="Random passing cases to include, to measure misses")] = 20,
+    seed: Annotated[int, typer.Option()] = 0,
+    server: Annotated[str, typer.Option(help="Prefix for ids, when several runs share one queue")] = "",
+) -> None:
+    """Write a run's findings (and a sample of passes) for human labeling with errorbar."""
+    from vetto.core.models import RunResult
+    from vetto.labels import QUESTION, export
+
+    run = RunResult.model_validate_json(run_json.read_text())
+    n_find, n_pass = export(run, out, passes, seed, server)
+    console.print(f"[green]Exported {n_find} finding(s) and {n_pass} passing case(s)[/] to {out}/.")
+    console.print(f"Label them: errorbar label {out}/queue.jsonl --out {out}/humans.jsonl "
+                  f"--criterion {QUESTION!r}")
+    console.print(f"Then: errorbar validate {out}/predictions.jsonl --labels {out}/humans.jsonl")
+
+
 @app.command()
 def plan(
     target: Target = None,

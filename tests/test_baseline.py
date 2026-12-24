@@ -126,3 +126,17 @@ def test_sarif_points_at_a_file_that_exists(tmp_path: Path, monkeypatch: pytest.
     doc = json.loads(sarif(run, None))
     res = doc["runs"][0]["results"][0]
     assert "locations" not in res and res["partialFingerprints"]["vettoFinding/v1"].startswith("vf-")
+
+
+def test_export_labels_in_errorbar_format(tmp_path: Path) -> None:
+    from vetto.labels import export
+
+    run = make_run("a", "b")
+    run.results += [result(f"ok{i}", Verdict.PASS) for i in range(30)]
+    apply(run, [], None)
+    n_find, n_pass = export(run, tmp_path, passes=5, server="srv")
+    preds = [json.loads(line) for line in (tmp_path / "predictions.jsonl").read_text().splitlines()]
+    queue = [json.loads(line) for line in (tmp_path / "queue.jsonl").read_text().splitlines()]
+    assert (n_find, n_pass) == (2, 5) and len(preds) == len(queue) == 7
+    assert {p["pass"] for p in preds} == {False, True} and preds[0]["id"].startswith("srv:vf-")
+    assert {"id", "input", "output"} <= set(queue[0])
