@@ -17,6 +17,7 @@ from vetto.cassette import Cassette
 from vetto.config import Config
 from vetto.core.cost import BudgetExceeded, CostTracker
 from vetto.core.models import TestCase
+from vetto.extras import llm_extra_hint
 
 PERSONAS = {
     "plain": "a regular user writing a clear, short message",
@@ -137,6 +138,6 @@ def make_writer(cfg: Config, cost: CostTracker, cassette: Cassette | None) -> LL
     if not cfg.generation.use_llm:
         return None
     replay = cassette is not None and cassette.replaying_llm
-    if not replay and not os.environ.get("ANTHROPIC_API_KEY"):
+    if not replay and (not os.environ.get("ANTHROPIC_API_KEY") or llm_extra_hint("anthropic") is not None):
         return None
     return LLMWriter(cfg, cost, cassette)

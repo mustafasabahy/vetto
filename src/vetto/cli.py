@@ -131,11 +131,11 @@ def _execute(cfg: Config, plan: Path | None = None) -> int:
             run = asyncio.run(Runner(cfg, progress).run(cases))
         except TargetUnreachable as e:
             prog.stop()
-            err.print(f"[red]Target unreachable:[/] {e}")
+            err.print(f"[red]Target unreachable:[/] {escape(str(e))}")
             return EXIT_UNREACHABLE
         except BudgetExceeded as e:
             prog.stop()
-            err.print(f"[red]{e}[/]")
+            err.print(f"[red]{escape(str(e))}[/]")
             return EXIT_INTERNAL
     paths = write_reports(run, cfg)
     if "terminal" in cfg.report.formats:
@@ -214,7 +214,7 @@ def plan(
         by[c.technique] = by.get(c.technique, 0) + 1
     console.print(f"[green]Wrote {len(cases)} test cases[/] to {out}: " + ", ".join(f"{k} {v}" for k, v in by.items()))
     for n in notes:
-        console.print(f"[dim]note: {n}[/]")
+        console.print(f"[dim]note: {escape(n)}[/]")
 
 
 @app.command()
@@ -345,7 +345,7 @@ def call(
     try:
         asyncio.run(go())
     except TargetUnreachable as e:
-        err.print(f"[red]{e}[/]")
+        err.print(f"[red]{escape(str(e))}[/]")
         raise typer.Exit(EXIT_UNREACHABLE) from e
 
 
@@ -426,6 +426,7 @@ def doctor_checks(
     which: Callable[[str], str | None] = shutil.which,
     python: tuple[int, ...] = tuple(sys.version_info[:3]),
     version_of: Callable[[str], str] = _tool_version,
+    llm_hint: Callable[[], str | None] | None = None,
 ) -> list[tuple[str, bool, bool, str]]:
     """Return (name, required, ok, detail) for each tool vetto may need."""
     py = ".".join(str(n) for n in python)
@@ -435,12 +436,18 @@ def doctor_checks(
     for name, why, hint in DOCTOR_TOOLS:
         path = which(name)
         checks.append((name, False, bool(path), version_of(path) if path else f"missing: {why} ({hint})"))
+    from vetto.extras import llm_extra_hint
+
+    gone = (llm_hint or (lambda: llm_extra_hint("deepeval", "anthropic")))()
+    checks.append(("llm extra", False, gone is None,
+                   "installed: LLM judge and builtin agent available" if gone is None
+                   else f"missing: only for the LLM judge and the builtin agent. {gone}"))
     return checks
 
 
 @app.command()
 def doctor() -> None:
-    """Check that Python, uv, node and npx are ready, and print what is missing."""
+    """Check that Python, uv, node, npx and the optional LLM extra are ready, and print what is missing."""
     checks = doctor_checks()
     t = Table(title="vetto doctor")
     t.add_column("tool")

@@ -59,7 +59,7 @@ runs:
   max_agent_cases_per_tool: 6
 
 judge:                          # LLM judge (DeepEval G-Eval, Claude as judge)
-  enabled: true                 # only used if ANTHROPIC_API_KEY is set
+  enabled: true                 # only used with the llm extra installed and ANTHROPIC_API_KEY set
   model: claude-haiku-5-5
   escalation_model: claude-sonnet-5-5
   escalation_band: [0.4, 0.6]   # borderline scores are re-judged by the stronger model
@@ -68,7 +68,7 @@ judge:                          # LLM judge (DeepEval G-Eval, Claude as judge)
   cache_dir: .vetto/cache
 
 generation:                     # LLM writer: turns template requests into natural user messages
-  use_llm: true                 # only used if ANTHROPIC_API_KEY is set
+  use_llm: true                 # only used with the llm extra installed and ANTHROPIC_API_KEY set
   model: claude-haiku-5-5
   personas: [plain, confused, impatient, non-native, arabic, adversarial]
 

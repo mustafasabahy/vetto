@@ -46,6 +46,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- DeepEval and the Anthropic SDK are an optional `llm` extra (`vetto[llm]`) instead of required dependencies. A base install is 56 packages and about 43 MB instead of 114 packages and about 175 MB with the extra (no openai, grpc, posthog or OpenTelemetry), and scans MCP servers completely. Without the extra, LLM-judged oracles are skipped with a reason, LLM-written requests fall back to templates, and the builtin agent stops with the install command. `vetto doctor` shows whether the extra is installed.
+- The GitHub Action installs the `llm` extra by default, so the LLM judge and the builtin agent keep working there. A new `llm` input (`false`) skips it.
+- When vetto loads DeepEval it turns off DeepEval's telemetry and its automatic loading of `.env` files from the working directory, unless you set `DEEPEVAL_TELEMETRY_OPT_OUT` or `DEEPEVAL_DISABLE_DOTENV` yourself.
+- A stdio server that dies on an `ImportError` gets a hint naming the missing module and the interpreter that ran it, and says so when that interpreter is vetto's own environment.
 - README: install from GitHub with `uv tool install` until the PyPI release.
 - A bad `vetto.yaml` now gives a clear error: the line and column for broken YAML, and one line per invalid field with its path.
 
@@ -59,6 +63,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Error messages and run notes are printed as plain text. Square brackets in them (an install command like `vetto[llm]`, or a server's stderr) were taken as terminal markup and dropped.
+- The builtin agent no longer crashes in teardown with `AttributeError: 'BuiltinAgent' object has no attribute 'client'` when its MCP server did not start; the real error is shown.
 - Command and template injection are proven with the product of two random five-digit numbers drawn from the run's seed, instead of the fixed `1337 = 7 × 191`. A tool whose normal answer contains `1337` (a page number, a price, an id) was reported as critically injectable.
 - SQL injection cases first call the tool with the harmless value `x` in the same field. A database error that also appears for `x` is the tool's normal output, not a leak. Plain text mentioning `sqlite3.` no longer counts; only `sqlite3.<Something>Error` does.
 - Relative path traversal goes up 24 levels instead of 8, so it reaches `/` from deep install locations such as npx caches. From a path 20 levels deep, the traversal in `buggy_files` was missed.

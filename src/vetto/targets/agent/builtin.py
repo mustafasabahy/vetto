@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from vetto.core.models import ToolSpec
+from vetto.extras import llm_extra_hint
 from vetto.targets.agent import AgentTarget
 from vetto.targets.agent.gateway import GatewaySession, record_to_text
 from vetto.targets.mcp_conn import TargetUnreachable
@@ -34,6 +35,7 @@ class BuiltinAgent(AgentTarget):
     adapter = "builtin"
 
     async def setup(self) -> None:
+        self.client: Any = None  # set first: teardown runs even when setup raises below
         b = self.acfg.builtin
         self.model = b.model
         prompt = b.system_prompt
@@ -49,18 +51,21 @@ class BuiltinAgent(AgentTarget):
             self.names[api] = t.name
             self.tool_defs.append(_tool_def(api, t))
         replay = self.cassette is not None and self.cassette.replaying_llm
+        if not replay and (hint := llm_extra_hint("anthropic")) is not None:
+            raise TargetUnreachable(f"The builtin agent harness calls Claude: {hint}")
         if not replay and not os.environ.get("ANTHROPIC_API_KEY"):
             raise TargetUnreachable("The builtin agent harness calls Claude: set ANTHROPIC_API_KEY "
                                     "(or use the python/http adapter, or replay a cassette).")
-        self.client = None
         if not replay:
             import anthropic
 
             self.client = anthropic.AsyncAnthropic()
 
     async def teardown(self) -> None:
-        if self.client is not None:
-            await self.client.close()
+        # setup may never have run (an MCP server that did not start), or raised before the client
+        client = getattr(self, "client", None)
+        if client is not None:
+            await client.close()
 
     async def _create(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
         req: dict[str, Any] = {"model": self.model, "max_tokens": 2048, "system": self.system,

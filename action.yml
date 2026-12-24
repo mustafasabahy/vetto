@@ -37,6 +37,12 @@ inputs:
   python-version:
     required: false
     default: "3.12"
+  llm:
+    description: >-
+      Install the LLM extra (DeepEval and the Anthropic SDK) for the LLM judge and the builtin agent.
+      Set "false" to install faster when you only scan MCP servers with --no-llm.
+    required: false
+    default: "true"
 
 outputs:
   grade:
@@ -57,7 +63,11 @@ runs:
         python-version: ${{ inputs.python-version }}
     - name: Install vetto
       shell: bash
-      run: python -m pip install --quiet "${{ github.action_path }}"
+      env:
+        VETTO_LLM: ${{ inputs.llm }}
+        VETTO_SRC: ${{ github.action_path }}
+      run: |
+        if [ "$VETTO_LLM" = "true" ]; then python -m pip install --quiet "$VETTO_SRC[llm]"; else python -m pip install --quiet "$VETTO_SRC"; fi
     - name: Run the exam
       id: exam
       shell: bash
