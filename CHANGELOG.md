@@ -21,10 +21,19 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A server reply with control characters (ESC, NUL) made the JUnit file invalid XML. They are now written as `\x1b`.
 
 ### Changed
-- The GitHub Action no longer installs the `llm` extra by default (server scans never use it) and uploads SARIF
-  with `codeql-action/upload-sarif@v4`.
-- "Fault injection" no longer appears in the description of server scans: for servers vetto sends concurrent
-  identical calls; injected faults are part of the experimental agent testing.
+- The GitHub Action uploads SARIF with `codeql-action/upload-sarif@v4`.
+- vetto is now only an MCP server tester, and every check is a rule about something the server did. Default
+  report formats are `terminal`, `json` and `markdown`. Old `run.json` files and finding ids still work.
+
+### Removed
+- Agent testing (the `python`, `http` and `builtin` adapters, `vetto proxy`, fault injection into agents), the
+  LLM judge, LLM-written requests, cassettes, the cost budget, `vetto estimate` and the `llm` extra. vetto no
+  longer depends on DeepEval, the Anthropic SDK or Jinja2.
+- Checks that needed vetto to interpret rather than observe: state machines inferred from tool names, metamorphic
+  relations, flakiness repeats, "Error" text without `isError`, consistency sweeps, vocabulary drift, pairwise and
+  decision-table cases, and the static review of tool descriptions. On real servers most of their findings were
+  wrong. `vetto plan`, `vetto run`, `vetto report`, `vetto export-labels` and the HTML report are gone too.
+  The last version with all of this is tagged `archive/pre-cut`.
 
 ## [0.1.0] - 2026-12-24
 

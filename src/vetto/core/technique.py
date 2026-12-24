@@ -2,7 +2,7 @@
 
 A technique knows nothing about how a target executes a test. It receives a
 ``GenerationContext`` (tool specs, config, seeded RNG) and returns abstract ``TestCase``
-objects. This separation is what lets one QA engine test both MCP servers and agents.
+objects.
 """
 
 from __future__ import annotations
@@ -16,7 +16,6 @@ from vetto.core.models import TargetKind, TestCase, ToolSpec
 
 if TYPE_CHECKING:
     from vetto.config import Config
-    from vetto.generation.base import UtteranceWriter
 
 
 @dataclass
@@ -25,7 +24,6 @@ class GenerationContext:
     config: Config
     rng: random.Random
     target_kind: TargetKind
-    writer: UtteranceWriter | None = None  # agent targets: turns probes into user messages
     notes: list[str] = field(default_factory=list)
 
     def callable_tools(self) -> list[ToolSpec]:

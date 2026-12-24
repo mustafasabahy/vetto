@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import logging
 import os
 import re
@@ -388,7 +387,3 @@ def _describe(e: BaseException) -> str:
         return "; ".join(_describe(x) for x in e.exceptions)
     msg = str(e) or type(e).__name__
     return msg if type(e).__name__ in msg else f"{type(e).__name__}: {msg}"
-
-
-def dumps_args(args: dict[str, Any]) -> str:
-    return json.dumps(args, ensure_ascii=False, default=str)

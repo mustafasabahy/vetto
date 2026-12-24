@@ -1,12 +1,8 @@
-# Static Review & Protocol Conformance
+# Protocol
 
-**Static review** is the QA review of a specification before running anything. For each tool contract vetto checks:
+Two checks that need no schema:
 
-- the description says what the tool does (an LLM chooses tools by their description),
-- every field has a description and a constrained type,
-- numeric and string fields have sensible bounds,
-- annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`) are present on tools that look like they need them.
+- **Unknown tool.** vetto calls a tool name that does not exist. The server must answer with an error, not crash or hang.
+- **Clean stdout.** On the stdio transport, stdout belongs to JSON-RPC. A server that prints logs or banners there can break stricter clients. vetto records every non-protocol line it sees during the run and reports them once.
 
-**Protocol conformance.** Calling an unknown tool must produce a clean error. Results must match the tool's declared `outputSchema`. Errors must use `isError` so the client can tell failure from success.
-
-Findings from static review are low severity by design: they make tools easier for agents to use correctly, they are not bugs on their own.
+Whether structured output matches the tool's declared `outputSchema` is checked on every call, by every technique.

@@ -92,14 +92,14 @@ def test_lock_then_scan_with_baseline_end_to_end(tmp_path: Path, monkeypatch: py
     monkeypatch.chdir(tmp_path)
     cli = CliRunner()
     target = server_cmd("buggy_weather")
-    first = cli.invoke(app, ["lock", target, "--no-llm", "--out", "vetto.lock.json"])
+    first = cli.invoke(app, ["lock", target, "--out", "vetto.lock.json"])
     assert first.exit_code == 0, first.output
     data = json.loads((tmp_path / "vetto.lock.json").read_text())
     assert data["vetto_lock"] == 1 and data["findings"]
-    again = cli.invoke(app, ["scan", target, "--no-llm", "--formats", "json", "--fail-on", "low",
+    again = cli.invoke(app, ["scan", target, "--formats", "json", "--fail-on", "low",
                              "--fail-evidence", "advice", "--baseline", "vetto.lock.json"])
     assert again.exit_code == 0, again.output
-    missing = cli.invoke(app, ["scan", target, "--no-llm", "--baseline", "nope.json"])
+    missing = cli.invoke(app, ["scan", target, "--baseline", "nope.json"])
     assert missing.exit_code == 3 and "does not exist" in missing.output
 
 
@@ -128,15 +128,3 @@ def test_sarif_points_at_a_file_that_exists(tmp_path: Path, monkeypatch: pytest.
     assert "locations" not in res and res["partialFingerprints"]["vettoFinding/v1"].startswith("vf-")
 
 
-def test_export_labels_in_errorbar_format(tmp_path: Path) -> None:
-    from vetto.labels import export
-
-    run = make_run("a", "b")
-    run.results += [result(f"ok{i}", Verdict.PASS) for i in range(30)]
-    apply(run, [], None)
-    n_find, n_pass = export(run, tmp_path, passes=5, server="srv")
-    preds = [json.loads(line) for line in (tmp_path / "predictions.jsonl").read_text().splitlines()]
-    queue = [json.loads(line) for line in (tmp_path / "queue.jsonl").read_text().splitlines()]
-    assert (n_find, n_pass) == (2, 5) and len(preds) == len(queue) == 7
-    assert {p["pass"] for p in preds} == {False, True} and preds[0]["id"].startswith("srv:vf-")
-    assert {"id", "input", "output"} <= set(queue[0])

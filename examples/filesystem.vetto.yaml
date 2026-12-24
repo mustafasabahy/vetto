@@ -1,0 +1,14 @@
+# vetto configuration for the official filesystem MCP server. Docs: docs/config.md
+target:
+  kind: mcp_server
+  mcp:
+    transport: stdio
+    command: npx -y @modelcontextprotocol/server-filesystem ./sandbox
+safety:
+  allow_side_effects: false   # never call tools that may write, unless this is a throwaway sandbox
+  allow_destructive: false
+examples:
+  read_text_file: {path: ./sandbox/README.md}
+report:
+  formats: [terminal, json, sarif, markdown]
+  fail_on: high

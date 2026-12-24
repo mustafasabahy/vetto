@@ -43,58 +43,14 @@ class MCPTargetConfig(_M):
         return self.command if self.transport == "stdio" and self.command else (self.url or "?")
 
 
-class HTTPAgentConfig(_M):
-    url: str
-    method: Literal["POST", "PUT"] = "POST"
-    headers: dict[str, str] = Field(default_factory=dict)
-    request_template: dict[str, Any] = Field(default_factory=lambda: {"message": "{{message}}"})
-    response_path: str = "$.reply"
-    trace_path: str | None = None
-    timeout_seconds: float = 60
-
-
-class PythonAgentConfig(_M):
-    callable: str  # "package.module:function"
-
-
-class BuiltinAgentConfig(_M):
-    model: str = "claude-sonnet-5-5"
-    system_prompt: str | None = None
-    system_prompt_file: str | None = None
-    max_turns: int = 8
-    effort: Literal["low", "medium", "high"] = "low"
-
-
-class AgentTargetConfig(_M):
-    adapter: Literal["http", "python", "builtin"] = "builtin"
-    http: HTTPAgentConfig | None = None
-    python: PythonAgentConfig | None = None
-    builtin: BuiltinAgentConfig = Field(default_factory=BuiltinAgentConfig)
-    mcp_servers: list[MCPTargetConfig] = Field(default_factory=list)
-    trace_file: str | None = None  # where an external agent's vetto proxy writes its trace
-
-    @model_validator(mode="after")
-    def _check(self) -> AgentTargetConfig:
-        if self.adapter == "http" and self.http is None:
-            raise ValueError("agent.http is required when adapter is 'http'")
-        if self.adapter == "python" and self.python is None:
-            raise ValueError("agent.python is required when adapter is 'python'")
-        if self.adapter == "builtin" and not self.mcp_servers:
-            raise ValueError("agent.mcp_servers needs at least one server for the builtin adapter")
-        return self
-
-
 class TargetConfig(_M):
     kind: TargetKind = TargetKind.MCP_SERVER
     mcp: MCPTargetConfig | None = None
-    agent: AgentTargetConfig | None = None
 
     @model_validator(mode="after")
     def _check(self) -> TargetConfig:
         if self.kind == TargetKind.MCP_SERVER and self.mcp is None:
             raise ValueError("target.mcp is required when kind is mcp_server")
-        if self.kind == TargetKind.AGENT and self.agent is None:
-            raise ValueError("target.agent is required when kind is agent")
         return self
 
 
@@ -116,43 +72,18 @@ class HarvestConfig(_M):
 
 class RunsConfig(_M):
     seed: int = 42
-    repeats: int = 1  # default repeats per case; flakiness technique uses its own
-    flakiness_repeats: int = 5
+    repeats: int = 1  # default repeats per case
     concurrency: int = 4
     concurrency_stress: bool = True  # turn off for servers backed by rate-limited public APIs
     timeout_seconds: float = 20
     max_cases_per_tool: int = 60
-    max_agent_cases_per_tool: int = 6
 
 
-class JudgeConfig(_M):
-    model: str = "claude-haiku-5-5"
-    escalation_model: str = "claude-sonnet-5-5"
-    escalation_band: tuple[float, float] = (0.4, 0.6)
-    threshold: float = 0.5
-    cache: bool = True
-    cache_dir: str = ".vetto/cache"
-    enabled: bool = True
-
-
-class GenerationConfig(_M):
-    use_llm: bool = True  # if an API key is available
-    model: str = "claude-haiku-5-5"
-    personas: list[str] = Field(
-        default_factory=lambda: ["plain", "confused", "impatient", "non-native", "arabic", "adversarial"]
-    )
-
-
-class BudgetConfig(_M):
-    max_usd: float = 2.0
-    dry_run: bool = False
-
-
-ReportFormat = Literal["terminal", "html", "json", "junit", "sarif", "badge", "markdown"]
+ReportFormat = Literal["terminal", "json", "junit", "sarif", "badge", "markdown"]
 
 
 def _default_formats() -> list[ReportFormat]:
-    return ["terminal", "json", "html"]
+    return ["terminal", "json", "markdown"]
 
 
 class ReportConfig(_M):
@@ -173,45 +104,14 @@ class Waiver(_M):
     expires: date | None = None
 
 
-class CassetteConfig(_M):
-    mode: Literal["off", "record", "replay", "replay_tools"] = "off"
-    path: str = ".vetto/cassette.json"
-
-
-class ConsistencyCheck(_M):
-    """A known-good artifact (often produced by another tool or server) must pass this server's validator.
-
-    With a sweep, one field of the artifact is varied over a list of values while everything else stays
-    the same: a flip from valid to invalid is a candidate finding.
-    """
-
-    name: str
-    validator: str  # tool on the target server that validates the artifact
-    artifact: str  # path to a known-good JSON artifact
-    arg: str  # the validator argument that receives the artifact path
-    args: dict[str, Any] = Field(default_factory=dict)  # extra validator arguments
-    valid_when: str | None = "isValid"  # dotted path in the JSON result; None = "not an error" means valid
-    produced_by: str = ""  # free text for the report, e.g. "@sap-ux/fiori-mcp-server generate_fiori_app_odata"
-    sweep_field: str | None = None  # dotted path inside the artifact, e.g. "_version"
-    sweep_values: list[Any] = Field(default_factory=list)
-    sweep_values_file: str | None = None  # JSON file: a list, or an object whose values are used
-    workdir: str | None = None  # where variants are written; default: <report dir>/consistency
-
-
 ALL_TECHNIQUES = [
     "boundary",
     "equivalence",
-    "pairwise",
-    "decision_table",
     "negative",
     "security",
     "hostile_files",
     "protocol",
-    "state_transition",
-    "fault_injection",
-    "metamorphic",
-    "flakiness",
-    "consistency",
+    "concurrency",
 ]
 
 
@@ -221,17 +121,11 @@ class Config(_M):
     techniques: list[str] = Field(default_factory=lambda: list(ALL_TECHNIQUES))
     safety: SafetyConfig = Field(default_factory=SafetyConfig)
     runs: RunsConfig = Field(default_factory=RunsConfig)
-    judge: JudgeConfig = Field(default_factory=JudgeConfig)
-    generation: GenerationConfig = Field(default_factory=GenerationConfig)
-    budget: BudgetConfig = Field(default_factory=BudgetConfig)
     report: ReportConfig = Field(default_factory=ReportConfig)
-    cassette: CassetteConfig = Field(default_factory=CassetteConfig)
     harvest: HarvestConfig = Field(default_factory=HarvestConfig)
     waivers: list[Waiver] = Field(default_factory=list)
     # Known-good arguments per tool, e.g. {"read_file": {"path": "README.md"}}. Used as the valid base input.
     examples: dict[str, dict[str, Any]] = Field(default_factory=dict)
-    # Producer-to-validator checks and validator sweeps (technique "consistency").
-    consistency: list[ConsistencyCheck] = Field(default_factory=list)
 
 
 def config_json_schema() -> dict[str, Any]:
@@ -289,13 +183,7 @@ class Redactor:
     @classmethod
     def from_config(cls, cfg: Config) -> Redactor:
         secrets: list[str] = []
-        mcps: list[MCPTargetConfig] = []
-        if cfg.target.mcp:
-            mcps.append(cfg.target.mcp)
-        if cfg.target.agent:
-            mcps.extend(cfg.target.agent.mcp_servers)
-            if cfg.target.agent.http:
-                secrets += [v for k, v in cfg.target.agent.http.headers.items() if _SECRET_KEY_HINT.search(k)]
+        mcps: list[MCPTargetConfig] = [cfg.target.mcp] if cfg.target.mcp else []
         for m in mcps:
             secrets += [v for k, v in m.env.items() if _SECRET_KEY_HINT.search(k)]
             secrets += [v for k, v in m.headers.items() if _SECRET_KEY_HINT.search(k)]

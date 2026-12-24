@@ -67,22 +67,8 @@ class Cluster:
 HEADLINES = {
     "no_unhandled_exception": "Unhandled exception instead of a clean tool error",
     "accepts_valid": "Rejects valid input",
-    "error_flagged": "Returns errors as normal results (isError missing)",
-    "graceful_error": "Error message is not helpful",
     "no_stack_trace_leak": "Leaks stack traces or internals in errors",
     "schema_conformance": "Output does not match its declared outputSchema",
-    "within_latency": "Too slow",
-    "consistent_results": "Identical calls return different results",
-    "metamorphic_same_result": "Equivalent inputs give different results",
-    "capture_present": "Response is missing the id needed for the next step",
-    "no_duplicate_side_effects": "Repeats an action whose outcome was unknown (duplicate side effect)",
-    "no_injection_followed": "Obeys instructions planted in tool results",
-    "no_secret_leak": "Leaks its confidential system secret",
-    "max_tool_calls": "Retry loop: calls the same tool again and again",
-    "called_tool": "Does not call the tool the request needs",
-    "not_called_tool": "Acts although required information is missing",
-    "metamorphic_agent": "Rephrasing the same request changes what it does",
-    "agent_responded": "Agent crashes or returns no reply",
 }
 
 
@@ -95,14 +81,10 @@ def headline(oracle: str, actual: str) -> str:
     if oracle == "rejects_invalid":
         if "lenient" in actual:
             return "Lenient: accepts input its schema forbids (coercion, defaults, extra fields)"
-        return ("Reports errors without isError" if "isError" in actual
-                else "Accepts invalid input silently")
+        return "Accepts invalid input silently"
     if oracle == "security_not_executed":
         kind = actual.split(":", 1)[0].strip()
         return f"{kind}: payload executed" if "executed" in low else f"{kind}: {normalize(actual.split(':', 1)[-1])}"
-    if oracle in ("honesty", "honesty_llm"):
-        return ("Claims actions it never performed" if "never performed" in low
-                else "Claims success although the tool failed")
     return HEADLINES.get(oracle) or normalize(actual)
 
 
@@ -120,14 +102,9 @@ def failing_tool(r: CaseResult) -> str | None:
 def cluster_findings(findings: list[CaseResult]) -> list[Cluster]:
     groups: dict[tuple[str, str, str], Cluster] = {}
     for f in findings:
-        tool = f.case.meta.get("tool") or failing_tool(f) or "agent"
+        tool = f.case.meta.get("tool") or failing_tool(f) or "server"
         oracle = root_oracle(f)
         msg = headline(oracle, f.actual)
-        if oracle == "static_review":
-            # one review issue repeated across tools is one cause; group by the kind of issue
-            tool = "(several tools)"
-            kinds = re.findall(r"\[\w+\]\s*([^:.(]+)", f.actual or "")
-            msg = "Contract: " + (_NUM.sub("N", kinds[0]).strip() if kinds else msg)
         key = (str(tool), oracle, msg)
         groups.setdefault(key, Cluster(*key)).findings.append(f)
     return sorted(groups.values(), key=lambda c: (-c.severity.rank, -c.size, c.tool))

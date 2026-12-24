@@ -1,7 +1,6 @@
 """Oracle base class and registry.
 
-An oracle decides pass/fail for one aspect of one observation. Deterministic oracles are
-always preferred. LLM-judged oracles live in ``vetto.judges.llm`` and register here too.
+An oracle decides pass/fail for one aspect of one observation, by a rule. No oracle calls a model.
 """
 
 from __future__ import annotations
@@ -14,20 +13,17 @@ from vetto.core.models import Evidence, Observation, OracleResult, Severity, Tes
 
 if TYPE_CHECKING:
     from vetto.config import Config
-    from vetto.core.cost import CostTracker
 
 
 @dataclass
 class OracleContext:
     config: Config
-    cost: CostTracker | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
 
 class Oracle(ABC):
     name: ClassVar[str]
     description: ClassVar[str]
-    uses_llm: ClassVar[bool] = False
 
     @abstractmethod
     async def evaluate(
@@ -80,8 +76,8 @@ def _load() -> None:
     if _loaded:
         return
     _loaded = True
-    # techniques may define their own oracles (e.g. static_review), including plugin techniques
+    # techniques may define their own oracles (hostile_file_handled), including plugin techniques
     from vetto.core.technique import all_techniques
-    from vetto.judges import deterministic, llm  # noqa: F401
+    from vetto.judges import deterministic  # noqa: F401
 
     all_techniques()

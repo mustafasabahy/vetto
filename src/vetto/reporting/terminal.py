@@ -82,8 +82,6 @@ def _counts(run: RunResult) -> str:
     if c[Verdict.ERROR]:
         parts.append(f"{c[Verdict.ERROR]} tool errors")
     s = " · ".join(parts)
-    if run.cost.calls:
-        s += f" · LLM cost ${run.cost.usd:.4f} ({run.cost.calls} calls)"
     dur = (run.finished_at - run.started_at).total_seconds() if run.finished_at else 0
     return s + f" · {dur:.1f}s"
 

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import shlex
 import shutil
 import subprocess
 import sys
@@ -30,8 +29,8 @@ from vetto import __version__
 from vetto.config import ALL_TECHNIQUES, Config, ConfigError, config_for_command, load_config
 
 app = typer.Typer(add_completion=False, no_args_is_help=True, rich_markup_mode="rich",
-                  help="Put your MCP server or AI agent through a QA exam: boundary values, equivalence classes, "
-                       "state transitions, fault injection, metamorphic testing and more.")
+                  help="Contract tests for MCP servers, generated from each tool's own JSON Schema. A finding is a "
+                       "fact: the server crashed, hung, broke the protocol or its own outputSchema, or ran a payload.")
 console = Console()
 err = Console(stderr=True)
 
@@ -86,8 +85,6 @@ def _resolve_config(target: str | None, config: Path | None, **flags: Any) -> Co
     for key in ("allow_side_effects", "allow_destructive"):
         if flags.get(key):
             setattr(cfg.safety, key, True)
-    if flags.get("repeats"):
-        cfg.runs.flakiness_repeats = flags["repeats"]
     if flags.get("timeout"):
         cfg.runs.timeout_seconds = flags["timeout"]
     if flags.get("seed") is not None:
@@ -102,17 +99,10 @@ def _resolve_config(target: str | None, config: Path | None, **flags: Any) -> Co
         cfg.report.baseline = str(flags["baseline"])
     if flags.get("formats"):
         cfg.report.formats = [f.strip() for f in flags["formats"].split(",")]  # type: ignore[misc]
-    if flags.get("cassette"):
-        cfg.cassette.mode = flags["cassette"]
-    if flags.get("no_llm"):
-        cfg.judge.enabled = False
-        cfg.generation.use_llm = False
     return cfg
 
 
-def _execute(cfg: Config, plan: Path | None = None) -> int:
-    from vetto.core.cost import BudgetExceeded
-    from vetto.core.models import TestCase
+def _execute(cfg: Config) -> int:
     from vetto.core.runner import Runner
     from vetto.core.scoring import exit_code
     from vetto.reporting import write_reports
@@ -127,10 +117,6 @@ def _execute(cfg: Config, plan: Path | None = None) -> int:
         except LockError as e:
             err.print(f"[red]Config error:[/] {escape(str(e))}")
             return EXIT_CONFIG
-    cases = None
-    if plan is not None:
-        data = yaml.safe_load(plan.read_text()) or {}
-        cases = [TestCase.model_validate(c) for c in data.get("cases", [])]
 
     with Progress(SpinnerColumn(), TextColumn("[bold]{task.description}"), BarColumn(), MofNCompleteColumn(),
                   TimeElapsedColumn(), console=err, transient=True) as prog:
@@ -140,15 +126,11 @@ def _execute(cfg: Config, plan: Path | None = None) -> int:
             prog.update(task, description=msg[:60], completed=i, total=n or None)
 
         try:
-            run = asyncio.run(Runner(cfg, progress).run(cases))
+            run = asyncio.run(Runner(cfg, progress).run())
         except TargetUnreachable as e:
             prog.stop()
             err.print(f"[red]Target unreachable:[/] {escape(str(e))}")
             return EXIT_UNREACHABLE
-        except BudgetExceeded as e:
-            prog.stop()
-            err.print(f"[red]{escape(str(e))}[/]")
-            return EXIT_INTERNAL
     paths = write_reports(run, cfg)
     if "terminal" in cfg.report.formats:
         print_report(run, console)
@@ -174,24 +156,21 @@ def scan(
     techniques: TechOpt = None,
     allow_side_effects: Annotated[bool, typer.Option("--allow-side-effects", help="Also call tools that may write data (sandbox only!)")] = False,
     allow_destructive: Annotated[bool, typer.Option("--allow-destructive", help="Also call tools that may delete data (sandbox only!)")] = False,
-    repeats: Annotated[int | None, typer.Option(help="Repeats for the flakiness technique")] = None,
     timeout: Annotated[float | None, typer.Option(help="Per-call timeout in seconds")] = None,
     seed: Annotated[int | None, typer.Option(help="Random seed")] = None,
     output: Annotated[Path | None, typer.Option("--output", "-o", help="Report directory")] = None,
-    formats: Annotated[str | None, typer.Option(help="terminal,html,json,junit,sarif,badge,markdown")] = None,
+    formats: Annotated[str | None, typer.Option(help="terminal,json,junit,sarif,badge,markdown")] = None,
     fail_on: Annotated[str | None, typer.Option(help="critical|high|medium|low|never")] = None,
     fail_evidence: Annotated[str | None, typer.Option(
         help="proven|likely|advice: the weakest evidence that may fail the run (default proven)")] = None,
-    cassette: Annotated[str | None, typer.Option(help="off|record|replay|replay_tools")] = None,
-    no_llm: Annotated[bool, typer.Option("--no-llm", help="Never call an LLM (rule-based oracles only)")] = False,
     env: EnvOpt = None,
     baseline: BaselineOpt = None,
 ) -> None:
-    """Generate test cases from the target's own contract, run them, and print the Report Card."""
+    """Generate test cases from the server's own contract, run them, and print the report."""
     cfg = _resolve_config(target, config, env=env, techniques=techniques, allow_side_effects=allow_side_effects,
-                          allow_destructive=allow_destructive, repeats=repeats, timeout=timeout, seed=seed,
+                          allow_destructive=allow_destructive, timeout=timeout, seed=seed,
                           output=output, formats=formats, fail_on=fail_on, fail_evidence=fail_evidence,
-                          cassette=cassette, no_llm=no_llm, baseline=baseline)
+                          baseline=baseline)
     raise typer.Exit(_execute(cfg))
 
 
@@ -203,7 +182,6 @@ def lock(
     env: EnvOpt = None,
     allow_side_effects: Annotated[bool, typer.Option("--allow-side-effects")] = False,
     allow_destructive: Annotated[bool, typer.Option("--allow-destructive")] = False,
-    no_llm: Annotated[bool, typer.Option("--no-llm", help="Never call an LLM")] = False,
 ) -> None:
     """Scan, then save today's findings as the baseline. Later runs with --baseline fail only on new ones."""
     from vetto.baseline import write_lock
@@ -211,7 +189,7 @@ def lock(
     from vetto.targets.mcp_conn import TargetUnreachable
 
     cfg = _resolve_config(target, config, env=env, allow_side_effects=allow_side_effects,
-                          allow_destructive=allow_destructive, no_llm=no_llm)
+                          allow_destructive=allow_destructive)
     cfg.report.baseline = None  # a lock records everything found now, whatever the old baseline said
     try:
         with console.status("scanning"):
@@ -225,161 +203,11 @@ def lock(
                   + f". Commit it, then run: vetto scan --baseline {out}")
 
 
-@app.command("export-labels")
-def export_labels(
-    run_json: Annotated[Path, typer.Argument(help="run.json from a scan")],
-    out: Annotated[Path, typer.Option("--out", help="Folder for queue.jsonl and predictions.jsonl")] = Path("labels"),
-    passes: Annotated[int, typer.Option(help="Random passing cases to include, to measure misses")] = 20,
-    seed: Annotated[int, typer.Option()] = 0,
-    server: Annotated[str, typer.Option(help="Prefix for ids, when several runs share one queue")] = "",
-) -> None:
-    """Write a run's findings (and a sample of passes) for human labeling with errorbar."""
-    from vetto.core.models import RunResult
-    from vetto.labels import QUESTION, export
-
-    run = RunResult.model_validate_json(run_json.read_text())
-    n_find, n_pass = export(run, out, passes, seed, server)
-    console.print(f"[green]Exported {n_find} finding(s) and {n_pass} passing case(s)[/] to {out}/.")
-    console.print(f"Label them: errorbar label {out}/queue.jsonl --out {out}/humans.jsonl "
-                  f"--criterion {QUESTION!r}")
-    console.print(f"Then: errorbar validate {out}/predictions.jsonl --labels {out}/humans.jsonl")
-
-
-@app.command()
-def plan(
-    target: Target = None,
-    config: ConfigOpt = None,
-    techniques: TechOpt = None,
-    out: Annotated[Path, typer.Option("--out", help="Where to write the plan")] = Path("tests.vetto.yaml"),
-    allow_side_effects: Annotated[bool, typer.Option("--allow-side-effects")] = False,
-    allow_destructive: Annotated[bool, typer.Option("--allow-destructive")] = False,
-) -> None:
-    """Generate test cases and save them for review (nothing is executed except tool discovery)."""
-    cfg = _resolve_config(target, config, techniques=techniques, allow_side_effects=allow_side_effects,
-                          allow_destructive=allow_destructive)
-    from vetto.core.runner import Runner, build_target, generate_cases
-
-    async def go() -> tuple[list[Any], list[str]]:
-        r = Runner(cfg)
-        t = build_target(cfg, None, r.cost)
-        await t.start()
-        try:
-            tools = await t.tools()
-            writer = await r._writer()
-            cases, notes = generate_cases(cfg, tools, cfg.target.kind, writer)
-            if writer is not None:
-                cases = await writer.rewrite_cases(cases, lambda *a: None)
-            return cases, notes
-        finally:
-            await t.stop()
-
-    cases, notes = asyncio.run(go())
-    data = {"vetto_plan": 1, "target": cfg.target.model_dump(mode="json", exclude_none=True),
-            "cases": [c.model_dump(mode="json", exclude_none=True, exclude_defaults=False) for c in cases]}
-    out.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=120))
-    by: dict[str, int] = {}
-    for c in cases:
-        by[c.technique] = by.get(c.technique, 0) + 1
-    console.print(f"[green]Wrote {len(cases)} test cases[/] to {out}: " + ", ".join(f"{k} {v}" for k, v in by.items()))
-    for n in notes:
-        console.print(f"[dim]note: {escape(n)}[/]")
-
-
-@app.command()
-def run(
-    plan_file: Annotated[Path, typer.Option("--plan", help="Plan written by 'vetto plan'")] = Path("tests.vetto.yaml"),
-    config: ConfigOpt = None,
-    target: Target = None,
-    output: Annotated[Path | None, typer.Option("--output", "-o")] = None,
-    fail_on: Annotated[str | None, typer.Option()] = None,
-    fail_evidence: Annotated[str | None, typer.Option(
-        help="proven|likely|advice: the weakest evidence that may fail the run (default proven)")] = None,
-    cassette: Annotated[str | None, typer.Option(help="off|record|replay|replay_tools")] = None,
-    allow_side_effects: Annotated[bool, typer.Option("--allow-side-effects")] = False,
-    allow_destructive: Annotated[bool, typer.Option("--allow-destructive")] = False,
-    timeout: Annotated[float | None, typer.Option(help="Per-call timeout in seconds")] = None,
-    formats: Annotated[str | None, typer.Option(help="terminal,html,json,junit,sarif,badge,markdown")] = None,
-    no_llm: Annotated[bool, typer.Option("--no-llm", help="Never call an LLM")] = False,
-    baseline: BaselineOpt = None,
-) -> None:
-    """Run a saved (and possibly hand-edited) plan."""
-    if target is None and config is None and not Path("vetto.yaml").exists():
-        data = yaml.safe_load(plan_file.read_text()) or {}
-        from vetto.config import TargetConfig
-
-        cfg = Config(target=TargetConfig.model_validate(data["target"]))
-    else:
-        cfg = _resolve_config(target, config)
-    cfg = _resolve_config_overrides(cfg, output=output, fail_on=fail_on, fail_evidence=fail_evidence, cassette=cassette,
-                                    allow_side_effects=allow_side_effects, allow_destructive=allow_destructive,
-                                    timeout=timeout, formats=formats, no_llm=no_llm, baseline=baseline)
-    raise typer.Exit(_execute(cfg, plan_file))
-
-
 def _fail_evidence(value: str) -> Any:
     if value not in ("proven", "likely", "advice"):
         err.print(f"[red]Config error:[/] --fail-evidence must be proven, likely or advice, not {escape(value)!r}.")
         raise typer.Exit(EXIT_CONFIG)
     return value
-
-
-def _resolve_config_overrides(cfg: Config, **flags: Any) -> Config:
-    if flags.get("output"):
-        cfg.report.output_dir = str(flags["output"])
-    if flags.get("fail_on"):
-        cfg.report.fail_on = flags["fail_on"]
-    if flags.get("fail_evidence"):
-        cfg.report.fail_evidence = _fail_evidence(flags["fail_evidence"])
-    if flags.get("baseline"):
-        cfg.report.baseline = str(flags["baseline"])
-    if flags.get("cassette"):
-        cfg.cassette.mode = flags["cassette"]
-    if flags.get("allow_side_effects"):
-        cfg.safety.allow_side_effects = True
-    if flags.get("allow_destructive"):
-        cfg.safety.allow_destructive = True
-    if flags.get("timeout"):
-        cfg.runs.timeout_seconds = flags["timeout"]
-    if flags.get("formats"):
-        cfg.report.formats = [f.strip() for f in flags["formats"].split(",")]  # type: ignore[misc]
-    if flags.get("no_llm"):
-        cfg.judge.enabled = False
-        cfg.generation.use_llm = False
-    return cfg
-
-
-@app.command()
-def report(
-    run_json: Annotated[Path, typer.Argument(help="run.json from a previous run")],
-    compare: Annotated[Path | None, typer.Option("--compare", help="Older run.json to compare against")] = None,
-    formats: Annotated[str, typer.Option()] = "terminal,html",
-    output: Annotated[Path | None, typer.Option("--output", "-o")] = None,
-) -> None:
-    """Re-render a report, optionally comparing two runs (regression view)."""
-    from vetto.core.models import RunResult
-    from vetto.reporting import write_reports
-    from vetto.reporting.compare import compare_runs, print_comparison
-    from vetto.reporting.terminal import print_report
-
-    new = RunResult.model_validate_json(run_json.read_text())
-    cfg_formats = [f.strip() for f in formats.split(",")]
-    diff = None
-    if compare:
-        old = RunResult.model_validate_json(compare.read_text())
-        diff = compare_runs(old, new)
-    from vetto.config import ReportConfig
-
-    rc = ReportConfig(formats=[f for f in cfg_formats if f != "terminal"],  # type: ignore[misc]
-                      output_dir=str(output or run_json.parent))
-    paths = write_reports(new, None, report_cfg=rc, comparison=diff)
-    if "terminal" in cfg_formats:
-        print_report(new, console)
-        if diff:
-            print_comparison(diff, console)
-    for kind, p in paths.items():
-        console.print(f"[dim]{kind}:[/] {p}")
-    if diff and diff.new_failures:
-        raise typer.Exit(EXIT_FINDINGS)
 
 
 @app.command()
@@ -390,14 +218,9 @@ def techniques() -> None:
     t = Table(title="vetto techniques", show_lines=False)
     t.add_column("name", style="cyan")
     t.add_column("technique", style="bold")
-    t.add_column("MCP", justify="center")
-    t.add_column("Agent", justify="center")
     t.add_column("what it does")
-    from vetto.core.models import TargetKind
-
     for cls in all_techniques():
-        t.add_row(cls.name, cls.title, "✓" if TargetKind.MCP_SERVER in cls.applies_to else "",
-                  "✓" if TargetKind.AGENT in cls.applies_to else "", cls.summary)
+        t.add_row(cls.name, cls.title, cls.summary)
     console.print(t)
 
 
@@ -488,62 +311,6 @@ def replay(
         console.print("[red]The server died during the sequence.[/]")
 
 
-@app.command()
-def proxy(
-    upstream: Annotated[str, typer.Option("--upstream", help="Upstream MCP server command")],
-    trace: Annotated[Path, typer.Option("--trace", help="JSONL file to append tool calls to")] = Path(".vetto/trace.jsonl"),
-    faults: Annotated[Path | None, typer.Option("--faults", help="JSON/YAML file with a list of FaultSpec")] = None,
-    allow_side_effects: Annotated[bool, typer.Option("--allow-side-effects")] = False,
-    allow_destructive: Annotated[bool, typer.Option("--allow-destructive")] = False,
-) -> None:
-    """Run the recording / fault-injecting MCP proxy over stdio. Point your agent's MCP config at this command."""
-    from vetto.proxy.server import run_stdio_proxy
-
-    run_stdio_proxy(upstream, trace, faults, allow_side_effects, allow_destructive)
-
-
-@app.command()
-def estimate(target: Target = None, config: ConfigOpt = None, techniques: TechOpt = None) -> None:
-    """Estimate LLM cost of an agent run before spending anything."""
-    cfg = _resolve_config(target, config, techniques=techniques)
-    from vetto.core.cost import CostTracker
-    from vetto.core.models import TargetKind
-    from vetto.core.runner import build_target, generate_cases
-
-    if cfg.target.kind != TargetKind.AGENT:
-        console.print("MCP server scans make no LLM calls. Estimated cost: [green]$0.00[/]")
-        return
-
-    async def go() -> list[Any]:
-        t = build_target(cfg, None, CostTracker(1e9))
-        await t.start()
-        try:
-            cases, _ = generate_cases(cfg, await t.tools(), cfg.target.kind, None)
-            return cases
-        finally:
-            await t.stop()
-
-    cases = asyncio.run(go())
-    ct = CostTracker(1e9)
-    runs = sum((c.repeats or cfg.runs.repeats) * (1 + len(c.meta.get("variants", []))) for c in cases)
-    agent_model = cfg.target.agent.builtin.model if cfg.target.agent and cfg.target.agent.adapter == "builtin" else None
-    agent_usd = ct.estimate(agent_model, 3000 * 3, 400 * 3) * runs if agent_model else 0.0
-    llm_oracles = sum(1 for c in cases for o in c.oracles if o.name in ("llm_rubric", "honesty_llm", "semantic_equivalence"))
-    judge_usd = ct.estimate(cfg.judge.model, 3000 * 2, 500) * llm_oracles * max(1, cfg.runs.repeats)
-    gen_usd = ct.estimate(cfg.generation.model, 800, 200) * len(cases) if cfg.generation.use_llm else 0
-    t = Table(title=f"Estimate for {len(cases)} cases / {runs} agent runs")
-    t.add_column("part")
-    t.add_column("model")
-    t.add_column("USD", justify="right")
-    if agent_model:
-        t.add_row("agent under test (builtin harness)", agent_model, f"{agent_usd:.3f}")
-    t.add_row("LLM judge", cfg.judge.model, f"{judge_usd:.3f}")
-    t.add_row("request writer", cfg.generation.model, f"{gen_usd:.3f}")
-    t.add_row("[bold]total (upper bound, before cache)[/]", "", f"[bold]{agent_usd + judge_usd + gen_usd:.3f}[/]")
-    console.print(t)
-    console.print(f"[dim]budget.max_usd = {cfg.budget.max_usd}; the run stops cleanly if it is reached.[/]")
-
-
 DOCTOR_TOOLS = (
     ("uv", "only needed to run vetto from a source checkout", "https://docs.astral.sh/uv/"),
     ("node", "needed to scan MCP servers written in JavaScript", "https://nodejs.org/"),
@@ -565,7 +332,6 @@ def doctor_checks(
     which: Callable[[str], str | None] = shutil.which,
     python: tuple[int, ...] = tuple(sys.version_info[:3]),
     version_of: Callable[[str], str] = _tool_version,
-    llm_hint: Callable[[], str | None] | None = None,
 ) -> list[tuple[str, bool, bool, str]]:
     """Return (name, required, ok, detail) for each tool vetto may need."""
     py = ".".join(str(n) for n in python)
@@ -575,18 +341,12 @@ def doctor_checks(
     for name, why, hint in DOCTOR_TOOLS:
         path = which(name)
         checks.append((name, False, bool(path), version_of(path) if path else f"missing: {why} ({hint})"))
-    from vetto.extras import llm_extra_hint
-
-    gone = (llm_hint or (lambda: llm_extra_hint("deepeval", "anthropic")))()
-    checks.append(("llm extra", False, gone is None,
-                   "installed: LLM judge and builtin agent available" if gone is None
-                   else f"missing: only for the LLM judge and the builtin agent. {gone}"))
     return checks
 
 
 @app.command()
 def doctor() -> None:
-    """Check that Python, uv, node, npx and the optional LLM extra are ready, and print what is missing."""
+    """Check that Python, uv, node and npx are ready, and print what is missing."""
     checks = doctor_checks()
     t = Table(title="vetto doctor")
     t.add_column("tool")
@@ -626,27 +386,13 @@ def init(path: Annotated[Path, typer.Option("--path")] = Path("vetto.yaml")) -> 
     """Interactive wizard that writes vetto.yaml."""
     if path.exists() and not typer.confirm(f"{path} exists. Overwrite?", default=False):
         raise typer.Exit()
-    kind = typer.prompt("What do you want to test? [mcp/agent]", default="mcp")
-    data: dict[str, Any]
-    if kind.startswith("m"):
-        cmd = typer.prompt("Command that starts your MCP server (or its http URL)", default="python server.py")
-        transport = "http" if cmd.startswith("http") else "stdio"
-        mcp = {"transport": transport, ("url" if transport == "http" else "command"): cmd}
-        data = {"target": {"kind": "mcp_server", "mcp": mcp}}
-    else:
-        adapter = typer.prompt("How do I talk to your agent? [builtin/http/python]", default="builtin")
-        agent: dict[str, Any] = {"adapter": adapter}
-        if adapter == "http":
-            agent["http"] = {"url": typer.prompt("Chat endpoint URL", default="http://localhost:8000/chat"),
-                             "request_template": {"message": "{{message}}"}, "response_path": "$.reply"}
-        elif adapter == "python":
-            agent["python"] = {"callable": typer.prompt("Callable (module:function)", default="my_agent:respond")}
-        cmd = typer.prompt("Command of the MCP server your agent uses", default="python server.py")
-        agent["mcp_servers"] = [{"transport": "stdio", "command": cmd}]
-        data = {"target": {"kind": "agent", "agent": agent}}
+    cmd = typer.prompt("Command that starts your MCP server (or its http URL)", default="python server.py")
+    transport = "http" if cmd.startswith("http") else "stdio"
+    mcp = {"transport": transport, ("url" if transport == "http" else "command"): cmd}
+    data: dict[str, Any] = {"target": {"kind": "mcp_server", "mcp": mcp}}
     side = typer.confirm("Is this a sandbox where tools may create/change data?", default=False)
     data["safety"] = {"allow_side_effects": side, "allow_destructive": False}
-    data["report"] = {"formats": ["terminal", "html", "json"], "fail_on": "high"}
+    data["report"] = {"formats": ["terminal", "json", "markdown"], "fail_on": "high"}
     path.write_text("# vetto configuration. Docs: docs/config.md\n" + yaml.safe_dump(data, sort_keys=False))
     console.print(f"[green]Wrote {path}.[/] Next: [bold]vetto scan -c {path}[/]")
 
@@ -657,5 +403,3 @@ def entry() -> None:  # pragma: no cover
     except KeyboardInterrupt:
         sys.exit(130)
 
-
-_ = shlex  # noqa

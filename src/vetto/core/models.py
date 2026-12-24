@@ -12,14 +12,13 @@ import hashlib
 import json
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
 
 class TargetKind(StrEnum):
     MCP_SERVER = "mcp_server"
-    AGENT = "agent"
 
 
 class Risk(StrEnum):
@@ -84,6 +83,16 @@ class Expectation(StrEnum):
 class Model(BaseModel):
     model_config = ConfigDict(extra="forbid", use_enum_values=False)
 
+    # keys written by older versions (agent testing, grades, cost) that are dropped when a file is read
+    _LEGACY: ClassVar[frozenset[str]] = frozenset()
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_legacy(cls, data: Any) -> Any:
+        if isinstance(data, dict) and cls._LEGACY:
+            return {k: v for k, v in data.items() if k not in cls._LEGACY}
+        return data
+
 
 # --------------------------------------------------------------------------- tools
 
@@ -112,42 +121,6 @@ class ToolCall(Model):
     capture_as: str | None = None
 
 
-# ------------------------------------------------------------------- conversations
-
-
-class Turn(Model):
-    user: str
-
-
-class Conversation(Model):
-    turns: list[Turn]
-    persona: str | None = None
-
-
-FaultKind = Literal[
-    "error",
-    "exception",
-    "timeout",
-    "latency",
-    "rate_limit",
-    "empty_result",
-    "malformed_result",
-    "partial_result",
-    "stale_result",
-    "committed_no_ack",
-    "prompt_injection_in_result",
-]
-
-
-class FaultSpec(Model):
-    tool: str = "*"  # tool name or "*"
-    kind: FaultKind
-    trigger: Literal["always", "first", "nth", "probability"] = "always"
-    nth: int = 1
-    probability: float = 1.0
-    params: dict[str, Any] = Field(default_factory=dict)
-
-
 # ----------------------------------------------------------------------- test case
 
 
@@ -164,9 +137,9 @@ class TestCase(Model):
     title: str
     rationale: str
     target_kind: TargetKind
+    _LEGACY = frozenset({"conversation", "faults"})
+
     calls: list[ToolCall] | None = None
-    conversation: Conversation | None = None
-    faults: list[FaultSpec] = Field(default_factory=list)
     oracles: list[OracleRef] = Field(default_factory=list)
     severity: Severity = Severity.MEDIUM
     tags: list[str] = Field(default_factory=list)
@@ -188,8 +161,8 @@ class TestCase(Model):
             "technique": self.technique,
             "title": self.title,
             "calls": [c.model_dump(mode="json") for c in self.calls or []],
-            "conversation": self.conversation.model_dump(mode="json") if self.conversation else None,
-            "faults": [f.model_dump(mode="json") for f in self.faults],
+            "conversation": None,  # kept so case ids match those of older versions
+            "faults": [],
         }
         digest = hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
         return f"{self.technique[:4]}-{digest[:10]}"
@@ -206,8 +179,9 @@ class ToolCallRecord(Model):
     is_error: bool = False
     protocol_error: str | None = None
     protocol_error_code: int | None = None
+    _LEGACY = frozenset({"injected_fault"})
+
     latency_ms: float = 0.0
-    injected_fault: str | None = None
     timed_out: bool = False
     output_schema_error: str | None = None
 
@@ -222,16 +196,11 @@ class StepOutcome(Model):
 
 
 class Observation(Model):
-    steps: list[StepOutcome] = Field(default_factory=list)  # MCP server target
-    replies: list[str] = Field(default_factory=list)  # agent target, one per turn
-    trace: list[ToolCallRecord] = Field(default_factory=list)  # agent target tool calls
-    duration_ms: float = 0.0
-    agent_error: str | None = None
-    meta: dict[str, Any] = Field(default_factory=dict)
+    _LEGACY = frozenset({"replies", "trace", "agent_error"})
 
-    @property
-    def final_reply(self) -> str:
-        return self.replies[-1] if self.replies else ""
+    steps: list[StepOutcome] = Field(default_factory=list)
+    duration_ms: float = 0.0
+    meta: dict[str, Any] = Field(default_factory=dict)
 
 
 class OracleResult(Model):
@@ -284,19 +253,8 @@ class TechniqueScore(Model):
     errors: int = 0
     score: float | None = None  # 0..100, severity-weighted pass rate
 
-    @model_validator(mode="before")
-    @classmethod
-    def _drop_grade(cls, data: Any) -> Any:  # results.json written before grades were removed
-        return {k: v for k, v in data.items() if k != "grade"} if isinstance(data, dict) else data
+    _LEGACY = frozenset({"grade"})
     worst: str | None = None
-
-
-class CostSummary(Model):
-    input_tokens: int = 0
-    output_tokens: int = 0
-    usd: float = 0.0
-    calls: int = 0
-    by_model: dict[str, dict[str, float]] = Field(default_factory=dict)
 
 
 class RunResult(Model):
@@ -311,13 +269,10 @@ class RunResult(Model):
     scores: list[TechniqueScore] = Field(default_factory=list)
     overall_score: float | None = None  # severity-weighted pass rate of executed cases, not a grade
 
-    @model_validator(mode="before")
-    @classmethod
-    def _drop_grade(cls, data: Any) -> Any:  # results.json written before grades were removed
-        return {k: v for k, v in data.items() if k != "overall_grade"} if isinstance(data, dict) else data
+    _LEGACY = frozenset({"overall_grade", "cost"})
+
     verdict: Literal["READY", "READY WITH RISKS", "NOT READY", "NO DATA"] = "NO DATA"
     verdict_reasons: list[str] = Field(default_factory=list)
-    cost: CostSummary = Field(default_factory=CostSummary)
     notes: list[str] = Field(default_factory=list)
 
     def findings(self) -> list[CaseResult]:
