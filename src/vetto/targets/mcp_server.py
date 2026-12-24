@@ -15,6 +15,7 @@ from vetto.core.models import (
     StepOutcome,
     TargetKind,
     TestCase,
+    ToolCall,
     ToolCallRecord,
     ToolSpec,
 )
@@ -148,10 +149,23 @@ class MCPServerTarget(Target):
                                          output_schema_error=res[0].output_schema_error))
 
     def reproduce(self, case: TestCase) -> str:
+        """One command that repeats the case. Sequences and concurrent calls need one session, so they use
+        ``vetto replay``: separate ``vetto call`` lines would each start a fresh server and lose its state."""
         target = shlex.quote(self.cfg.label())
-        lines = []
-        for c in case.calls or []:
-            args = json.dumps(c.arguments, ensure_ascii=False)
-            note = f"   # uses {c.use_captures}" if c.use_captures else ""
-            lines.append(f"vetto call {target} {c.tool} {shlex.quote(args)}{note}")
-        return "\n".join(lines)
+        calls = case.calls or []
+        concurrent = bool(case.meta.get("concurrent"))
+        if len(calls) == 1 and not concurrent:
+            args = json.dumps(calls[0].arguments, ensure_ascii=False)
+            return f"vetto call {target} {calls[0].tool} {shlex.quote(args)}"
+        steps = json.dumps([replay_step(c) for c in calls], ensure_ascii=False, separators=(",", ":"))
+        return f"vetto replay {target} {shlex.quote(steps)}" + (" --concurrent" if concurrent else "")
+
+
+def replay_step(call: ToolCall) -> dict[str, Any]:
+    """The JSON form of one step for ``vetto replay``: only the fields that change what is sent."""
+    step: dict[str, Any] = {"tool": call.tool, "arguments": call.arguments}
+    if call.capture_as:
+        step["capture_as"] = call.capture_as
+    if call.use_captures:
+        step["use_captures"] = call.use_captures
+    return step

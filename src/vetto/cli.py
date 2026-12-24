@@ -432,6 +432,63 @@ def call(
 
 
 @app.command()
+def replay(
+    target: Annotated[str, typer.Argument(help="MCP server command or URL")],
+    steps: Annotated[str, typer.Argument(help='JSON list of steps: [{"tool": ..., "arguments": {...}}, ...]')],
+    concurrent: Annotated[bool, typer.Option("--concurrent", help="Send all steps at the same time")] = False,
+    timeout: Annotated[float, typer.Option()] = 20,
+    env: EnvOpt = None,
+) -> None:
+    """Run a sequence of tool calls in one session, as a finding's 'Reproduce' line prints it.
+
+    A step with "capture_as" keeps the id the response returned; a later step's "use_captures" maps an
+    argument to that id, so create, then read, then delete acts on the same item.
+    """
+    from pydantic import ValidationError
+
+    from vetto.core.models import TargetKind, TestCase, ToolCall
+    from vetto.targets.mcp_conn import TargetUnreachable
+    from vetto.targets.mcp_server import MCPServerTarget
+
+    try:
+        raw = json.loads(steps)
+        if not isinstance(raw, list) or not raw:
+            raise ValueError("steps must be a non-empty JSON list")
+        calls = [ToolCall.model_validate(s) for s in raw]
+    except (ValueError, ValidationError) as e:
+        err.print(f"[red]Invalid steps: {escape(str(e))}[/]")
+        raise typer.Exit(EXIT_CONFIG) from e
+    if "<harvested:" in steps:
+        err.print("[yellow]Some arguments are masked as <harvested:...>. Put the real ids back first.[/]")
+    cfg = config_for_command(target).target.mcp
+    assert cfg
+    cfg.env = parse_env(env)
+    case = TestCase(technique="replay", title="replay", rationale="", target_kind=TargetKind.MCP_SERVER,
+                    calls=calls, meta={"concurrent": concurrent})
+
+    async def go() -> list[dict[str, Any]]:
+        t = MCPServerTarget(cfg, timeout=timeout)
+        await t.start()
+        try:
+            obs = await t.execute(case)
+        finally:
+            await t.stop()
+        return [{"step": i + 1, "tool": st.call.tool, "arguments": st.call.arguments,
+                 **st.record.model_dump(mode="json", exclude={"tool", "arguments"}),
+                 "server_alive_after": st.server_alive_after}
+                for i, st in enumerate(obs.steps)]
+
+    try:
+        out = asyncio.run(go())
+    except TargetUnreachable as e:
+        err.print(f"[red]{escape(str(e))}[/]")
+        raise typer.Exit(EXIT_UNREACHABLE) from e
+    console.print_json(json.dumps(out, ensure_ascii=False, default=str))
+    if any(not s["server_alive_after"] for s in out):
+        console.print("[red]The server died during the sequence.[/]")
+
+
+@app.command()
 def proxy(
     upstream: Annotated[str, typer.Option("--upstream", help="Upstream MCP server command")],
     trace: Annotated[Path, typer.Option("--trace", help="JSONL file to append tool calls to")] = Path(".vetto/trace.jsonl"),

@@ -4,7 +4,7 @@ vetto can find real security problems in real projects. If you run it against so
 
 1. **Report security findings privately first.** Use the project's `SECURITY.md`, GitHub private vulnerability reporting, or the maintainer's listed contact. Do not open a public issue for path traversal, injection, secret leaks or prompt injection.
 2. **Give maintainers time.** 90 days is the common default, sooner if a fix ships. Do not name the project publicly for a security issue before they have had a fair chance to respond.
-3. **Verify before reporting.** Reproduce the finding with the `vetto call ...` line from the report. Include only what is needed to reproduce it.
+3. **Verify before reporting.** Reproduce the finding with the `vetto call ...` or `vetto replay ...` line from the report. Include only what is needed to reproduce it.
 4. **Stay harmless.** vetto's payloads are proofs (`expr A \* B` with random numbers, reading `/etc/passwd`). Do not modify them into destructive ones, and never test systems you have no permission to test.
 5. **Non-security findings** (crashes, validation gaps, flaky tools) can go to the public issue tracker, politely, with the reproduce line.
 

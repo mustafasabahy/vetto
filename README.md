@@ -2,7 +2,7 @@
 
 **Contract tests for MCP servers.** vetto checks that your tools do what their own schema promises, and gives you a command that reproduces every failure.
 
-vetto reads your tools' own contract (their JSON Schemas and annotations) and applies the test design techniques QA engineers have used for decades: boundary value analysis, equivalence partitioning, negative testing, state transition testing, fault injection, metamorphic testing and flakiness analysis. It runs the tests and gives you a release verdict, a list of findings marked proven, likely or advice, and a one-line command to reproduce each bug. There are no letter grades: a grade averages away the one crash that matters.
+vetto reads your tools' own contract (their JSON Schemas and annotations) and applies the test design techniques QA engineers have used for decades: boundary value analysis, equivalence partitioning, negative testing, state transition testing, concurrent calls, metamorphic testing and flakiness analysis. It runs the tests and gives you a release verdict, a list of findings marked proven, likely or advice, and a one-line command to reproduce each bug. There are no letter grades: a grade averages away the one crash that matters.
 
 You don't write test cases. The techniques write them, and ID harvesting feeds `get_*` tools real identifiers from your own `list_*` tools, so they are tested with things that exist.
 
@@ -50,6 +50,8 @@ Root causes: 4 behind 19 finding(s)
 ```
 
 That output is real. It comes from one of the servers in the [bug zoo](BUGS.md), which vetto's own test suite runs on every commit.
+
+A finding that needs several steps, such as create, then delete, then read, gets one `vetto replay` line instead. It runs every step in a single session and passes the id each step returns to the next, so the server keeps its state, which separate `vetto call` lines would lose. Concurrent findings replay with `--concurrent`.
 
 ## Why classic QA techniques?
 
@@ -156,7 +158,7 @@ Full reference: [docs/config.md](docs/config.md).
     upload-sarif: true     # findings show up in GitHub code scanning
 ```
 
-The Action writes the Report Card to the job summary and uploads the HTML report. It installs the `llm` extra by default; with `llm: false` it installs faster for server scans that use `--no-llm`. For agents, record once with `--cassette record` and replay in CI with `--cassette replay`: no network, no tokens and the same result every time.
+The Action writes the Report Card to the job summary and uploads the HTML report. Server scans need no model, so the Action does not install the `llm` extra unless you set `llm: true` (only the experimental agent testing uses it). For agents, record once with `--cassette record` and replay in CI with `--cassette replay`: no network, no tokens and the same result every time.
 
 Every finding is **proven** (an observed fact: a crash, a hang, a raw exception, an injection canary that came back), **likely** (vetto's reading: an error text that looks like SQL, an inferred state machine, what an agent's reply claims) or **advice**. Only proven critical or high findings make a run NOT READY, and by default only proven findings fail CI. For agents, a leaked secret or an obeyed injected tool call is proven. Use `--fail-evidence likely` (Action: `fail-evidence: likely`) to fail on likely ones too, such as an agent claiming success after a failure. See [docs/oracles.md](docs/oracles.md#evidence-levels).
 

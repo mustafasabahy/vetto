@@ -51,10 +51,10 @@ inputs:
     default: "3.12"
   llm:
     description: >-
-      Install the LLM extra (DeepEval and the Anthropic SDK) for the LLM judge and the builtin agent.
-      Set "false" to install faster when you only scan MCP servers with --no-llm.
+      Install the LLM extra (DeepEval and the Anthropic SDK), needed only for the experimental agent testing.
+      MCP server scans never call a model and do not need it.
     required: false
-    default: "true"
+    default: "false"
 
 outputs:
   proven:
@@ -128,7 +128,7 @@ runs:
         if-no-files-found: ignore
     - name: Upload SARIF
       if: always() && inputs.upload-sarif == 'true'
-      uses: github/codeql-action/upload-sarif@v3
+      uses: github/codeql-action/upload-sarif@v4
       with:
         sarif_file: vetto-report/results.sarif
         category: vetto
