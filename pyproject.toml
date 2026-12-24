@@ -1,14 +1,14 @@
 [project]
 name = "vetto"
 version = "0.1.0"
-description = "Contract tests for MCP servers: boundary values, equivalence classes, state transitions and concurrent calls derived from your tools' own JSON Schemas, with a repro for every finding."
+description = "Contract tests for MCP servers, generated from your tools' own JSON Schemas. A finding is a fact (crash, hang, protocol or outputSchema break, executed payload), with a repro."
 readme = "README.md"
 license = "Apache-2.0"
 authors = [
     { name = "Mustafa Youssef", email = "61670926+mustafasabahy@users.noreply.github.com" }
 ]
 requires-python = ">=3.12"
-keywords = ["qa", "testing", "mcp", "ai-agents", "llm", "istqb", "boundary-value-analysis", "contract-testing"]
+keywords = ["qa", "testing", "mcp", "model-context-protocol", "fuzzing", "boundary-value-analysis", "contract-testing"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
@@ -18,8 +18,6 @@ classifiers = [
 ]
 dependencies = [
     "httpx>=0.28",
-    "jinja2>=3.1",
-    "jsonpath-ng>=1.7",
     "jsonschema[format-nongpl]>=4.23",
     "mcp>=2.3,<3",
     "pydantic>=2.10,<3",
@@ -29,12 +27,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The LLM judge (DeepEval G-Eval with Claude), the builtin agent harness and LLM-written agent requests.
-# Everything else, including every deterministic oracle and the whole MCP server scan, works without it.
-llm = [
-    "anthropic>=2.16,<3",
-    "deepeval>=4.3,<5",
-]
 # Optional: Hypothesis finds a valid string for regex patterns that vetto's own generator cannot build.
 gen = [
     "hypothesis>=6.100",
@@ -52,20 +44,17 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    "anthropic>=2.16,<3",
-    "deepeval>=4.3,<5",
     "hypothesis>=6.100",
     "mypy>=1.13",
     "pytest>=8",
     "pytest-asyncio>=0.24",
     "pytest-cov>=7.1.0",
+    "pytest-xdist>=3.9.0",
     "ruff>=0.8",
 ]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-# DeepEval registers a pytest plugin that would print its own banner in vetto's test run
-addopts = "-p no:deepeval"
 testpaths = ["tests"]
 asyncio_default_fixture_loop_scope = "function"
 

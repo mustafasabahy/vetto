@@ -8,7 +8,6 @@ import shlex
 import time
 from typing import Any
 
-from vetto.cassette import Cassette
 from vetto.config import MCPTargetConfig
 from vetto.core.models import (
     Observation,
@@ -50,20 +49,14 @@ def extract_capture(rec: ToolCallRecord) -> Any:
 class MCPServerTarget(Target):
     kind = TargetKind.MCP_SERVER
 
-    def __init__(self, cfg: MCPTargetConfig, timeout: float = 20.0, cassette: Cassette | None = None) -> None:
+    def __init__(self, cfg: MCPTargetConfig, timeout: float = 20.0) -> None:
         self.cfg = cfg
         self.conn = MCPConnection(cfg, timeout=timeout)
-        self.cassette = cassette
         self._tools: list[ToolSpec] = []
 
     async def start(self) -> None:
-        if self.cassette and self.cassette.replaying_tools and self.cassette.has_tools():
-            self._tools = self.cassette.tools()
-            return
         await self.conn.connect()
         self._tools = await self.conn.list_tools()
-        if self.cassette and self.cassette.recording:
-            self.cassette.save_tools(self._tools)
 
     async def stop(self) -> None:
         await self.conn.close()
@@ -76,10 +69,6 @@ class MCPServerTarget(Target):
 
     async def call(self, tool: str, args: dict[str, Any]) -> tuple[ToolCallRecord, bool]:
         """Returns (record, server_alive_after)."""
-        if self.cassette and self.cassette.replaying_tools:
-            hit = self.cassette.get_tool(tool, args)
-            if hit is not None:
-                return hit, True
         rec, _raw = await self.conn.call(tool, args)
         self._check_output_schema(tool, rec)
         alive = True
@@ -91,8 +80,6 @@ class MCPServerTarget(Target):
                     rec.result_text = (rec.result_text + "\n[server stderr]\n" + tail).strip()
                 await self.conn.reconnect()
                 await self.conn.list_tools()
-        if self.cassette and self.cassette.recording:
-            self.cassette.put_tool(tool, args, rec)
         return rec, alive
 
     def _check_output_schema(self, tool: str, rec: ToolCallRecord) -> None:

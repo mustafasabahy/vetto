@@ -16,9 +16,9 @@ Rules this script enforces (see docs/responsible-disclosure.md):
   servers before running them on your machine, ideally in a container.
 
 Output: results.json (one record per server), results.csv (one row per server and technique),
-and <name>/run.json + <name>/report.html per server for verification.
+and <name>/run.json + <name>/summary.md per server for verification.
 
-Per-server options: env, allow, deny, timeout, repeats, max_cases, examples (real inputs per tool), and
+Per-server options: env, allow, deny, timeout, max_cases, examples (real inputs per tool), and
 security: false for servers that call a third-party service (no attack payloads are sent there).
 """
 
@@ -54,16 +54,13 @@ async def scan_one(entry: dict, out: Path, timeout: float) -> dict:
     cfg.safety.tool_denylist = list(entry.get("deny", []))
     # servers backed by a third-party service get no attack payloads: we only test systems we may test
     cfg.safety.allow_security_payloads = entry.get("security", True)
-    cfg.judge.enabled = False
-    cfg.generation.use_llm = False
     network = entry.get("security") is False  # backed by a public API: be gentle, allow slow answers
     cfg.runs.timeout_seconds = entry.get("timeout", max(timeout, 30) if network else timeout)
     cfg.runs.concurrency_stress = entry.get("concurrency_stress", not network)
-    cfg.runs.flakiness_repeats = entry.get("repeats", 3)
     cfg.runs.max_cases_per_tool = entry.get("max_cases", 60)
     cfg.examples = entry.get("examples", {})
     cfg.report.output_dir = str(out / entry["name"])
-    cfg.report.formats = ["html", "json"]
+    cfg.report.formats = ["json", "markdown"]
     record = {"name": entry["name"], "group": entry.get("group"), "version": entry.get("version"),
               "vetto": __version__, "security_payloads": cfg.safety.allow_security_payloads}
     try:

@@ -67,7 +67,7 @@ Subclass `vetto.core.oracle.Oracle`, decorate with `@register`, return `self.ok(
 
 ## Adding to the bug zoo
 
-Every new detection needs a planted bug in `fixtures/`, a row in `BUGS.md` and an assertion in `tests/test_zoo_*.py`. Every new technique must also keep `clean_server` and `good_agent` at zero findings.
+Every new detection needs a planted bug in `fixtures/`, a row in `BUGS.md` and an assertion in `tests/test_zoo_*.py`. Every new technique must also keep `clean_server` and `sneaky_correct` at zero findings.
 
 ## Style
 

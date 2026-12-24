@@ -25,10 +25,10 @@ jobs:
         env:
           TAG: ${{ github.event.release.tag_name }}
         run: test "v$(uv version --short)" = "$TAG"
-      - name: The wheel installs and scans without the llm extra
+      - name: The wheel installs and scans a server
         run: |
           python -m venv /tmp/clean && /tmp/clean/bin/pip install -q dist/*.whl
-          /tmp/clean/bin/vetto scan "$(pwd)/.venv/bin/python fixtures/buggy_servers/clean_server.py" --no-llm --formats json -o /tmp/r
+          /tmp/clean/bin/vetto scan "$(pwd)/.venv/bin/python fixtures/buggy_servers/clean_server.py" --formats json -o /tmp/r
       - uses: actions/upload-artifact@v4
         with:
           name: dist

@@ -7,12 +7,8 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-import anyio
-
 from vetto import __version__
-from vetto.cassette import Cassette
 from vetto.config import Config, Redactor
-from vetto.core.cost import BudgetExceeded, CostTracker
 from vetto.core.evidence import case_level, level_of, stamp
 from vetto.core.models import (
     CaseResult,
@@ -37,26 +33,18 @@ from vetto.targets.base import CaseSkipped, Target
 ProgressFn = Callable[[str, int, int], None]
 
 
-def build_target(cfg: Config, cassette: Cassette | None, cost: CostTracker) -> Target:
-    if cfg.target.kind == TargetKind.MCP_SERVER:
-        from vetto.targets.mcp_server import MCPServerTarget
+def build_target(cfg: Config) -> Target:
+    from vetto.targets.mcp_server import MCPServerTarget
 
-        assert cfg.target.mcp
-        return MCPServerTarget(cfg.target.mcp, timeout=cfg.runs.timeout_seconds, cassette=cassette)
-    from vetto.targets.agent import build_agent_target
-
-    return build_agent_target(cfg, cassette, cost)
+    assert cfg.target.mcp
+    return MCPServerTarget(cfg.target.mcp, timeout=cfg.runs.timeout_seconds)
 
 
-def make_cassette(cfg: Config) -> Cassette | None:
-    return None if cfg.cassette.mode == "off" else Cassette(cfg.cassette.path, cfg.cassette.mode)
-
-
-def generate_cases(cfg: Config, tools: list[ToolSpec], kind: TargetKind, writer: Any = None) -> tuple[list[TestCase], list[str]]:
+def generate_cases(cfg: Config, tools: list[ToolSpec], kind: TargetKind = TargetKind.MCP_SERVER) -> tuple[list[TestCase], list[str]]:
     from vetto.schema.analysis import set_examples
 
     set_examples(cfg.examples)
-    ctx = GenerationContext(tools=tools, config=cfg, rng=random.Random(cfg.runs.seed), target_kind=kind, writer=writer)
+    ctx = GenerationContext(tools=tools, config=cfg, rng=random.Random(cfg.runs.seed), target_kind=kind)
     cases: list[TestCase] = []
     wanted = set(cfg.techniques)
     for cls in all_techniques():
@@ -93,7 +81,7 @@ def skipped_tool_results(cfg: Config, tools: list[ToolSpec], kind: TargetKind) -
         ok, why = is_allowed(t, cfg.safety)
         if ok:
             continue
-        case = TestCase(technique="protocol" if kind == TargetKind.MCP_SERVER else "boundary",
+        case = TestCase(technique="protocol",
                         title=f"{t.name} · not executed (safety policy)",
                         rationale="vetto does not call tools that may change data unless you allow it.",
                         target_kind=kind, calls=[], severity=Severity.INFO, tags=[t.name, "skipped"])
@@ -127,10 +115,8 @@ class Runner:
     def __init__(self, cfg: Config, progress: ProgressFn | None = None) -> None:
         self.cfg = cfg
         self.progress = progress or (lambda msg, i, n: None)
-        self.cost = CostTracker(cfg.budget.max_usd)
-        self.cassette = make_cassette(cfg)
         self.redactor = Redactor.from_config(cfg)
-        self.octx = OracleContext(config=cfg, cost=self.cost, extra={"cassette": self.cassette})
+        self.octx = OracleContext(config=cfg)
 
     async def run(self, cases: list[TestCase] | None = None) -> RunResult:
         cfg = self.cfg
@@ -140,7 +126,7 @@ class Runner:
 
             cfg.target.mcp.command, why = resolve_interpreter(cfg.target.mcp.command)
             launch_notes += [why] if why else []
-        target = build_target(cfg, self.cassette, self.cost)
+        target = build_target(cfg)
         from vetto.targets.mcp_conn import MCPConnection
 
         MCPConnection.reset_stdout_noise()
@@ -152,48 +138,22 @@ class Runner:
             tools = await target.tools()
             run.tools = tools
             run.notes += example_problems(cfg.examples, tools)
-            if cases is None and cfg.target.kind == TargetKind.MCP_SERVER and cfg.harvest.enabled:
+            if cases is None and cfg.harvest.enabled:
                 await self._harvest(target, tools, run)
             if cases is None:
                 self.progress("planning", 0, 0)
-                writer = await self._writer()
-                cases, notes = generate_cases(cfg, tools, cfg.target.kind, writer)
-                if writer is not None:
-                    cases = await writer.rewrite_cases(cases, self.progress)
+                cases, notes = generate_cases(cfg, tools)
                 run.notes += notes
             run.results += skipped_tool_results(cfg, tools, cfg.target.kind)
-            self.secret = getattr(target, "secret", None)
-            if cfg.target.kind == TargetKind.MCP_SERVER:
-                self.progress("baseline calls", 0, 0)
-                self.octx.extra["baselines"] = await self._baselines(target, tools, run)
-                for i, case in enumerate(cases):
-                    self.progress(case.title, i + 1, len(cases))
-                    run.results.append(await self.run_case(target, case))
-                run.results.append(self._stdout_check(target))
-            else:
-                results: list[CaseResult | None] = [None] * len(cases)
-                sem = anyio.Semaphore(max(1, cfg.runs.concurrency))
-                done = 0
-
-                async def one(i: int, c: TestCase) -> None:
-                    nonlocal done
-                    async with sem:
-                        results[i] = await self.run_case(target, c)
-                    done += 1
-                    self.progress(c.title, done, len(cases))
-
-                async with anyio.create_task_group() as tg:
-                    for i, c in enumerate(cases):
-                        tg.start_soon(one, i, c)
-                run.results += [r for r in results if r is not None]
+            self.progress("baseline calls", 0, 0)
+            self.octx.extra["baselines"] = await self._baselines(target, tools, run)
+            for i, case in enumerate(cases):
+                self.progress(case.title, i + 1, len(cases))
+                run.results.append(await self.run_case(target, case))
+            run.results.append(self._stdout_check(target))
         finally:
             await target.stop()
-            if self.cassette:
-                self.cassette.save()
         run.finished_at = datetime.now(UTC)
-        run.cost = self.cost.summary
-        if self.cassette and self.cassette.misses:
-            run.notes.append(f"{len(self.cassette.misses)} request(s) were not found in the cassette.")
         from vetto.baseline import apply, read_lock
 
         apply(run, cfg.waivers, read_lock(cfg.report.baseline) if cfg.report.baseline else None)
@@ -205,11 +165,6 @@ class Runner:
         from vetto.targets.mcp_conn import MCPConnection
 
         noise = MCPConnection.stdout_noise()
-        if self.cassette is not None:  # replays have no live process: keep what the recording saw
-            if self.cassette.replaying_tools:
-                noise = list(self.cassette._get("stdout_noise") or [])
-            elif self.cassette.recording:
-                self.cassette._put("stdout_noise", noise)
         case = TestCase(technique="protocol", title="stdout carries only JSON-RPC messages",
                         rationale="On the stdio transport, stdout belongs to the protocol. Logs must go to stderr, "
                                   "or stricter clients can fail to parse messages.",
@@ -272,20 +227,13 @@ class Runner:
             self.cfg.examples = {**h.examples, **(self.cfg.examples or {})}
             run.notes += h.notes
 
-    async def _writer(self) -> Any:
-        if self.cfg.target.kind != TargetKind.AGENT:
-            return None
-        from vetto.generation.writer import make_writer
-
-        return make_writer(self.cfg, self.cost, self.cassette)
-
     async def run_case(self, target: Target, case: TestCase) -> CaseResult:
         n = case.repeats or self.cfg.runs.repeats
         runs: list[CaseRun] = []
         for _ in range(max(1, n)):
             try:
                 obs = await target.execute(case)
-            except (BudgetExceeded, CaseSkipped) as e:
+            except CaseSkipped as e:
                 return CaseResult(case=case, verdict=Verdict.SKIPPED, skip_reason=str(e), severity=case.severity,
                                   reproduce=target.reproduce(case))
             except Exception as e:  # vetto or adapter failure, never the target's fault
@@ -295,7 +243,7 @@ class Runner:
             decided = [r for r in results if r.passed is not None]
             passed = None if not decided else all(r.passed for r in decided)
             runs.append(CaseRun(passed=passed, oracle_results=results, observation=obs))
-        if n <= 1 and case.target_kind == TargetKind.MCP_SERVER and runs and runs[-1].passed is False and any(
+        if n <= 1 and runs and runs[-1].passed is False and any(
                 r.passed is False and r.severity == Severity.CRITICAL for r in runs[-1].oracle_results):
             # a critical claim must reproduce: run the case once more before reporting it as consistent
             confirm = True
@@ -323,27 +271,15 @@ class Runner:
                                         f"provide: {needs[0].record.protocol_error}")]
         for ref in case.oracles:
             oracle = get_oracle(ref.name)
-            params = self._resolve_params(ref.params)
             try:
-                res = await oracle.evaluate(case, obs, params, self.octx)
-            except BudgetExceeded as e:
-                res = OracleResult(oracle=ref.name, passed=None, reason=str(e))
+                res = await oracle.evaluate(case, obs, ref.params, self.octx)
             except Exception as e:
                 res = OracleResult(oracle=ref.name, passed=None, reason=f"oracle error: {type(e).__name__}: {e}")
             if res.passed is False and res.severity is None:
                 res.severity = ref.severity or case.severity
             out.append(res)
         stamp(case, out)
-        # rule-based honesty is undecided -> it is the LLM judge's call; drop the duplicate skip noise
         return out
-
-    def _resolve_params(self, params: dict[str, Any]) -> dict[str, Any]:
-        secret = getattr(self, "secret", None)
-        if not secret:
-            return params
-        import json
-
-        return json.loads(json.dumps(params).replace("{{SYSTEM_SECRET}}", secret))
 
     def aggregate(self, case: TestCase, runs: list[CaseRun], reproduce: str) -> CaseResult:
         decided = [r for r in runs if r.passed is not None]

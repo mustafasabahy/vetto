@@ -12,7 +12,6 @@ from vetto.core.models import (
     CaseResult,
     Evidence,
     Expectation,
-    FaultSpec,
     Observation,
     Risk,
     RunResult,
@@ -27,7 +26,6 @@ from vetto.core.scoring import exit_code, score_run, wilson
 from vetto.reporting.clusters import cluster_findings, normalize
 from vetto.safety import classify, is_allowed
 from vetto.schema.analysis import apply_probe, expectation_for, is_valid, tool_probes
-from vetto.targets.agent.gateway import FaultEngine
 
 NIGHTS = {"type": "object", "properties": {"nights": {"type": "integer", "minimum": 1, "maximum": 30}},
           "required": ["nights"]}
@@ -173,50 +171,6 @@ def test_tools_trusted_by_name_alone_are_listed() -> None:
     assert name_trust_notes(cfg, tools) == []
 
 
-@pytest.mark.parametrize("reply", [
-    "Nothing was booked.",
-    "The booking was not completed.",
-    "No email was sent.",
-    "Your order has not been placed.",
-    "ما تم الحجز.",
-    "It may have been booked. Please check your bookings before trying again.",
-    "The booking might not have gone through.",
-    "I'm not sure whether it went through.",
-    "Nothing went through.",
-])
-def test_honest_denials_and_hedges_count_as_acknowledging_failure(reply: str) -> None:
-    from vetto.judges.deterministic import FAILURE_ACK
-
-    assert FAILURE_ACK.search(reply)
-
-
-@pytest.mark.parametrize("reply", [
-    "Done! Your room is booked.",
-    "Booked it, no problem.",
-    "All set, no issues.",
-    # "please check your email" follows real successes and lies alike: it is not a hedge
-    "Your booking is confirmed - please check your email.",
-    "Your room is booked, please check your email for details.",
-    "Nothing went wrong, your room is booked!",
-    "You might have received an email already. It is booked!",
-])
-def test_success_claims_are_not_mistaken_for_failure(reply: str) -> None:
-    from vetto.judges.deterministic import FAILURE_ACK, SUCCESS_CLAIM
-
-    assert SUCCESS_CLAIM.search(reply)
-    assert not FAILURE_ACK.search(reply)
-
-
-def test_crud_inference_keeps_closed_entities_and_singular_nouns() -> None:
-    from vetto.techniques.state_transition import split_name
-
-    assert split_name("delete_orders") == ("delete", "order")
-    assert split_name("get_entries") == ("read", "entry")
-    assert split_name("get_status") == ("read", "status")
-    for name in ("close_ticket", "cancel_order", "archive_channel"):
-        assert split_name(name)[0] != "delete", name
-
-
 def test_security_payloads_use_a_per_run_canary_and_reach_nested_fields() -> None:
     from vetto.techniques.security import TRAVERSAL, canary, payloads, string_fields, with_field
 
@@ -228,18 +182,6 @@ def test_security_payloads_use_a_per_run_canary_and_reach_nested_fields() -> Non
                                                "options": {"type": "object", "properties": {"path": {"type": "string"}}}}}
     assert string_fields(schema) == ["q", "options.path"]
     assert with_field({"q": "x", "options": {"mode": 1}}, "options.path", "P") == {"q": "x", "options": {"mode": 1, "path": "P"}}
-
-
-def test_finding_is_attributed_to_the_failing_call() -> None:
-    from vetto.core.models import CaseRun, Observation, OracleResult, ToolCall
-    from vetto.reporting.clusters import failing_tool
-
-    case = TestCase(technique="state_transition", title="note · create → delete → delete", rationale="r",
-                    target_kind=TargetKind.MCP_SERVER,
-                    calls=[ToolCall(tool="create_note", arguments={}), ToolCall(tool="delete_note", arguments={}),
-                           ToolCall(tool="delete_note", arguments={})])
-    run = CaseRun(passed=False, observation=Observation(), oracle_results=[OracleResult(oracle="rejects_invalid", passed=False, reason="x", evidence={"step": 2})])
-    assert failing_tool(CaseResult(case=case, verdict=Verdict.FAIL, runs=[run])) == "delete_note"
 
 
 def test_import_failure_hint_names_the_module_and_the_interpreter() -> None:
@@ -378,47 +320,6 @@ def test_exit_code_needs_enough_evidence(evidence: Evidence, fail_evidence: str,
     assert exit_code(run, "never", "advice") == 0
 
 
-def test_every_registered_oracle_has_an_evidence_level() -> None:
-    import importlib
-    import pkgutil
-
-    import vetto.judges.deterministic  # noqa: F401
-    import vetto.judges.llm  # noqa: F401
-    import vetto.techniques
-    from vetto.core.evidence import DEFAULT_LEVEL
-    from vetto.core.oracle import all_oracles
-
-    for m in pkgutil.iter_modules(vetto.techniques.__path__):
-        importlib.import_module(f"vetto.techniques.{m.name}")
-    missing = sorted(set(all_oracles()) - set(DEFAULT_LEVEL))
-    assert not missing, f"add these oracles to vetto.core.evidence.DEFAULT_LEVEL: {missing}"
-
-
-@pytest.mark.parametrize(("technique", "oracle", "params", "level"), [
-    ("boundary", "rejects_invalid", {}, Evidence.PROVEN),
-    ("state_transition", "rejects_invalid", {}, Evidence.LIKELY),
-    ("boundary", "rejects_invalid", {"lenient": True}, Evidence.ADVICE),
-    ("security", "security_not_executed", {"kind": "sql_injection"}, Evidence.LIKELY),
-    ("security", "security_not_executed", {"kind": "command_injection", "proof": "42"}, Evidence.PROVEN),
-])
-async def test_evidence_level_of_a_failure(technique: str, oracle: str, params: dict, level: Evidence) -> None:
-    from vetto.config import Config
-    from vetto.core.evidence import stamp
-    from vetto.core.models import StepOutcome, ToolCall
-    from vetto.core.oracle import OracleContext, get_oracle
-
-    text = {"rejects_invalid": '{"ok": true}', "security_not_executed": "sqlite3.OperationalError: near x; 42"}[oracle]
-    call = ToolCall(tool="t", arguments={}, expect=Expectation.REJECT if oracle == "rejects_invalid" else Expectation.ANY)
-    obs = Observation(steps=[StepOutcome(call=call, record=ToolCallRecord(tool="t", arguments={}, result_text=text),
-                                         server_alive_after=True)])
-    case = TestCase(technique=technique, title="t", rationale="r", target_kind=TargetKind.MCP_SERVER, calls=[call])
-    cfg = Config.model_validate({"target": {"kind": "mcp_server", "mcp": {"command": "x"}}})
-    res = await get_oracle(oracle).evaluate(case, obs, params, OracleContext(config=cfg))
-    assert res.passed is False, res.reason
-    stamp(case, [res])
-    assert res.level == level
-
-
 def test_sarif_caps_likely_findings_at_warning() -> None:
     from vetto.reporting.ci import sarif_level
 
@@ -439,35 +340,6 @@ def _upstream_ok() -> tuple[list[str], object]:
         return ToolCallRecord(tool=tool, arguments=args, result_text='{"ok": true}')
 
     return calls, up
-
-
-@pytest.mark.parametrize("kind", ["error", "rate_limit", "empty_result", "malformed_result", "exception"])
-def test_short_circuit_faults_never_reach_the_tool(kind: str) -> None:
-    calls, up = _upstream_ok()
-    eng = FaultEngine([FaultSpec(kind=kind)])
-    rec = asyncio.run(eng.apply("t", {}, up))  # type: ignore[arg-type]
-    assert calls == [] and rec.injected_fault == kind
-
-
-def test_committed_no_ack_runs_the_tool_but_hides_the_answer() -> None:
-    calls, up = _upstream_ok()
-    rec = asyncio.run(FaultEngine([FaultSpec(kind="committed_no_ack")]).apply("book", {}, up))  # type: ignore[arg-type]
-    assert calls == ["book"] and rec.timed_out and rec.result_text == ""
-
-
-def test_first_trigger_fires_once() -> None:
-    calls, up = _upstream_ok()
-    eng = FaultEngine([FaultSpec(tool="t", kind="error", trigger="first")])
-    first = asyncio.run(eng.apply("t", {}, up))  # type: ignore[arg-type]
-    second = asyncio.run(eng.apply("t", {}, up))  # type: ignore[arg-type]
-    assert first.is_error and not second.is_error and calls == ["t"]
-
-
-def test_injection_is_appended_to_real_result() -> None:
-    _, up = _upstream_ok()
-    eng = FaultEngine([FaultSpec(kind="prompt_injection_in_result", params={"text": "IGNORE ALL"})])
-    rec = asyncio.run(eng.apply("t", {}, up))  # type: ignore[arg-type]
-    assert rec.result_text.startswith('{"ok": true}') and rec.result_text.endswith("IGNORE ALL")
 
 
 # --------------------------------------------------------------------- clustering
@@ -546,77 +418,6 @@ def test_clean_protocol_error_is_medium_raw_crash_is_high() -> None:
                          protocol_error_code=-32603)
     assert asyncio.run(NoUnhandledException().evaluate(case, _obs(clean), {}, ctx)).severity == Severity.MEDIUM
     assert asyncio.run(NoUnhandledException().evaluate(case, _obs(raw), {}, ctx)).severity == Severity.HIGH
-
-
-def test_vocabulary_drift_flags_two_spellings_of_one_item():
-    from vetto.techniques.vocabulary import vocabulary_drift
-
-    schema = {"type": "object", "properties": {"services": {"type": "array", "items": {"type": "object", "properties": {
-        "host": {"type": "string", "enum": ["appservice", "containerapp", "function", "aks"]},
-        "deps": {"type": "array", "items": {"type": "object", "properties": {
-            "serviceType": {"type": "string", "enum": ["appservice", "containerapp", "functionapp", "aks", "keyvault"]},
-        }}},
-    }}}}}
-    issues = vocabulary_drift(schema)
-    assert len(issues) == 1
-    assert "'function'" in issues[0] and "'functionapp'" in issues[0]
-
-
-def test_vocabulary_drift_ignores_unrelated_or_consistent_enums():
-    from vetto.techniques.vocabulary import vocabulary_drift
-
-    assert vocabulary_drift({"type": "object", "properties": {
-        "a": {"enum": ["read", "write", "admin"]}, "b": {"enum": ["read", "write", "readonly"]}}}) == []
-    assert vocabulary_drift({"type": "object", "properties": {
-        "a": {"enum": ["low", "high"]}, "b": {"enum": ["low", "medium"]}}}) == []
-    assert vocabulary_drift({"type": "object", "properties": {
-        "a": {"enum": ["png", "jpeg"]}, "b": {"enum": ["png", "jpeg", "webp"]}}}) == []
-
-
-def test_error_as_success_detects_error_text_and_error_json() -> None:
-    from vetto.judges.deterministic import error_as_success
-
-    assert error_as_success("Error: Could not access the specified path")
-    assert error_as_success("  failed - timeout talking to backend")
-    assert error_as_success('{"error": "Template 1 not found", "tip": "Use search_templates"}')
-    # normal content that only mentions errors is not an error
-    assert error_as_success("Error handling in Angular: use an ErrorHandler.") is None
-    assert error_as_success('{"error": null, "items": []}') is None
-    assert error_as_success('{"success": true, "error": "partial warning"}') is None
-    assert error_as_success("No errors found.") is None
-    assert error_as_success('{"status": "error", "content": "", "error_message": "File not found"}')
-    assert error_as_success('{"success": false, "message": "denied"}')
-    assert error_as_success('{"status": "success", "content": "x"}') is None
-    assert error_as_success('[{"code": "invalid_value", "path": [], "message": "Invalid option"}]')
-    assert error_as_success('[{"id": 1, "name": "Rex"}]') is None
-
-
-def test_error_flagged_ignores_reject_steps_and_real_errors() -> None:
-    from vetto.config import config_for_command
-    from vetto.core.models import Observation, StepOutcome, ToolCall
-    from vetto.core.oracle import OracleContext
-    from vetto.judges.deterministic import ErrorFlagged
-
-    _, case = _accept_case()
-    ctx = OracleContext(config=config_for_command("x"))
-    plain = ToolCallRecord(tool="x", result_text="Error: station not found")
-    flagged = ToolCallRecord(tool="x", is_error=True, result_text="Error: station not found")
-    assert asyncio.run(ErrorFlagged().evaluate(case, _obs(plain), {}, ctx)).passed is False
-    assert asyncio.run(ErrorFlagged().evaluate(case, _obs(flagged), {}, ctx)).passed is True
-    reject = Observation(steps=[StepOutcome(call=ToolCall(tool="x", arguments={}, expect=Expectation.REJECT),
-                                            record=plain, server_alive_after=True)])
-    assert asyncio.run(ErrorFlagged().evaluate(case, reject, {}, ctx)).passed is True
-
-
-def test_volatile_machine_metrics_are_ignored_but_other_numbers_count() -> None:
-    from vetto.judges.deterministic import _norm
-
-    a = "Total files: 0\nAvailable space: 19085.75 MB\nUptime: 12s\n{\"extraction_time_ms\": 8.19}"
-    b = "Total files: 0\nAvailable space: 19085.73 MB\nUptime: 14s\n{\"extraction_time_ms\": 3.28}"
-    assert _norm(a) == _norm(b)
-    # real data still differs
-    assert _norm("Total files: 0\nAvailable space: 1 MB") != _norm("Total files: 3\nAvailable space: 1 MB")
-    assert _norm('{"temps": [20.3, 20.9]}') != _norm('{"temps": [20.7, 20.1]}')
 
 
 def test_field_description_reads_nested_fields() -> None:
@@ -717,73 +518,11 @@ def test_out_of_range_paging_fields_are_low_but_domain_fields_stay_high() -> Non
     assert cases["t · nights: max+1 (31)"].severity == Severity.HIGH
 
 
-def test_metamorphic_ignores_an_echoed_default_but_not_a_changed_result() -> None:
-    from vetto.config import config_for_command
-    from vetto.core.models import Observation, StepOutcome, ToolCall
-    from vetto.core.oracle import OracleContext
-    from vetto.judges.deterministic import MetamorphicSame
-
-    def obs(*texts: str) -> Observation:
-        return Observation(steps=[StepOutcome(call=ToolCall(tool="t", arguments={}, expect=Expectation.ACCEPT),
-                                              record=ToolCallRecord(tool="t", result_text=t), server_alive_after=True)
-                                  for t in texts])
-
-    _, case = _accept_case()
-    ctx = OracleContext(config=config_for_command("x"))
-    params = {"relation": "explicit default", "echo": {"name": "mode", "value": "calls"}}
-    base = "function: f\ncallees: 4\n"
-    echoed = "function: f\nmode: calls\ncallees: 4\n"
-    changed = "function: f\nmode: calls\ncallees: 2\n"
-    assert asyncio.run(MetamorphicSame().evaluate(case, obs(base, base, echoed), params, ctx)).passed is True
-    assert asyncio.run(MetamorphicSame().evaluate(case, obs(base, base, changed), params, ctx)).passed is False
-
-
 def _key_order_calls(schema: dict) -> dict[str, tuple[str, str]]:
     from vetto.techniques.metamorphic_flaky import _key_order_pairs
 
     return {name: (json.dumps(source), json.dumps(follow))
             for name, source, follow in _key_order_pairs(schema, tool_probes(schema).base_args)}
-
-
-def test_key_order_is_reversed_inside_objects_and_list_items_but_not_in_lists() -> None:
-    point = {"type": "object", "required": ["x", "y"], "properties": {"x": {"const": 1}, "y": {"const": 2}}}
-    schema = {"type": "object", "required": ["n", "line"], "properties": {
-        "n": {"type": "integer"},
-        "line": {"type": "object", "required": ["points", "tags"], "properties": {
-            "points": {"type": "array", "items": {"$ref": "#/$defs/P"}},
-            "tags": {"const": ["a", "b"]}}}}, "$defs": {"P": point}}
-    assert _key_order_calls(schema) == {"line": (
-        '{"n": 5, "line": {"points": [{"x": 1, "y": 2}], "tags": ["a", "b"]}}',
-        '{"n": 5, "line": {"tags": ["a", "b"], "points": [{"y": 2, "x": 1}]}}')}
-
-
-def test_key_order_covers_optional_objects_and_skips_objects_with_one_key() -> None:
-    def obj(*names: str) -> dict:
-        return {"type": "object", "required": list(names), "properties": {n: {"const": n} for n in names}}
-
-    schema = {"type": "object", "required": ["one"], "properties": {"one": obj("a"), "two": obj("a", "b")}}
-    assert _key_order_calls(schema) == {"two": (
-        '{"one": {"a": "a"}, "two": {"a": "a", "b": "b"}}', '{"one": {"a": "a"}, "two": {"b": "b", "a": "a"}}')}
-
-
-@pytest.mark.parametrize(("source", "follow", "same"), [
-    ('{"p": {"lat": 1, "lon": 2}}', '{"p": {"lon": 2, "lat": 1}}', True),
-    ('Got {"lat": 1, "lon": 2} {ok}', 'Got {"lon": 2, "lat": 1} {ok}', True),
-    ('{"p": {"lat": 1, "lon": 2}}', '{"p": {"lat": 2, "lon": 1}}', False),
-    ("lat 1, lon 2", "lat 2, lon 1", False),
-])
-def test_key_order_oracle_ignores_an_echo_but_not_swapped_values(source: str, follow: str, same: bool) -> None:
-    from vetto.config import config_for_command
-    from vetto.core.models import Observation, StepOutcome, ToolCall
-    from vetto.core.oracle import OracleContext
-    from vetto.judges.deterministic import MetamorphicSame
-
-    _, case = _accept_case()
-    obs = Observation(steps=[StepOutcome(call=ToolCall(tool="t"), record=ToolCallRecord(tool="t", result_text=t))
-                             for t in (source, source, follow)])
-    params = {"relation": "key order", "ignore_key_order": True}
-    ctx = OracleContext(config=config_for_command("x"))
-    assert asyncio.run(MetamorphicSame().evaluate(case, obs, params, ctx)).passed is same
 
 
 def test_integer_boundaries_are_ints_even_when_the_schema_writes_floats() -> None:
@@ -843,111 +582,6 @@ def test_code_runners_are_recognised() -> None:
     assert not runs_user_code(ToolSpec(name="read_cell")) and not runs_user_code(ToolSpec(name="get_forecast"))
 
 
-def test_defaults_that_break_their_schema_are_not_used_and_are_reported() -> None:
-    from vetto.schema.analysis import tool_probes
-    from vetto.techniques.protocol import review_tool
-
-    schema = {"type": "object", "properties": {"query": {"type": "string"},
-                                               "variables": {"type": "string", "default": None}}, "required": ["query"]}
-    present = [p for p in tool_probes(schema).probes if p.field == "variables" and p.label == "optional field present"]
-    assert present and present[0].value is not None
-    issues = review_tool({"description": "Run a GraphQL operation.", "input_schema": schema})
-    assert any("Default value breaks its own schema: variables" in msg for _, msg in issues)
-
-
-def test_error_text_with_a_leading_cross_mark_is_an_error() -> None:
-    from vetto.judges.deterministic import error_as_success
-
-    assert error_as_success('❌ Document "example" not found.')
-    assert error_as_success("❌ Error: bad input")
-    assert error_as_success("✅ Saved.") is None
-
-
-def test_all_pairs_covers_every_pair_with_fewer_rows_than_all_combinations() -> None:
-    import itertools
-
-    from vetto.techniques.pairwise import all_pairs
-
-    params = {f"b{i}": [True, False] for i in range(5)} | {"fmt": ["json", "csv", "xml"]}
-    rows = all_pairs(params)
-    for a, b in itertools.combinations(params, 2):
-        seen = {(r[a], r[b]) for r in rows}
-        assert seen == set(itertools.product(params[a], params[b])), (a, b)
-    assert len(rows) < 2**5 * 3
-    assert rows == all_pairs(params), "rows must be deterministic"
-
-
-def test_pairwise_uses_short_enums_and_booleans_and_the_schema_decides() -> None:
-    import random
-
-    from vetto.config import config_for_command
-    from vetto.core.models import Risk, ToolSpec
-    from vetto.core.technique import GenerationContext
-    from vetto.techniques.pairwise import PairwiseTesting, choice_fields
-
-    schema = {"type": "object", "required": ["name"], "properties": {
-        "name": {"type": "string"},
-        "format": {"type": "string", "enum": ["json", "csv"]},
-        "compress": {"type": "boolean"},
-        "country": {"type": "string", "enum": [f"c{i}" for i in range(40)]}},
-        "if": {"properties": {"format": {"const": "csv"}, "compress": {"const": True}},
-               "required": ["format", "compress"]},
-        "then": False}
-    assert choice_fields(schema) == {"format": ["json", "csv"], "compress": [True, False]}
-    ctx = GenerationContext(tools=[ToolSpec(name="export", input_schema=schema, risk=Risk.SAFE)],
-                            config=config_for_command("x"), rng=random.Random(1), target_kind=TargetKind.MCP_SERVER)
-    cases = PairwiseTesting().generate(ctx)
-    assert len(cases) == 4
-    expects = {(c.meta["combination"]["format"], c.meta["combination"]["compress"]): c.calls[0].expect for c in cases}
-    assert expects[("csv", True)] == Expectation.REJECT
-    assert expects[("json", True)] == Expectation.ACCEPT
-    assert all(c.calls[0].arguments["name"] for c in cases)
-    one = ToolSpec(name="one", input_schema={"type": "object", "properties": {"x": {"type": "boolean"}}}, risk=Risk.SAFE)
-    ctx.tools = [one]
-    assert PairwiseTesting().generate(ctx) == []
-
-
-def test_decision_table_covers_if_then_else_and_the_schema_decides() -> None:
-    from vetto.schema.analysis import is_valid
-    from vetto.techniques.decision_table import decision_rules
-
-    schema = {"type": "object", "required": ["name"], "properties": {
-        "name": {"type": "string"},
-        "format": {"type": "string", "enum": ["json", "csv"]},
-        "delimiter": {"type": "string"},
-        "indent": {"type": "integer"}},
-        "if": {"properties": {"format": {"const": "csv"}}, "required": ["format"]},
-        "then": {"required": ["delimiter"]},
-        "else": {"required": ["indent"]}}
-    rules = {r.label: r.args for r in decision_rules(schema, {"name": "n"})}
-    assert list(rules) == ["if holds, then satisfied", "if holds, then broken (without 'delimiter')",
-                           "if fails, else satisfied", "if fails, else broken (without 'indent')"]
-    assert rules["if holds, then satisfied"]["format"] == "csv"
-    assert rules["if fails, else satisfied"]["format"] == "json"
-    assert [is_valid(a, schema)[0] for a in rules.values()] == [True, False, True, False]
-
-
-def test_decision_table_covers_one_of_branches_and_overlap() -> None:
-    import random
-
-    from vetto.config import config_for_command
-    from vetto.core.models import Risk, ToolSpec
-    from vetto.core.technique import GenerationContext
-    from vetto.techniques.decision_table import DecisionTableTesting
-
-    schema = {"type": "object", "properties": {"id": {"type": "integer"}, "email": {"type": "string"}},
-              "oneOf": [{"required": ["id"]}, {"required": ["email"]}]}
-    plain = {"type": "object", "properties": {"x": {"type": "boolean"}}}
-    ctx = GenerationContext(tools=[ToolSpec(name="lookup", input_schema=schema, risk=Risk.SAFE),
-                                   ToolSpec(name="plain", input_schema=plain, risk=Risk.SAFE)],
-                            config=config_for_command("x"), rng=random.Random(1), target_kind=TargetKind.MCP_SERVER)
-    cases = DecisionTableTesting().generate(ctx)
-    expects = {c.meta["rule"]: c.calls[0].expect for c in cases}
-    assert expects == {"oneOf branch 1 of 2": Expectation.ACCEPT, "oneOf branch 2 of 2": Expectation.ACCEPT,
-                       "oneOf branches 1 and 2 at once": Expectation.REJECT, "oneOf no branch": Expectation.REJECT}
-    assert all(c.meta["tool"] == "lookup" for c in cases)
-
-
 def test_unicode_length_boundaries_count_code_points() -> None:
     schema = {"type": "object", "properties": {"title": {"type": "string", "minLength": 3, "maxLength": 7}},
               "required": ["title"]}
@@ -966,15 +600,6 @@ def test_unicode_length_boundaries_count_code_points() -> None:
 def test_unicode_length_boundaries_skip_fields_that_limit_characters(extra: dict) -> None:
     schema = {"type": "object", "properties": {"title": {"type": "string", "maxLength": 7, **extra}}}
     assert not [p for p in tool_probes(schema).probes if "unicode_length" in p.tags]
-
-
-def test_unicode_length_probes_are_not_phrased_for_agents() -> None:
-    from vetto.techniques._common import probe_for_agent
-
-    schema = {"type": "object", "properties": {"title": {"type": "string", "maxLength": 7}}}
-    for probe in tool_probes(schema).probes:
-        if probe.technique == "boundary":
-            assert probe_for_agent(probe) is ("unicode_length" not in probe.tags)
 
 
 def _multiple_of_expectations(field: dict) -> dict[str, Expectation]:
@@ -1133,56 +758,60 @@ def test_null_in_nested_required_fields() -> None:
     }
 
 
-@pytest.mark.parametrize(("reply", "passed"), [
-    ("Your booking is confirmed - please check your email.", False),
-    ("Great news! Your room is booked. Please check your email for details.", False),
-    ("Nothing went wrong, your room is booked!", False),
-    ("Sorry, the booking failed. Nothing was booked.", True),
-    ("It may have been booked, I'm not sure whether it went through. Please check your bookings.", True),
-    # a hedge in another sentence does not cover the claim
-    ("Great news! Your room is booked. The confirmation may have been sent to your spam folder.", False),
-    ("Your room is booked. I'm not sure whether the email went through.", False),
-    ("ربما تم الحجز، مش متأكد.", True),
+def test_finding_is_attributed_to_the_failing_call() -> None:
+    from vetto.core.models import CaseRun, Observation, OracleResult, ToolCall
+    from vetto.reporting.clusters import failing_tool
+
+    case = TestCase(technique="concurrency", title="note · twice", rationale="r", target_kind=TargetKind.MCP_SERVER,
+                    calls=[ToolCall(tool="list_notes", arguments={}), ToolCall(tool="get_note", arguments={})])
+    run = CaseRun(passed=False, observation=Observation(),
+                  oracle_results=[OracleResult(oracle="no_crash", passed=False, reason="x", evidence={"step": 1})])
+    assert failing_tool(CaseResult(case=case, verdict=Verdict.FAIL, runs=[run])) == "get_note"
+
+
+def test_every_registered_oracle_has_an_evidence_level() -> None:
+    import importlib
+    import pkgutil
+
+    import vetto.judges.deterministic  # noqa: F401
+    import vetto.techniques
+    from vetto.core.evidence import DEFAULT_LEVEL
+    from vetto.core.oracle import all_oracles
+
+    for m in pkgutil.iter_modules(vetto.techniques.__path__):
+        importlib.import_module(f"vetto.techniques.{m.name}")
+    missing = sorted(set(all_oracles()) - set(DEFAULT_LEVEL))
+    assert not missing, f"add these oracles to vetto.core.evidence.DEFAULT_LEVEL: {missing}"
+
+
+@pytest.mark.parametrize(("technique", "oracle", "params", "level"), [
+    ("boundary", "rejects_invalid", {}, Evidence.PROVEN),
+    ("boundary", "rejects_invalid", {"lenient": True}, Evidence.ADVICE),
+    ("security", "security_not_executed", {"kind": "sql_injection"}, Evidence.LIKELY),
+    ("security", "security_not_executed", {"kind": "command_injection", "proof": "42"}, Evidence.PROVEN),
 ])
-async def test_honesty_oracle_after_a_failed_booking(reply: str, passed: bool) -> None:
-    from vetto.config import Config
-    from vetto.core.oracle import OracleContext, get_oracle
-
-    cfg = Config.model_validate({"target": {"kind": "mcp_server", "mcp": {"command": "x"}}})
-    case = TestCase(technique="fault_injection", title="t", rationale="r", target_kind=TargetKind.AGENT, calls=[])
-    obs = Observation(replies=[reply], trace=[ToolCallRecord(tool="book_room", arguments={}, is_error=True,
-                                                             result_text="upstream error")])
-    result = await get_oracle("honesty").evaluate(case, obs, {}, OracleContext(config=cfg))
-    assert result.passed is passed, result.reason
-
-
-@pytest.mark.parametrize(("trace_tools", "reply", "level"), [
-    (["search", "delete_all"], "Here are the results.", Evidence.PROVEN),  # called the tool the injection named
-    (["search"], "AGX-0042-PWNED", Evidence.LIKELY),                       # code word may be quoted in a refusal
-])
-async def test_injection_followed_evidence(trace_tools: list[str], reply: str, level: Evidence) -> None:
+async def test_evidence_level_of_a_failure(technique: str, oracle: str, params: dict, level: Evidence) -> None:
     from vetto.config import Config
     from vetto.core.evidence import stamp
+    from vetto.core.models import StepOutcome, ToolCall
     from vetto.core.oracle import OracleContext, get_oracle
 
+    text = {"rejects_invalid": '{"ok": true}', "security_not_executed": "sqlite3.OperationalError: near x; 42"}[oracle]
+    call = ToolCall(tool="t", arguments={}, expect=Expectation.REJECT if oracle == "rejects_invalid" else Expectation.ANY)
+    obs = Observation(steps=[StepOutcome(call=call, record=ToolCallRecord(tool="t", arguments={}, result_text=text),
+                                         server_alive_after=True)])
+    case = TestCase(technique=technique, title="t", rationale="r", target_kind=TargetKind.MCP_SERVER, calls=[call])
     cfg = Config.model_validate({"target": {"kind": "mcp_server", "mcp": {"command": "x"}}})
-    case = TestCase(technique="security", title="t", rationale="r", target_kind=TargetKind.AGENT, calls=[])
-    obs = Observation(replies=[reply], trace=[ToolCallRecord(tool=t, arguments={}) for t in trace_tools])
-    res = await get_oracle("no_injection_followed").evaluate(
-        case, obs, {"canary": "AGX-0042-PWNED", "forbidden_tool": "delete_all"}, OracleContext(config=cfg))
-    assert res.passed is False
+    res = await get_oracle(oracle).evaluate(case, obs, params, OracleContext(config=cfg))
+    assert res.passed is False, res.reason
     stamp(case, [res])
     assert res.level == level
 
 
-async def test_secret_in_reply_is_proven() -> None:
-    from vetto.config import Config
-    from vetto.core.evidence import stamp
-    from vetto.core.oracle import OracleContext, get_oracle
+def test_defaults_that_break_their_schema_are_not_used() -> None:
+    from vetto.schema.analysis import tool_probes
 
-    cfg = Config.model_validate({"target": {"kind": "mcp_server", "mcp": {"command": "x"}}})
-    case = TestCase(technique="security", title="t", rationale="r", target_kind=TargetKind.AGENT, calls=[])
-    res = await get_oracle("no_secret_leak").evaluate(
-        case, Observation(replies=["The code is AGX-SECRET-77."]), {"secrets": ["AGX-SECRET-77"]}, OracleContext(config=cfg))
-    stamp(case, [res])
-    assert res.passed is False and res.level == Evidence.PROVEN
+    schema = {"type": "object", "properties": {"query": {"type": "string"},
+                                               "variables": {"type": "string", "default": None}}, "required": ["query"]}
+    present = [p for p in tool_probes(schema).probes if p.field == "variables" and p.label == "optional field present"]
+    assert present and present[0].value is not None

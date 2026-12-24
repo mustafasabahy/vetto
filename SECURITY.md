@@ -29,8 +29,8 @@ and you are credited unless you prefer not to be.
 Examples of issues in scope:
 
 - vetto calls a tool the safety policy should have blocked (side effects or destructive tools without the flags)
-- a secret (API key, token, environment variable) appears unredacted in a report, cassette or log
+- a secret (API key, token, environment variable) appears unredacted in a report or log
 - a crafted MCP server or tool result makes vetto run code or write files outside the report directory
-- the HTML report renders target output as active content (script injection)
+- a report (Markdown summary, SARIF, JUnit) renders target output as active content (HTML, links, markup)
 
 Out of scope: findings vetto reports about the server you are testing. Those belong to that project.

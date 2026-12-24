@@ -2,14 +2,8 @@
 
 from vetto.techniques import (  # noqa: F401
     boundary_equivalence,
-    consistency,
-    decision_table,
-    faults,
+    concurrency,
     hostile_files,
-    metamorphic_flaky,
-    pairwise,
     protocol,
     security,
-    state_transition,
-    vocabulary,
 )

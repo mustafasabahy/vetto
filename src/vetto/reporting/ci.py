@@ -151,7 +151,7 @@ def md(text: Any, limit: int = 200) -> str:
     return _MD_SPECIAL.sub(r"\\\1", s)
 
 
-def markdown_summary(run: RunResult, comparison: Any = None) -> str:
+def markdown_summary(run: RunResult) -> str:
     from vetto.core.scoring import evidence_counts
 
     lines = [f"## vetto: {run.verdict}", ""]
@@ -182,8 +182,4 @@ def markdown_summary(run: RunResult, comparison: Any = None) -> str:
             level = f" {f.evidence.value}" if f.evidence else ""
             fp = f" `{f.fingerprint}`" if f.fingerprint else ""
             lines.append(f"- **[{f.severity.value}{level}]**{fp} {md(f.case.title, 120)}: {md(f.actual, 200)}")
-    if comparison is not None:
-        lines += ["", "### Compared with previous run", "",
-                  f"- New failures: {len(comparison.new_failures)}", f"- Fixed: {len(comparison.fixed)}",
-                  f"- Verdict: {comparison.old_verdict} → {comparison.new_verdict}"]
     return "\n".join(lines) + "\n"

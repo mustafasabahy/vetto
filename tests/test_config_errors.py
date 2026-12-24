@@ -86,7 +86,7 @@ def test_input_values_are_not_echoed(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
 def test_cli_prints_config_error_and_exits_with_config_code(tmp_path: Path) -> None:
     path = _write(tmp_path, VALID + "runs:\n  repeets: 3\n")
-    result = CliRunner().invoke(app, ["estimate", "--config", str(path)])
+    result = CliRunner().invoke(app, ["scan", "--config", str(path)])
     out = ANSI.sub("", result.output)
     assert result.exit_code == EXIT_CONFIG
     assert "Config error:" in out

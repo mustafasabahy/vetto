@@ -1,4 +1,4 @@
-"""vetto: classic QA test design techniques for MCP servers and AI agents."""
+"""vetto: contract tests for MCP servers, generated from each tool's own JSON Schema."""
 
 from importlib.metadata import PackageNotFoundError, version
 

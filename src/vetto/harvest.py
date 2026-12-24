@@ -22,7 +22,6 @@ from typing import Any
 from vetto.core.models import Risk, ToolCallRecord, ToolSpec
 from vetto.safety import is_allowed, words
 from vetto.schema.analysis import is_valid, resolve, tool_probes, types_of
-from vetto.techniques.state_transition import singular
 
 CallFn = Callable[[str, dict[str, Any]], Awaitable[tuple[ToolCallRecord, bool]]]
 
@@ -44,6 +43,15 @@ class Harvest:
         bucket = self.values.setdefault(key, [])
         if len(bucket) < _MAX_VALUES_PER_KEY and all(v != value for v, _ in bucket):
             bucket.append((value, noun))
+
+
+def singular(word: str) -> str:
+    """'orders' -> 'order', 'entries' -> 'entry'; 'status', 'address', 'analysis' stay as they are."""
+    if word.endswith("ies") and len(word) > 4:
+        return word[:-3] + "y"
+    if word.endswith(("ss", "us", "is")) or not word.endswith("s"):
+        return word
+    return word[:-1]
 
 
 def noun_of(tool_name: str) -> str:
