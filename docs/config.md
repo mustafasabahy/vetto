@@ -116,6 +116,8 @@ and uses a matching one as the base input of each read-only tool that takes an i
 - Your own `examples` always win: a tool that has one is left alone.
 - Reports show `<harvested:id>` instead of each collected id of 6 characters or more, because they are
   real data and reports are often uploaded as CI artifacts.
+  Reproduce commands are masked too, so to run one, put the real id back or scan locally with
+  `show_values: true`.
 - The run notes list which tools got a real id and where it came from.
 
 ```yaml
