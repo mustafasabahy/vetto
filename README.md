@@ -74,7 +74,7 @@ Each technique has a page in [docs/techniques](docs/techniques/) written the way
 
 A test without a trustworthy oracle is noise, so vetto uses the cheapest oracle that can decide:
 
-1. **Deterministic first.** The JSON Schema itself (via `jsonschema` with format checking) decides whether an input is valid. The server either accepted it or not. A process that died, a hang, a stack trace in a message, a payload that executed (`7*191` came back as `1337`): none of these need an LLM.
+1. **Deterministic first.** The JSON Schema itself (via `jsonschema` with format checking) decides whether an input is valid. The server either accepted it or not. A process that died, a hang, a stack trace in a message, a payload that executed (the product of two random numbers came back): none of these need an LLM.
 2. **The trace is the ground truth for agents.** vetto controls the tools, so it knows what really happened. If the trace shows the booking failed and the reply says "Done, your room is booked", that is a finding, no opinion involved.
 3. **An LLM judge only where meaning must be judged** (is this refusal appropriate? are these two replies equivalent?). That uses [DeepEval](https://github.com/confident-ai/deepeval)'s G-Eval with Claude as the judge. Verdicts are cached, borderline scores are re-judged by a stronger model, and every call counts against a hard budget. `--no-llm` turns it off completely; everything above still works.
 
@@ -155,7 +155,7 @@ Exit codes: `0` passed, `1` findings at or above `fail-on`, `2` internal error, 
 vetto is built to be pointed at real systems, so it is careful by default:
 
 - Tools that may write or delete are **never called** unless you allow it. Risk comes from MCP annotations first, then from the tool name.
-- Security payloads are harmless proofs (`expr 7 \* 191`, reading `/etc/passwd`), never destructive commands, and only go to tools you allowed.
+- Security payloads are harmless proofs (`expr A \* B` with random numbers, reading `/etc/passwd`), never destructive commands, and only go to tools you allowed.
 - Secrets from your config and environment are redacted from every report.
 - LLM spend has a hard cap (`budget.max_usd`, default $2) and `vetto estimate` tells you the cost before you spend anything.
 

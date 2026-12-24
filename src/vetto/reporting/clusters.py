@@ -106,10 +106,21 @@ def headline(oracle: str, actual: str) -> str:
     return HEADLINES.get(oracle) or normalize(actual)
 
 
+def failing_tool(r: CaseResult) -> str | None:
+    """The tool of the call the failing oracle points at ("second delete" blames delete, not create)."""
+    calls = r.case.calls or []
+    for run in r.runs:
+        for o in run.oracle_results:
+            step = (o.evidence or {}).get("step")
+            if o.passed is False and isinstance(step, int) and 0 <= step < len(calls):
+                return calls[step].tool
+    return calls[0].tool if calls else None
+
+
 def cluster_findings(findings: list[CaseResult]) -> list[Cluster]:
     groups: dict[tuple[str, str, str], Cluster] = {}
     for f in findings:
-        tool = f.case.meta.get("tool") or (f.case.calls[0].tool if f.case.calls else None) or "agent"
+        tool = f.case.meta.get("tool") or failing_tool(f) or "agent"
         oracle = root_oracle(f)
         msg = headline(oracle, f.actual)
         if oracle == "static_review":
