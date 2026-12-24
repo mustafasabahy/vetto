@@ -6,6 +6,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-24
+
+The first release. It includes the changes below and the initial feature set listed under 0.1.0-dev.
+
 ### Removed
 
 - Letter grades. The Report Card, HTML report, Markdown summary and comparison show the verdict and how many findings are proven, likely or advice. The badge reads `contract: passing` or `N proven`. The Action's `grade` output is replaced by `proven`. Older `run.json` files still load.
@@ -95,7 +99,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Bug zoo: `sneaky_correct`, a correct server built to tempt the oracles. It must produce zero findings; before these fixes it got D, NOT READY, with 10 false findings.
 - Type errors reported by mypy in `src/` (no behavior change).
 
-## [0.1.0] - 2026-12-02
+## [0.1.0-dev] - 2026-12-02 (never released)
 
 First version.
 
@@ -112,4 +116,4 @@ First version.
 - A bug zoo of servers and agents with planted bugs, documented in BUGS.md, and clean controls.
 
 [Unreleased]: https://github.com/mustafasabahy/vetto/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/mustafasabahy/vetto/commits/main
+[0.1.0]: https://github.com/mustafasabahy/vetto/releases/tag/v0.1.0
