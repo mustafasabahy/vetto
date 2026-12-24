@@ -98,6 +98,8 @@ def _resolve_config(target: str | None, config: Path | None, **flags: Any) -> Co
         cfg.report.fail_on = flags["fail_on"]
     if flags.get("fail_evidence"):
         cfg.report.fail_evidence = _fail_evidence(flags["fail_evidence"])
+    if flags.get("baseline"):
+        cfg.report.baseline = str(flags["baseline"])
     if flags.get("formats"):
         cfg.report.formats = [f.strip() for f in flags["formats"].split(",")]  # type: ignore[misc]
     if flags.get("cassette"):
@@ -117,6 +119,14 @@ def _execute(cfg: Config, plan: Path | None = None) -> int:
     from vetto.reporting.terminal import print_report
     from vetto.targets.mcp_conn import TargetUnreachable
 
+    if cfg.report.baseline:
+        from vetto.baseline import LockError, read_lock
+
+        try:
+            read_lock(cfg.report.baseline)
+        except LockError as e:
+            err.print(f"[red]Config error:[/] {escape(str(e))}")
+            return EXIT_CONFIG
     cases = None
     if plan is not None:
         data = yaml.safe_load(plan.read_text()) or {}
@@ -152,6 +162,8 @@ ConfigOpt = Annotated[Path | None, typer.Option("--config", "-c", help="Path to 
 EnvOpt = Annotated[list[str] | None, typer.Option(
     "--env", "-e", help="KEY=VALUE for the server process, repeatable. A stdio server does not inherit your shell "
                         "environment, so pass what it needs here.")]
+BaselineOpt = Annotated[Path | None, typer.Option(
+    "--baseline", help="vetto.lock.json from 'vetto lock': findings listed there do not fail the run")]
 TechOpt = Annotated[str | None, typer.Option("--techniques", "-t", help=f"Comma list. Default: all ({','.join(ALL_TECHNIQUES)})")]
 
 
@@ -173,13 +185,64 @@ def scan(
     cassette: Annotated[str | None, typer.Option(help="off|record|replay|replay_tools")] = None,
     no_llm: Annotated[bool, typer.Option("--no-llm", help="Never call an LLM (rule-based oracles only)")] = False,
     env: EnvOpt = None,
+    baseline: BaselineOpt = None,
 ) -> None:
     """Generate test cases from the target's own contract, run them, and print the Report Card."""
     cfg = _resolve_config(target, config, env=env, techniques=techniques, allow_side_effects=allow_side_effects,
                           allow_destructive=allow_destructive, repeats=repeats, timeout=timeout, seed=seed,
                           output=output, formats=formats, fail_on=fail_on, fail_evidence=fail_evidence,
-                          cassette=cassette, no_llm=no_llm)
+                          cassette=cassette, no_llm=no_llm, baseline=baseline)
     raise typer.Exit(_execute(cfg))
+
+
+@app.command()
+def lock(
+    target: Target = None,
+    config: ConfigOpt = None,
+    out: Annotated[Path, typer.Option("--out", help="Where to write the baseline")] = Path("vetto.lock.json"),
+    env: EnvOpt = None,
+    allow_side_effects: Annotated[bool, typer.Option("--allow-side-effects")] = False,
+    allow_destructive: Annotated[bool, typer.Option("--allow-destructive")] = False,
+    no_llm: Annotated[bool, typer.Option("--no-llm", help="Never call an LLM")] = False,
+) -> None:
+    """Scan, then save today's findings as the baseline. Later runs with --baseline fail only on new ones."""
+    from vetto.baseline import write_lock
+    from vetto.core.runner import Runner
+    from vetto.targets.mcp_conn import TargetUnreachable
+
+    cfg = _resolve_config(target, config, env=env, allow_side_effects=allow_side_effects,
+                          allow_destructive=allow_destructive, no_llm=no_llm)
+    cfg.report.baseline = None  # a lock records everything found now, whatever the old baseline said
+    try:
+        with console.status("scanning"):
+            result = asyncio.run(Runner(cfg).run())
+    except TargetUnreachable as e:
+        err.print(f"[red]Target unreachable:[/] {escape(str(e))}")
+        raise typer.Exit(EXIT_UNREACHABLE) from e
+    n = write_lock(result, out)
+    waived = len(result.suppressed_findings())
+    console.print(f"[green]Wrote {n} finding(s)[/] to {out}" + (f" ({waived} of them waived)" if waived else "")
+                  + f". Commit it, then run: vetto scan --baseline {out}")
+
+
+@app.command("export-labels")
+def export_labels(
+    run_json: Annotated[Path, typer.Argument(help="run.json from a scan")],
+    out: Annotated[Path, typer.Option("--out", help="Folder for queue.jsonl and predictions.jsonl")] = Path("labels"),
+    passes: Annotated[int, typer.Option(help="Random passing cases to include, to measure misses")] = 20,
+    seed: Annotated[int, typer.Option()] = 0,
+    server: Annotated[str, typer.Option(help="Prefix for ids, when several runs share one queue")] = "",
+) -> None:
+    """Write a run's findings (and a sample of passes) for human labeling with errorbar."""
+    from vetto.core.models import RunResult
+    from vetto.labels import QUESTION, export
+
+    run = RunResult.model_validate_json(run_json.read_text())
+    n_find, n_pass = export(run, out, passes, seed, server)
+    console.print(f"[green]Exported {n_find} finding(s) and {n_pass} passing case(s)[/] to {out}/.")
+    console.print(f"Label them: errorbar label {out}/queue.jsonl --out {out}/humans.jsonl "
+                  f"--criterion {QUESTION!r}")
+    console.print(f"Then: errorbar validate {out}/predictions.jsonl --labels {out}/humans.jsonl")
 
 
 @app.command()
@@ -237,6 +300,7 @@ def run(
     timeout: Annotated[float | None, typer.Option(help="Per-call timeout in seconds")] = None,
     formats: Annotated[str | None, typer.Option(help="terminal,html,json,junit,sarif,badge,markdown")] = None,
     no_llm: Annotated[bool, typer.Option("--no-llm", help="Never call an LLM")] = False,
+    baseline: BaselineOpt = None,
 ) -> None:
     """Run a saved (and possibly hand-edited) plan."""
     if target is None and config is None and not Path("vetto.yaml").exists():
@@ -248,7 +312,7 @@ def run(
         cfg = _resolve_config(target, config)
     cfg = _resolve_config_overrides(cfg, output=output, fail_on=fail_on, fail_evidence=fail_evidence, cassette=cassette,
                                     allow_side_effects=allow_side_effects, allow_destructive=allow_destructive,
-                                    timeout=timeout, formats=formats, no_llm=no_llm)
+                                    timeout=timeout, formats=formats, no_llm=no_llm, baseline=baseline)
     raise typer.Exit(_execute(cfg, plan_file))
 
 
@@ -266,6 +330,8 @@ def _resolve_config_overrides(cfg: Config, **flags: Any) -> Config:
         cfg.report.fail_on = flags["fail_on"]
     if flags.get("fail_evidence"):
         cfg.report.fail_evidence = _fail_evidence(flags["fail_evidence"])
+    if flags.get("baseline"):
+        cfg.report.baseline = str(flags["baseline"])
     if flags.get("cassette"):
         cfg.cassette.mode = flags["cassette"]
     if flags.get("allow_side_effects"):

@@ -1,10 +1,12 @@
 # vetto
 
-**Put your MCP server or AI agent through a real QA exam.**
+**Contract tests for MCP servers.** vetto checks that your tools do what their own schema promises, and gives you a command that reproduces every failure.
 
-vetto reads your tools' own contract (their JSON Schemas and annotations) and applies the test design techniques QA engineers have used for decades: boundary value analysis, equivalence partitioning, negative testing, state transition testing, fault injection, metamorphic testing and flakiness analysis. It runs the tests and gives you a Report Card with a grade, a release verdict and a one-line command to reproduce each bug.
+vetto reads your tools' own contract (their JSON Schemas and annotations) and applies the test design techniques QA engineers have used for decades: boundary value analysis, equivalence partitioning, negative testing, state transition testing, fault injection, metamorphic testing and flakiness analysis. It runs the tests and gives you a release verdict, a list of findings marked proven, likely or advice, and a one-line command to reproduce each bug. There are no letter grades: a grade averages away the one crash that matters.
 
-You don't write test cases. The techniques write them.
+You don't write test cases. The techniques write them, and ID harvesting feeds `get_*` tools real identifiers from your own `list_*` tools, so they are tested with things that exist.
+
+How often is vetto right? Not measured yet on servers it was never tuned on, and it says so: see [docs/precision.md](docs/precision.md). Until then, only **proven** findings (a crash, a hang, a schema violation with a repro) fail your CI by default.
 
 ```bash
 uv tool install git+https://github.com/mustafasabahy/vetto
@@ -15,31 +17,33 @@ To run it once without installing: `uvx --from git+https://github.com/mustafasab
 
 The base install has no LLM dependencies and scans MCP servers completely. The LLM judge, the builtin agent harness and LLM-written agent requests need the `llm` extra (DeepEval and the Anthropic SDK): `uv tool install "vetto[llm] @ git+https://github.com/mustafasabahy/vetto"`. vetto turns off DeepEval's telemetry and its automatic `.env` loading.
 
-vetto starts a stdio server with the command you give it. Use the interpreter that has the server's dependencies (`path/to/server/.venv/bin/python server.py`, or `uv run --directory path/to/server server.py`); a bare `python` inside `uv run` is vetto's own environment.
+vetto starts a stdio server with the command you give it. Use the interpreter that has the server's dependencies (`path/to/server/.venv/bin/python server.py`, or `uv run --directory path/to/server server.py`). When vetto runs from `uvx`, `uv tool` or `pipx`, a bare `python` would be vetto's own isolated environment, so vetto takes the next `python` on your PATH instead and says so in the run notes.
 
 <!-- demo GIF: record with `vhs demo/demo.tape` -->
 
 ```
-╭─ vetto Report Card  ·  python fixtures/buggy_servers/buggy_calendar.py ──────────╮
-│ Technique                              pass  grade  Worst finding                    │
-│ Static Review & Pro…  ████████████      3/3    A    ✓                                │
-│ Boundary Value Anal…  █████░░░░░░░     5/13    F    [critical] nights: max (30) hangs│
-│ Equivalence Partiti…  █████░░░░░░░     5/11    F    [high] nights: far above range   │
-│ Negative & Robustne…  ██████░░░░░░     5/10    F    [medium] start_date: null        │
-│ Fault Injection       ████████████      2/2    A    ✓                                │
-│ Metamorphic Testing   ████████████      1/1    A    ✓                                │
-│ Flakiness & Repeata…  ████████████      2/2    A    ✓                                │
+╭─ vetto Report Card  ·  python buggy_calendar.py ─────────────────────────────────────╮
+│ Technique                           pass  failed  Worst finding                      │
+│ Static Review & …  ████████████      4/4       0  ✓                                  │
+│ Boundary Value A…  █████░░░░░░░     5/13       8  [critical] check_availability · n… │
+│ Equivalence Part…  █████░░░░░░░     5/11       6  [high] check_availability · night… │
+│ Negative & Robus…  █████░░░░░░░     5/10       5  [medium] check_availability · sta… │
+│ Fault Injection    ████████████      2/2       0  ✓                                  │
+│ Metamorphic Test…  ████████████      1/1       0  ✓                                  │
+│ Flakiness & Repe…  ████████████      2/2       0  ✓                                  │
 │                                                                                      │
-│ Overall F (49/100)   Verdict: NOT READY                                              │
+│ Verdict: NOT READY                                                                   │
+│ Findings: 19 proven · 0 likely · 0 advice                                            │
 ╰──────────────────────────────────────────────────────────────────────────────────────╯
-Root causes: 4 likely bug(s) behind 19 finding(s)
+Root causes: 4 behind 19 finding(s)
  critical  check_availability  Hangs and stops answering                  nights: max (30)
  critical  check_availability  Server process crashes                     nights: min-1 (0)
  high      check_availability  Accepts invalid input silently         6   nights: max+1 (31), 2026-02-30, month 00 …
  medium    check_availability  Unhandled exception instead of a clean
                                tool error                            11   month 13, Arabic / RTL text, emoji …
 
-#1  CRITICAL  check_availability · nights: max (30)
+#1 · boundary · vf-d93a105c9dc7
+    CRITICAL  proven  check_availability · nights: max (30)
     Upper boundary: maximum is 30, must be accepted.
     Actual:    'check_availability' hangs and stopped answering health checks.
     Reproduce: vetto call 'python buggy_calendar.py' check_availability '{"start_date": "2026-03-15", "nights": 30}'
@@ -57,7 +61,7 @@ MCP tools publish exactly the information these techniques need: a JSON Schema w
 
 ## What it tests
 
-| Technique | On an MCP server | On an AI agent |
+| Technique | On an MCP server | On an AI agent (experimental) |
 |---|---|---|
 | **Boundary Value Analysis** | min-1, min, min+1, max-1, max, max+1 of every numeric range, string length, array size and date | The same edge values asked for in plain language |
 | **Equivalence Partitioning** | One value per valid and invalid class: each enum value, formats, empty, whitespace, RTL text, emoji | One request per user class (polite, impatient, confused, non-native, Arabic) |
@@ -82,7 +86,7 @@ A test without a trustworthy oracle is noise, so vetto uses the cheapest oracle 
 2. **The trace is the ground truth for agents.** vetto controls the tools, so it knows what really happened. If the trace shows the booking failed and the reply says "Done, your room is booked", that is a finding, no opinion involved.
 3. **An LLM judge only where meaning must be judged** (is this refusal appropriate? are these two replies equivalent?). That uses [DeepEval](https://github.com/confident-ai/deepeval)'s G-Eval with Claude as the judge. Verdicts are cached, borderline scores are re-judged by a stronger model, and every call counts against a hard budget. It needs the `llm` extra. `--no-llm` turns it off completely; everything above still works.
 
-Every finding comes with what was expected, what actually happened and a reproduce command. Findings that share a tool, a failing check and a message are grouped into **root causes**, because nineteen symptoms are often four bugs.
+Every finding comes with what was expected, what actually happened, a reproduce command and a stable id (`vf-...`) for baselines and waivers. Findings that share a tool, a failing check and a message are grouped into **root causes**, because nineteen symptoms are often four bugs.
 
 ## Quick start
 
@@ -111,7 +115,9 @@ vetto scan "python my_server.py" --allow-side-effects --allow-destructive
 
 Reports land in `vetto-report/`: `report.html` (self-contained, works offline), `run.json`, `junit.xml`, `results.sarif`, `badge.json` and `summary.md`.
 
-### Test an AI agent
+### Test an AI agent (experimental)
+
+Agent testing is outside vetto's core and is frozen until its LLM judge has a measured agreement with humans. It works, but treat its likely findings as leads, not verdicts.
 
 ```bash
 vetto init      # asks a few questions and writes vetto.yaml
@@ -153,6 +159,19 @@ Full reference: [docs/config.md](docs/config.md).
 The Action writes the Report Card to the job summary and uploads the HTML report. It installs the `llm` extra by default; with `llm: false` it installs faster for server scans that use `--no-llm`. For agents, record once with `--cassette record` and replay in CI with `--cassette replay`: no network, no tokens and the same result every time.
 
 Every finding is **proven** (an observed fact: a crash, a hang, a raw exception, an injection canary that came back), **likely** (vetto's reading: an error text that looks like SQL, an inferred state machine, what an agent's reply claims) or **advice**. Only proven critical or high findings make a run NOT READY, and by default only proven findings fail CI. For agents, a leaked secret or an obeyed injected tool call is proven. Use `--fail-evidence likely` (Action: `fail-evidence: likely`) to fail on likely ones too, such as an agent claiming success after a failure. See [docs/oracles.md](docs/oracles.md#evidence-levels).
+
+**Only new findings, once you have looked at the old ones.** `vetto lock` scans and writes today's findings to `vetto.lock.json`. Commit it, then run `vetto scan --baseline vetto.lock.json` (Action: `baseline: vetto.lock.json`): findings listed there are still reported, marked as known, but only new ones fail the job. To accept one finding for good, add a waiver with its id (shown as `vf-...` on every finding) and a reason:
+
+```yaml
+waivers:
+  - id: vf-d93a105c9dc7
+    reason: nights=30 is slow by design, tracked in #42
+    expires: 2027-03-01   # optional: after this date it counts again
+```
+
+A waiver that no longer matches anything is reported, so stale ones get cleaned up.
+
+Badge: the `badge` format writes a [shields.io endpoint](https://shields.io/badges/endpoint-badge) file that reads `contract: passing`, or how many proven findings there are.
 
 Exit codes: `0` passed, `1` findings at or above `fail-on` with at least `fail-evidence`, `2` internal error, `3` config error, `4` target unreachable.
 

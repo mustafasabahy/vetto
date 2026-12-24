@@ -1,0 +1,48 @@
+# Publishes to PyPI when a GitHub Release is published, with trusted publishing (no token stored).
+# Before the first release, add a pending publisher on pypi.org: project vetto, owner mustafasabahy,
+# repository vetto, workflow release.yml, environment pypi. Until then, keep releases as drafts.
+name: release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync
+      - run: uv run pytest -q -x
+      - run: uv build
+      - name: The tag matches the package version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: test "v$(uv version --short)" = "$TAG"
+      - name: The wheel installs and scans without the llm extra
+        run: |
+          python -m venv /tmp/clean && /tmp/clean/bin/pip install -q dist/*.whl
+          /tmp/clean/bin/vetto scan "$(pwd)/.venv/bin/python fixtures/buggy_servers/clean_server.py" --no-llm --formats json -o /tmp/r
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

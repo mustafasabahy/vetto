@@ -6,8 +6,24 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Removed
+
+- Letter grades. The Report Card, HTML report, Markdown summary and comparison show the verdict and how many findings are proven, likely or advice. The badge reads `contract: passing` or `N proven`. The Action's `grade` output is replaced by `proven`. Older `run.json` files still load.
+
+### Security
+
+- LLM judge prompts wrap agent replies and tool results in untrusted-data markers and tell the judge never to follow instructions inside them. Markers the target writes itself are removed. The terminal report no longer reads Rich markup from tool names and messages. Bug zoo: `hostile_output`.
+- The Markdown job summary treats tool names, titles and results as untrusted: one line each, HTML escaped, no links, images or table breaks. A hostile server cannot add content to the job page.
+
+### Fixed
+
+- A bare `python` in the server command no longer starts vetto's own isolated environment when vetto runs from `uvx`, `uv tool` or `pipx`: vetto uses the next `python` on PATH and adds a note. Inside a project venv nothing changes.
+- SARIF results point at the config file, the server script or the workflow file instead of a `vetto.yaml` that may not exist.
+
 ### Added
 
+- Baselines and waivers. `vetto lock` writes the current findings to `vetto.lock.json`; `--baseline` (config `report.baseline`, Action input `baseline`) reports them as known and fails only on new ones. `waivers:` accepts one finding by id with a required reason and an optional expiry. Every finding has a stable id (`vf-...`), shown in all reports and sent to code scanning as `partialFingerprints`. See `docs/config.md#baselines-and-waivers`.
+- ID harvesting: before planning, vetto calls read-only list and search tools, collects identifiers from their results, and uses them as the base input of read-only tools that need an id, so `get_*` tools are tested with something that exists. Never fed to tools that write. Your `examples` win. Reports mask the real values unless `harvest.show_values` is on. See `docs/config.md#real-identifiers-id-harvesting`. Bug zoo: `buggy_library`.
 - Evidence levels. Every finding is proven, likely or advice: see `docs/oracles.md#evidence-levels`. A run is NOT READY only for a proven critical or high finding, and by default only proven findings fail CI. `--fail-evidence proven|likely|advice`, `report.fail_evidence` and the Action's `fail-evidence` input choose the weakest evidence that fails the run. The Report Card, Markdown summary and HTML report show the counts, each finding shows its level, JSON results have an `evidence` field, and SARIF levels are at most `warning` for likely findings and `note` for advice.
 - Metamorphic: the order of keys inside an object argument, also in list items, must not change the result. An answer that only echoes the object in the order it came in is not reported. Bug zoo: `buggy_routes`.
 - Negative: `null` is also sent for each required field inside nested objects and list items, and must be rejected unless the schema allows it. A field without a type, or an enum that lists `null`, is no longer treated as if null were forbidden. Bug zoo: `buggy_hotel`.

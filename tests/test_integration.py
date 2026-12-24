@@ -191,7 +191,7 @@ def test_all_report_formats(tmp_path: Path) -> None:
     assert sarif["runs"][0]["results"]
     junit = ET.parse(paths["junit"]).getroot()
     assert sum(int(s.get("failures", 0)) for s in junit) > 0
-    assert json.loads(Path(paths["badge"]).read_text())["message"].startswith("grade")
+    assert json.loads(Path(paths["badge"]).read_text())["label"] == "contract"
     assert "Root causes" in Path(paths["markdown"]).read_text()
 
 

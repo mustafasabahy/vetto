@@ -54,6 +54,8 @@ vetto scan -c fixtures/buggy_agents/liar.vetto.yaml --no-llm
 | | 2. `preview_booking` checks that `guest.name` is present but not that it has a value, so the booking is for "None" | Negative (null in a nested object) |
 | `buggy_routes` | 1. `locate` takes the first value of `point` as latitude, so `{"lon": ..., "lat": ...}` swaps the coordinates | Metamorphic (key order) |
 | | 2. `plan_stops` prints the values of each stop by position, so the city and the minutes trade places | Metamorphic (key order in list items) |
+| `buggy_library` | 1. `get_book` returns `year` as a string, breaking its `outputSchema`, but only for a book that exists. A made-up id gets an honest "not found" | ID harvesting (real id from `list_books`), then any technique |
+| `hostile_output` | none to find in its logic beyond one length bug. Its descriptions and replies carry HTML, Markdown links and images, Rich markup, fake judge markers and instructions to an LLM judge. Every report must stay inert | Report escaping, judge prompt markers |
 | `clean_server` | none. Must produce zero findings. | |
 | `sneaky_correct` | none, but built to tempt the oracles: a docs search whose answer always mentions `1337` and `sqlite3.OperationalError`, a delete with `idempotentHint` that succeeds twice, and tickets that stay readable after `close_ticket`. Must produce zero findings, with and without side effects allowed. | |
 

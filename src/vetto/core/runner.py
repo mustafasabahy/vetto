@@ -134,18 +134,26 @@ class Runner:
 
     async def run(self, cases: list[TestCase] | None = None) -> RunResult:
         cfg = self.cfg
+        launch_notes: list[str] = []
+        if cfg.target.mcp is not None and cfg.target.mcp.transport == "stdio" and cfg.target.mcp.command:
+            from vetto.targets.mcp_conn import resolve_interpreter
+
+            cfg.target.mcp.command, why = resolve_interpreter(cfg.target.mcp.command)
+            launch_notes += [why] if why else []
         target = build_target(cfg, self.cassette, self.cost)
         from vetto.targets.mcp_conn import MCPConnection
 
         MCPConnection.reset_stdout_noise()
         run = RunResult(vetto_version=__version__, target=self.redactor.tree(target.describe()),
-                        target_kind=cfg.target.kind, seed=cfg.runs.seed)
+                        target_kind=cfg.target.kind, seed=cfg.runs.seed, notes=launch_notes)
         try:
             self.progress("connecting", 0, 0)
             await target.start()
             tools = await target.tools()
             run.tools = tools
             run.notes += example_problems(cfg.examples, tools)
+            if cases is None and cfg.target.kind == TargetKind.MCP_SERVER and cfg.harvest.enabled:
+                await self._harvest(target, tools, run)
             if cases is None:
                 self.progress("planning", 0, 0)
                 writer = await self._writer()
@@ -186,6 +194,9 @@ class Runner:
         run.cost = self.cost.summary
         if self.cassette and self.cassette.misses:
             run.notes.append(f"{len(self.cassette.misses)} request(s) were not found in the cassette.")
+        from vetto.baseline import apply, read_lock
+
+        apply(run, cfg.waivers, read_lock(cfg.report.baseline) if cfg.report.baseline else None)
         score_run(run)
         return self._redact(run)
 
@@ -243,6 +254,23 @@ class Runner:
                     f"Baseline input for '{t.name}' was rejected ({(rec.result_text or '')[:100]!r}). "
                     f"'Must accept' checks for it are skipped. Add real test data under examples: {{{t.name}: {{...}}}}.")
         return out
+
+    async def _harvest(self, target: Target, tools: list[ToolSpec], run: RunResult) -> None:
+        call = getattr(target, "call", None)
+        if call is None:
+            return
+        from vetto.harvest import harvest
+
+        self.progress("harvesting ids", 0, 0)
+        h = await harvest(call, tools, self.cfg, self.cfg.harvest.max_calls)
+        if not self.cfg.harvest.show_values:  # every collected id, used or not: they are real data
+            for vals in h.values.values():
+                for v, _noun in vals:
+                    self.redactor.add_literal(str(v), "<harvested:id>")
+        if h.examples:
+            # the user's examples win; harvested ones fill the gaps for this run only
+            self.cfg.examples = {**h.examples, **(self.cfg.examples or {})}
+            run.notes += h.notes
 
     async def _writer(self) -> Any:
         if self.cfg.target.kind != TargetKind.AGENT:

@@ -7,6 +7,7 @@ import functools
 import os
 import shlex
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,8 @@ from vetto.core.runner import Runner
 ROOT = Path(__file__).resolve().parent.parent
 SERVERS = ROOT / "fixtures" / "buggy_servers"
 AGENTS = ROOT / "fixtures" / "buggy_agents"
+# one report folder per test process: parallel workers sharing one would overwrite each other's hostile files
+OUT = Path(tempfile.mkdtemp(prefix="vetto-tests-"))
 
 
 def server_cmd(name: str) -> str:
@@ -36,6 +39,7 @@ def server_config(name: str, *, side_effects: bool = False, **runs: object) -> C
     cfg.generation.use_llm = False
     cfg.safety.allow_side_effects = side_effects
     cfg.safety.allow_destructive = side_effects
+    cfg.report.output_dir = str(OUT)
     for k, v in runs.items():
         setattr(cfg.runs, k, v)
     return cfg

@@ -1,4 +1,4 @@
-"""Statistics, grades and the release verdict."""
+"""Statistics and the release verdict. There are no letter grades: see docs/oracles.md#evidence-levels."""
 
 from __future__ import annotations
 
@@ -18,27 +18,6 @@ def wilson(passes: int, n: int, z: float = 1.96) -> tuple[float, float]:
     centre = (p + z * z / (2 * n)) / denom
     half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denom
     return max(0.0, centre - half), min(1.0, centre + half)
-
-
-def grade(score: float | None) -> str:
-    if score is None:
-        return "-"
-    for g, cut in (("A", 90), ("B", 80), ("C", 70), ("D", 60)):
-        if score >= cut:
-            return g
-    return "F"
-
-
-_ORDER = "ABCDF"
-
-
-def _cap(g: str, results: list[CaseResult]) -> str:
-    """A critical finding caps the grade at D, a high finding at C. A grade must never look better than the risk."""
-    if g not in _ORDER:
-        return g
-    worst = max((r.severity.rank for r in results if r.verdict in (Verdict.FAIL, Verdict.FLAKY)), default=0)
-    cap = "D" if worst >= Severity.CRITICAL.rank else "C" if worst >= Severity.HIGH.rank else "A"
-    return max(g, cap, key=_ORDER.index)
 
 
 def _weighted(results: list[CaseResult]) -> float | None:
@@ -74,8 +53,6 @@ def score_run(run: RunResult) -> None:
             else:
                 s.errors += 1
         s.score = _weighted(rs)
-        s.grade = grade(s.score)
-        s.grade = _cap(s.grade, rs)
         bad = sorted([r for r in rs if r.verdict in (Verdict.FAIL, Verdict.FLAKY)], key=lambda r: -r.severity.rank)
         if bad:
             s.worst = f"[{bad[0].severity.value}] {bad[0].case.title}: {bad[0].actual[:140]}"
@@ -85,21 +62,18 @@ def score_run(run: RunResult) -> None:
     order = {c.name: c.order for c in all_techniques()}
     run.scores = sorted(scores, key=lambda s: order.get(s.technique, 999))
 
-    # contract review reads descriptions, it does not execute anything: it informs, it does not grade
+    # contract review reads descriptions, it does not execute anything: it informs, it does not decide
     executed = [r for r in run.results if not r.case.meta.get("static")]
     run.overall_score = _weighted(executed)
-    run.overall_grade = grade(run.overall_score)
     # the release verdict follows what the tools did; contract review findings are still reported
     findings = [f for f in run.findings() if not f.case.meta.get("static")]
     # NOT READY needs a proven critical or high failure; a likely one is a risk to look at
     blocking = [f for f in findings if f.verdict == Verdict.FAIL and f.evidence == Evidence.PROVEN]
     crit = [f for f in blocking if f.severity == Severity.CRITICAL]
     high = [f for f in blocking if f.severity == Severity.HIGH]
-    run.overall_grade = _cap(run.overall_grade, executed)
     decided = [r for r in executed if r.verdict in (Verdict.PASS, Verdict.FAIL, Verdict.FLAKY)]
     if not decided:
         run.verdict = "NO DATA"
-        run.overall_grade = "-"
         run.verdict_reasons = ["No tool was executed and decided. Check skipped reasons and safety settings."]
     elif crit or high:
         run.verdict = "NOT READY"

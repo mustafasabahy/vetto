@@ -1,7 +1,7 @@
 [project]
 name = "vetto"
 version = "0.1.0"
-description = "Classic QA test design techniques (boundary values, equivalence classes, state transitions, fault injection, metamorphic testing) applied to MCP servers and AI agents."
+description = "Contract tests for MCP servers: boundary values, equivalence classes, state transitions and fault injection derived from your tools' own JSON Schemas, with a repro for every finding."
 readme = "README.md"
 license = "Apache-2.0"
 authors = [

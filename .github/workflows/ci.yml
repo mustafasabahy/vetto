@@ -46,4 +46,7 @@ jobs:
           target: python fixtures/buggy_servers/buggy_calendar.py
           extra-args: --timeout 3
       - name: The buggy server must fail the exam
-        run: test "${{ steps.buggy.outputs.grade }}" = "F"
+        env:
+          VERDICT: ${{ steps.buggy.outputs.verdict }}
+          PROVEN: ${{ steps.buggy.outputs.proven }}
+        run: test "$VERDICT" = "NOT READY" && test "$PROVEN" -gt 0

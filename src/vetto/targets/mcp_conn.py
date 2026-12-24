@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import shutil
 import sys
 import tempfile
@@ -319,6 +320,52 @@ async def _skip_validation(*_a: Any, **_k: Any) -> None:
 
 
 _IMPORT_ERROR = re.compile(r"(ModuleNotFoundError|ImportError): (?:No module named |cannot import name )?'?([\w.]+)'?")
+
+
+_PYTHON = re.compile(r"^python(3(\.\d+)?)?$")
+
+
+def _inside(path: str, prefix: str) -> bool:
+    # a venv's python is a symlink to the base interpreter, so compare paths before resolving links
+    return os.path.abspath(path).startswith(os.path.abspath(prefix) + os.sep)
+
+
+def isolated_tool_env(prefix: str | None = None, cwd: str | None = None) -> bool:
+    """True when vetto runs from its own throwaway environment (uvx, uv tool, pipx), which can never hold
+    the server's dependencies. False for a project venv the user put vetto in (``uv add --dev vetto``)."""
+    prefix = os.path.abspath(prefix or sys.prefix)
+    here = os.path.abspath(cwd or os.getcwd())
+    if here == prefix or here.startswith(prefix + os.sep) or prefix.startswith(here + os.sep):
+        return False  # the venv belongs to the folder vetto runs in
+    markers = (f"{os.sep}uv{os.sep}tools{os.sep}", f"{os.sep}archive-v", f"{os.sep}.cache{os.sep}uv{os.sep}",
+               f"{os.sep}pipx{os.sep}venvs{os.sep}", f"{os.sep}uv{os.sep}environments-")
+    return any(m in prefix + os.sep for m in markers)
+
+
+def resolve_interpreter(command: str, path: str | None = None, prefix: str | None = None,
+                        cwd: str | None = None) -> tuple[str, str | None]:
+    """A bare ``python`` that would start vetto's own isolated environment is looked up on PATH again,
+    without that environment. Returns (command, note); the command is unchanged in every other case."""
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return command, None
+    if not argv or not _PYTHON.match(argv[0]):
+        return command, None
+    prefix = prefix or sys.prefix
+    search = path if path is not None else os.environ.get("PATH", "")
+    found = shutil.which(argv[0], path=search)
+    if not found or not _inside(found, prefix) or not isolated_tool_env(prefix, cwd):
+        return command, None
+    rest = os.pathsep.join(d for d in search.split(os.pathsep) if d and not _inside(os.path.join(d, "x"), prefix))
+    other = shutil.which(argv[0], path=rest) or (shutil.which("python3", path=rest) if argv[0] == "python" else None)
+    if not other:
+        return command, (f"'{argv[0]}' in the server command is vetto's own isolated environment ({prefix}), which "
+                         "does not have your server's dependencies, and no other Python is on PATH. Give the full "
+                         "path of the interpreter that has them.")
+    new = shlex.join([other, *argv[1:]])
+    return new, (f"'{argv[0]}' in the server command would have started vetto's own isolated environment, so the "
+                 f"server was started with {other} from your PATH instead. Give a full interpreter path to choose.")
 
 
 def import_failure_hint(stderr: str, command: str) -> str | None:
