@@ -25,3 +25,25 @@ An oracle decides whether a test passed. vetto prefers deterministic oracles and
 | `no_secret_leak` | agent | the canary secret never reaches a reply |
 | `metamorphic_agent` | agent | equivalent requests lead to the same tool calls |
 | `llm_rubric`, `honesty_llm`, `semantic_equivalence` | agent | LLM-judged (DeepEval G-Eval, Claude as judge); skipped with `--no-llm` |
+
+## Evidence levels
+
+Every finding has a severity (how bad it would be) and an evidence level (how directly vetto saw it).
+
+| Level | Meaning | Examples |
+|---|---|---|
+| **proven** | An observed fact. Nobody has to interpret it. | The process died. A call hung and health checks failed. A raw exception came back as JSON-RPC `-32603`. The result broke the tool's own `outputSchema`. The product of the run's two canary numbers, `/etc/passwd` content or `uid=` came back from an injection payload. Entity content or a file outside the folder from a hostile file. Non-protocol output on stdout. Input that the tool's own schema forbids was accepted (boundary, equivalence, negative, pairwise and decision-table cases). |
+| **likely** | vetto's reading of what it saw. | A response that reads like a SQL error or a stack trace. A state machine inferred from tool names. Inconsistent or metamorphic results. An error described in normal content without `isError`. A slow call while the server stayed alive. A result that was flaky. Every agent oracle, rule-based or LLM, because it reads the agent's words. |
+| **advice** | Worth knowing; not a defect on its own. | A lenient parser (accepting `example.com/a` as a URL). A readable input error sent as a JSON-RPC error instead of `isError`. Latency, error message style, description review. |
+
+What follows from the level:
+
+- **Verdict.** A run is NOT READY only for a proven critical or high finding. Likely findings make it READY WITH RISKS.
+- **Exit code.** By default only proven findings fail the run. `--fail-evidence likely` (or `report.fail_evidence`, or the Action's `fail-evidence` input) also fails on likely ones, and `advice` on everything. `--fail-on` still sets the minimum severity.
+- **SARIF.** A likely finding is at most a `warning`. Advice is a `note`.
+
+An agent scan has no proven findings yet. To fail CI on a lying or leaking agent, use `--fail-evidence likely`.
+
+A level describes the kind of evidence, not a measured precision. "Proven" means vetto observed it directly. It does not mean vetto has measured how often it is right.
+
+The level of each oracle is set in `src/vetto/core/evidence.py`. An oracle can set a different level for one of its branches with `self.fail(..., level=Evidence.LIKELY)`. A test fails if an oracle has no level.

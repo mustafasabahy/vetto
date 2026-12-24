@@ -10,7 +10,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from vetto.core.models import Observation, OracleResult, Severity, TestCase
+from vetto.core.models import Evidence, Observation, OracleResult, Severity, TestCase
 
 if TYPE_CHECKING:
     from vetto.config import Config
@@ -42,8 +42,11 @@ class Oracle(ABC):
     def ok(self, reason: str, **evidence: Any) -> OracleResult:
         return OracleResult(oracle=self.name, passed=True, reason=reason, evidence=evidence)
 
-    def fail(self, reason: str, severity: Severity | None = None, **evidence: Any) -> OracleResult:
-        return OracleResult(oracle=self.name, passed=False, reason=reason, severity=severity, evidence=evidence)
+    def fail(self, reason: str, severity: Severity | None = None, *, level: Evidence | None = None,
+             **evidence: Any) -> OracleResult:
+        """level overrides this oracle's default evidence level (vetto.core.evidence) for this one failure."""
+        return OracleResult(oracle=self.name, passed=False, reason=reason, severity=severity, evidence=evidence,
+                            level=level)
 
     def skip(self, reason: str) -> OracleResult:
         return OracleResult(oracle=self.name, passed=None, reason=reason)

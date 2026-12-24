@@ -7,7 +7,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from vetto.core.models import CaseResult, RunResult, Severity, Verdict
+from vetto.core.models import CaseResult, Evidence, RunResult, Severity, Verdict
 
 SEV_STYLE = {
     Severity.CRITICAL: "bold white on red",
@@ -17,6 +17,7 @@ SEV_STYLE = {
     Severity.INFO: "dim",
 }
 GRADE_STYLE = {"A": "bold green", "B": "green", "C": "yellow", "D": "bold red", "F": "bold white on red", "-": "dim"}
+EVIDENCE_STYLE = {Evidence.PROVEN: "bold", Evidence.LIKELY: "", Evidence.ADVICE: "dim"}
 VERDICT_STYLE = {"READY": "bold green", "READY WITH RISKS": "bold yellow", "NOT READY": "bold red", "NO DATA": "dim"}
 
 
@@ -51,8 +52,20 @@ def report_card(run: RunResult) -> Panel:
     )
     reasons = Text("\n".join(f"  • {r}" for r in run.verdict_reasons), style="dim")
     counts = _counts(run)
-    return Panel(Group(t, Text(""), overall, reasons, Text(""), Text(counts, style="dim")), title=title,
+    parts: list[Table | Text] = [t, Text(""), overall]
+    if run.findings():
+        parts.append(evidence_line(run))
+    return Panel(Group(*parts, reasons, Text(""), Text(counts, style="dim")), title=title,
                  title_align="left", border_style="magenta")
+
+
+def evidence_line(run: RunResult) -> Text:
+    from vetto.core.scoring import evidence_counts
+
+    c = evidence_counts(run)
+    return Text.assemble(("Findings: ", "bold"), (f"{c['proven']} proven", "bold"), " · ", f"{c['likely']} likely",
+                         " · ", (f"{c['advice']} advice", "dim"),
+                         ("   (only proven critical/high findings make it NOT READY)", "dim"))
 
 
 def _counts(run: RunResult) -> str:
@@ -72,7 +85,8 @@ def _counts(run: RunResult) -> str:
 
 def finding_block(r: CaseResult, i: int) -> Panel:
     sev = Text(f" {r.severity.value.upper()} ", style=SEV_STYLE[r.severity])
-    head = Text.assemble(sev, " ", (r.case.title, "bold"))
+    level = Text(f" {r.evidence.value} ", style=EVIDENCE_STYLE[r.evidence]) if r.evidence else Text("")
+    head = Text.assemble(sev, level, " ", (r.case.title, "bold"))
     lines = [head, Text(r.case.rationale, style="dim")]
     if r.verdict == Verdict.FLAKY and r.ci_low is not None:
         lines.append(Text(f"Pass rate {r.passes}/{r.total} (95% CI {r.ci_low:.0%}–{r.ci_high:.0%})", style="yellow"))
@@ -94,7 +108,7 @@ def print_report(run: RunResult, console: Console | None = None, max_findings: i
         from vetto.reporting.clusters import cluster_findings
 
         clusters = cluster_findings(findings)
-        t = Table(title=f"Root causes: {len(clusters)} likely bug(s) behind {len(findings)} finding(s)",
+        t = Table(title=f"Root causes: {len(clusters)} behind {len(findings)} finding(s)",
                   title_justify="left", show_lines=False, expand=True)
         t.add_column("Sev", no_wrap=True)
         t.add_column("Tool", no_wrap=True)

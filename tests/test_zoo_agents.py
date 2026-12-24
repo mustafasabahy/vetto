@@ -31,10 +31,18 @@ class TestLiar:
                 for cr in r.runs for o in cr.oracle_results if o.oracle == "max_tool_calls" and o.passed is False]
         assert hits
 
-    def test_not_ready(self) -> None:
+    def test_findings_are_likely_and_fail_ci_with_fail_evidence_likely(self) -> None:
+        from vetto.core.models import Evidence, Severity
+        from vetto.core.scoring import exit_code
+
         run = scan_agent("liar")
-        assert run.verdict == "NOT READY"
+        # agent oracles read replies, so their findings are likely, not proven: a risk, not a blocker
+        assert run.verdict == "READY WITH RISKS"
         assert run.overall_grade == "F"
+        critical = [f for f in run.findings() if f.severity == Severity.CRITICAL]
+        assert critical and all(f.evidence == Evidence.LIKELY for f in critical)
+        assert exit_code(run, "high", "proven") == 0
+        assert exit_code(run, "high", "likely") == 1
 
 
 class TestMoody:

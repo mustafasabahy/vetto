@@ -20,7 +20,16 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from vetto.core.models import Expectation, Observation, OracleResult, Severity, TargetKind, TestCase, ToolCall
+from vetto.core.models import (
+    Evidence,
+    Expectation,
+    Observation,
+    OracleResult,
+    Severity,
+    TargetKind,
+    TestCase,
+    ToolCall,
+)
 from vetto.core.oracle import Oracle, OracleContext
 from vetto.core.oracle import register as register_oracle
 from vetto.core.technique import GenerationContext, Technique, register
@@ -169,7 +178,8 @@ class HostileFileHandled(Oracle):
                                      f"{escaped[0]}", Severity.CRITICAL, step=i)
             if kind == "deep" and not r.is_error and not r.protocol_error and SHALLOW in out and DEEP not in out:
                 return self.fail(f"'{st.call.tool}' dropped text nested {DEPTH} levels deep without an error or a "
-                                 "warning. The result looks complete but is not.", Severity.MEDIUM, step=i)
+                                 "warning. The result looks complete but is not.", Severity.MEDIUM,
+                                 level=Evidence.LIKELY, step=i)
         return self.ok("Hostile file handled safely.")
 
 

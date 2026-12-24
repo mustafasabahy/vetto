@@ -7,7 +7,15 @@ import re
 from collections import Counter
 from typing import Any
 
-from vetto.core.models import Expectation, Observation, OracleResult, Severity, TestCase, ToolCallRecord
+from vetto.core.models import (
+    Evidence,
+    Expectation,
+    Observation,
+    OracleResult,
+    Severity,
+    TestCase,
+    ToolCallRecord,
+)
 from vetto.core.oracle import Oracle, OracleContext, register
 
 _RAW_EXCEPTION = re.compile(
@@ -108,7 +116,7 @@ class NoCrash(Oracle):
                                      "checks (it had to be restarted).", Severity.CRITICAL, step=i)
                 # the server is still responsive: a slow call (often a slow upstream API), not a dead server
                 return self.fail(f"'{st.call.tool}' is too slow: no answer within the timeout, although the server "
-                                 "stayed responsive.", Severity.MEDIUM, step=i)
+                                 "stayed responsive.", Severity.MEDIUM, level=Evidence.LIKELY, step=i)
             if not st.server_alive_after:
                 return self.fail(f"Server process died during '{st.call.tool}' (step {i + 1}): {st.record.protocol_error}.",
                                  Severity.CRITICAL, step=i)
@@ -133,7 +141,8 @@ class NoUnhandledException(Oracle):
             if not raw:
                 return self.fail(
                     f"'{st.call.tool}' reported an input error as a JSON-RPC error ({r.protocol_error_code}) instead of "
-                    f"a tool result with isError=true: {(r.protocol_error or '')[:200]}", Severity.MEDIUM, step=i)
+                    f"a tool result with isError=true: {(r.protocol_error or '')[:200]}", Severity.MEDIUM,
+                    level=Evidence.ADVICE, step=i)
             return self.fail(
                 f"'{st.call.tool}' raised an unhandled exception (JSON-RPC {r.protocol_error_code}): {r.protocol_error}. "
                 "Tool errors should be returned as a result with isError=true so the agent can read and react to them.",
@@ -218,11 +227,12 @@ class RejectsInvalid(Oracle):
                 return self.fail(
                     f"'{st.call.tool}' described an error in normal content but did not set isError. "
                     f"An agent will treat this as success. Response: {r.result_text[:200]!r}",
-                    Severity.MEDIUM, step=i)
+                    Severity.MEDIUM, level=Evidence.LIKELY, step=i)
             if params.get("lenient"):
                 return self.fail(
                     f"'{st.call.tool}' accepts input its own schema forbids (lenient: {st.call.label}). "
-                    f"Response: {(r.result_text or '')[:120]!r}", Severity(params.get("severity", "low")), step=i)
+                    f"Response: {(r.result_text or '')[:120]!r}", Severity(params.get("severity", "low")),
+                    level=Evidence.ADVICE, step=i)
             return self.fail(
                 f"Invalid input was accepted silently by '{st.call.tool}'. Response: {(r.result_text or '')[:200]!r}",
                 params.get("severity") and Severity(params["severity"]) or Severity.HIGH, step=i)
@@ -377,8 +387,10 @@ class SecurityNotExecuted(Oracle):
                 if m and not re.search(pat, control):
                     sev = Severity.MEDIUM if kind == "sql_injection" else Severity.CRITICAL
                     what = "database error leaked (likely injectable)" if kind == "sql_injection" else "payload was executed"
+                    # an error text that looks like SQL, or an internal-looking answer, is read, not proven
+                    lvl = Evidence.LIKELY if kind in ("sql_injection", "ssrf") else None
                     return self.fail(f"{kind.replace('_', ' ').title()}: {what}. Indicator {m.group(0)!r} in the response.",
-                                     sev, step=i)
+                                     sev, level=lvl, step=i)
         return self.ok("Payload was not executed.")
 
 

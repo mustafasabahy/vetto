@@ -35,6 +35,8 @@ border-radius:99px;padding:5px 12px;cursor:pointer;font:inherit;font-size:13px}.
 details{border:1px solid var(--line);border-radius:12px;background:var(--card);margin:10px 0}summary{cursor:pointer;padding:12px 16px;list-style:none;display:flex;gap:10px;align-items:baseline}
 summary::-webkit-details-marker{display:none}.body{padding:0 16px 14px}.kv{display:grid;grid-template-columns:110px 1fr;gap:4px 12px;font-size:14px}
 code,pre{font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}pre{background:var(--chip);padding:10px 12px;border-radius:8px;overflow:auto;white-space:pre-wrap;word-break:break-word}
+.ev{display:inline-block;font-size:11px;padding:1px 7px;margin-right:6px;border-radius:99px;border:1px solid var(--mute)}
+.e-proven{font-weight:700}.e-advice{color:var(--mute)}
 .tech{font-size:12px;color:var(--mute)}.trace li{margin:2px 0}.pill{font-size:12px;padding:1px 7px;border-radius:6px;background:var(--chip)}
 .ok{color:var(--ok)}.bad{color:var(--crit)}.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
 .stat{background:var(--chip);border-radius:10px;padding:10px 12px}.stat b{font-size:20px;display:block}
@@ -46,7 +48,8 @@ code,pre{font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}pre{backgro
     <h1>vetto Report Card</h1>
     <div class="mute">{{ run.target_kind.value.replace('_',' ') }} · <code>{{ target }}</code></div>
     <div style="margin-top:8px"><span class="verdict v-{{ run.verdict.split(' ')[0] }}{% if run.verdict=='READY WITH RISKS' %} v-READY-WITH{% endif %}">{{ run.verdict }}</span>
-    {% if run.overall_score is not none %}<span class="mute"> · score {{ '%.0f' % run.overall_score }}/100</span>{% endif %}</div>
+    {% if run.overall_score is not none %}<span class="mute"> · score {{ '%.0f' % run.overall_score }}/100</span>{% endif %}
+    {% if evidence %}<span class="mute"> · findings: <b>{{ evidence.proven }} proven</b> · {{ evidence.likely }} likely · {{ evidence.advice }} advice</span>{% endif %}</div>
     <ul class="mute" style="margin:6px 0 0;padding-left:18px">{% for r in run.verdict_reasons %}<li>{{ r }}</li>{% endfor %}</ul>
   </div>
 </div>
@@ -83,7 +86,7 @@ code,pre{font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}pre{backgro
 <div class="chips" id="tech"><button data-f="all" class="on">all techniques</button>{% for t in techs %}<button data-f="{{ t }}">{{ t }}</button>{% endfor %}</div>
 {% for f in findings %}
 <details class="finding" data-sev="{{ f.severity.value }}" data-tech="{{ f.case.technique }}">
-<summary><span class="sev s-{{ f.severity.value }}">{{ f.severity.value }}</span><b>{{ f.case.title }}</b><span class="tech">{{ f.case.technique }}{% if f.verdict.value=='flaky' %} · flaky {{ f.passes }}/{{ f.total }}{% endif %}</span></summary>
+<summary><span class="sev s-{{ f.severity.value }}">{{ f.severity.value }}</span>{% if f.evidence %}<span class="ev e-{{ f.evidence.value }}">{{ f.evidence.value }}</span>{% endif %}<b>{{ f.case.title }}</b><span class="tech">{{ f.case.technique }}{% if f.verdict.value=='flaky' %} · flaky {{ f.passes }}/{{ f.total }}{% endif %}</span></summary>
 <div class="body"><p class="mute">{{ f.case.rationale }}</p>
 <div class="kv"><b>Expected</b><span>{{ f.expected }}</span><b>Actual</b><span>{{ f.actual }}</span>
 {% if f.ci_low is not none %}<b>Pass rate</b><span>{{ f.passes }}/{{ f.total }} (95% CI {{ '%.0f' % (f.ci_low*100) }}–{{ '%.0f' % (f.ci_high*100) }}%)</span>{% endif %}
@@ -123,6 +126,7 @@ wire('sev',function(v){sev=v});wire('tech',function(v){tech=v});})();
 """
 
 
+from vetto.core.scoring import evidence_counts  # noqa: E402
 from vetto.reporting.clusters import cluster_findings  # noqa: E402
 
 
@@ -136,6 +140,7 @@ def render_html(run: RunResult, comparison: Any = None) -> str:
     findings = run.findings()
     return tpl.render(
         run=run, target=run.target.get("target", ""), counts=counts, findings=findings,
+        evidence=evidence_counts(run) if findings else None,
         techs=sorted({f.case.technique for f in findings}),
         skipped=[r for r in run.results if r.verdict == Verdict.SKIPPED],
         comparison=comparison, json=json, clusters=cluster_findings(findings),

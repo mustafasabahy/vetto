@@ -8,6 +8,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Evidence levels. Every finding is proven, likely or advice: see `docs/oracles.md#evidence-levels`. A run is NOT READY only for a proven critical or high finding, and by default only proven findings fail CI. `--fail-evidence proven|likely|advice`, `report.fail_evidence` and the Action's `fail-evidence` input choose the weakest evidence that fails the run. The Report Card, Markdown summary and HTML report show the counts, each finding shows its level, JSON results have an `evidence` field, and SARIF levels are at most `warning` for likely findings and `note` for advice.
 - Metamorphic: the order of keys inside an object argument, also in list items, must not change the result. An answer that only echoes the object in the order it came in is not reported. Bug zoo: `buggy_routes`.
 - Negative: `null` is also sent for each required field inside nested objects and list items, and must be rejected unless the schema allows it. A field without a type, or an enum that lists `null`, is no longer treated as if null were forbidden. Bug zoo: `buggy_hotel`.
 - Negative: when a nested object or a list item sets `additionalProperties: false`, an unknown field inside it must be rejected too. Before, only the top level was tested. Bug zoo: `buggy_parcels`.
@@ -46,6 +47,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Behavior change:** an agent scan with critical findings is now READY WITH RISKS and exits 0 by default, because agent findings are likely, not proven. Add `--fail-evidence likely` to keep failing CI on them. Likely server findings (SQL-looking errors, inferred state, inconsistent results) no longer fail CI by default either.
 - DeepEval and the Anthropic SDK are an optional `llm` extra (`vetto[llm]`) instead of required dependencies. A base install is 56 packages and about 43 MB instead of 114 packages and about 175 MB with the extra (no openai, grpc, posthog or OpenTelemetry), and scans MCP servers completely. Without the extra, LLM-judged oracles are skipped with a reason, LLM-written requests fall back to templates, and the builtin agent stops with the install command. `vetto doctor` shows whether the extra is installed.
 - The GitHub Action installs the `llm` extra by default, so the LLM judge and the builtin agent keep working there. A new `llm` input (`false`) skips it.
 - When vetto loads DeepEval it turns off DeepEval's telemetry and its automatic loading of `.env` files from the working directory, unless you set `DEEPEVAL_TELEMETRY_OPT_OUT` or `DEEPEVAL_DISABLE_DOTENV` yourself.
