@@ -82,14 +82,22 @@ runs:
         AX_CONFIG: ${{ inputs.config }}
         AX_TECH: ${{ inputs.techniques }}
         AX_FAIL_EVIDENCE: ${{ inputs.fail-evidence }}
+        AX_FAIL_ON: ${{ inputs.fail-on }}
+        AX_CASSETTE: ${{ inputs.cassette }}
+        AX_EXTRA: ${{ inputs.extra-args }}
+      # inputs reach the shell only through env, never expanded into the script: an input built from a PR
+      # title or branch name must not be able to run commands
       run: |
-        args=(scan --fail-on "${{ inputs.fail-on }}" --fail-evidence "$AX_FAIL_EVIDENCE" --cassette "${{ inputs.cassette }}" -o vetto-report
+        args=(scan --fail-on "$AX_FAIL_ON" --fail-evidence "$AX_FAIL_EVIDENCE" --cassette "$AX_CASSETTE" -o vetto-report
               --formats terminal,html,json,junit,sarif,badge,markdown)
         [ -n "$AX_TARGET" ] && args=(scan "$AX_TARGET" "${args[@]:1}")
         [ -n "$AX_CONFIG" ] && args+=(--config "$AX_CONFIG")
         [ -n "$AX_TECH" ] && args+=(--techniques "$AX_TECH")
         set +e
-        vetto "${args[@]}" ${{ inputs.extra-args }}
+        set -f  # split extra-args on whitespace without expanding globs
+        read -r -a extra <<< "$AX_EXTRA"
+        set +f
+        vetto "${args[@]}" "${extra[@]}"
         code=$?
         set -e
         if [ -f vetto-report/run.json ]; then
