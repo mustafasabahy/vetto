@@ -48,5 +48,5 @@ jobs:
       - name: The buggy server must fail the exam
         env:
           VERDICT: ${{ steps.buggy.outputs.verdict }}
-          PROVEN: ${{ steps.buggy.outputs.proven }}
-        run: test "$VERDICT" = "NOT READY" && test "$PROVEN" -gt 0
+          FAILS: ${{ steps.buggy.outputs.fails }}
+        run: test "$VERDICT" = "NOT READY" && test "$FAILS" -gt 0

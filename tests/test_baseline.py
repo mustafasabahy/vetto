@@ -20,7 +20,7 @@ from vetto.core.scoring import exit_code, score_run
 def result(title: str, verdict: Verdict = Verdict.FAIL) -> CaseResult:
     case = TestCase(technique="boundary", title=title, rationale="", target_kind=TargetKind.MCP_SERVER)
     return CaseResult(case=case, verdict=verdict, severity=Severity.HIGH, actual="boom",
-                      evidence=Evidence.PROVEN if verdict != Verdict.PASS else None)
+                      evidence=Evidence.FAIL if verdict != Verdict.PASS else None)
 
 
 def make_run(*titles: str) -> RunResult:
@@ -97,7 +97,7 @@ def test_lock_then_scan_with_baseline_end_to_end(tmp_path: Path, monkeypatch: py
     data = json.loads((tmp_path / "vetto.lock.json").read_text())
     assert data["vetto_lock"] == 1 and data["findings"]
     again = cli.invoke(app, ["scan", target, "--formats", "json", "--fail-on", "low",
-                             "--fail-evidence", "advice", "--baseline", "vetto.lock.json"])
+                             "--strict", "--baseline", "vetto.lock.json"])
     assert again.exit_code == 0, again.output
     missing = cli.invoke(app, ["scan", target, "--baseline", "nope.json"])
     assert missing.exit_code == 3 and "does not exist" in missing.output

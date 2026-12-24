@@ -34,12 +34,13 @@ runs:
   concurrency_stress: true      # turn off for servers backed by a rate-limited public API
   timeout_seconds: 20           # per tool call
   max_cases_per_tool: 60
+  max_confirmations: 40         # each fail runs again in a fresh server process before it is reported
 
 report:
   formats: [terminal, json, markdown]   # also: junit, sarif, badge
   output_dir: vetto-report
-  fail_on: high                 # critical | high | medium | low | never
-  fail_evidence: proven         # proven | likely | advice: weakest evidence that fails the run
+  fail_on: low                  # critical | high | medium | low | never: lowest severity of a fail that fails the run
+  strict: false                 # clearly invalid input that was accepted is a fail, not a note
 ```
 
 ## Baselines and waivers

@@ -77,6 +77,8 @@ class RunsConfig(_M):
     concurrency_stress: bool = True  # turn off for servers backed by rate-limited public APIs
     timeout_seconds: float = 20
     max_cases_per_tool: int = 60
+    # every fail is run again in a fresh server process before it is reported; at most this many per scan
+    max_confirmations: int = Field(default=40, ge=0)
 
 
 ReportFormat = Literal["terminal", "json", "junit", "sarif", "badge", "markdown"]
@@ -89,9 +91,10 @@ def _default_formats() -> list[ReportFormat]:
 class ReportConfig(_M):
     formats: list[ReportFormat] = Field(default_factory=_default_formats)
     output_dir: str = "vetto-report"
-    fail_on: Literal["critical", "high", "medium", "low", "never"] = "high"
-    # which findings may fail the job: only proven ones by default (see docs/oracles.md#evidence)
-    fail_evidence: Literal["proven", "likely", "advice"] = "proven"
+    # lowest severity of a fail that fails the job; notes never do
+    fail_on: Literal["critical", "high", "medium", "low", "never"] = "low"
+    # input the schema clearly forbids (out of range, wrong type, missing field) that was accepted is a fail
+    strict: bool = False
     # vetto.lock.json from `vetto lock`: findings listed there are reported but do not fail the run
     baseline: str | None = None
 

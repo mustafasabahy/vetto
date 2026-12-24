@@ -16,22 +16,20 @@ An oracle decides whether a test passed. Every oracle is a rule about what the s
 
 A tool that answers bad input with `isError: true` passes. Slowness on its own is never a finding.
 
-## Evidence levels
+## Fail and note
 
-Every finding has a severity (how bad it would be) and an evidence level (how directly vetto saw it).
+Every finding has a severity (how bad it would be) and one of two outcomes.
 
-| Level | Meaning | Examples |
+| Outcome | Meaning | Examples |
 |---|---|---|
-| **proven** | An observed fact. Nobody has to interpret it. | The process died. A call hung and health checks failed. A raw exception came back as JSON-RPC `-32603`. The result broke the tool's own `outputSchema`. The product of the run's two canary numbers, `/etc/passwd` content or `uid=` came back from an injection payload. Entity content or a file outside the folder from a hostile file. Non-protocol output on stdout. Input that the tool's own schema forbids was accepted (boundary, equivalence and negative cases). |
-| **likely** | vetto's reading of what it saw. | A response that reads like a SQL error or a stack trace. A slow call while the server stayed alive. Valid input that was rejected. A result that did not reproduce. |
-| **advice** | Worth knowing; not a defect on its own. | A lenient parser (accepting `example.com/a` as a URL). A readable input error sent as a JSON-RPC error instead of `isError`. |
+| **fail** | An observed fact, seen again in a fresh server process. | The process died. A call and a health check both got no answer. JSON-RPC `-32603`. An exact stack trace signature (`Traceback (most recent call last)`, `at f (file.js:1:2)`) in an error. Output that breaks the tool's own `outputSchema`. Non-protocol output on stdout. The run's canary product, `/etc/passwd` content or `uid=` came back from a payload. Entity content or a file outside the folder from a hostile file. |
+| **note** | Worth knowing; never fails a run. | Input the tool's own schema forbids was accepted (a fail with `--strict` when the violation is clear: out of range, wrong type, missing field). Valid input was rejected, so the tool was not really covered. A readable error sent as a JSON-RPC error instead of `isError`. An error that reads like SQL. A fail that did not happen again in a fresh process. |
 
-What follows from the level:
+What follows:
 
-- **Verdict.** A run is NOT READY only for a proven critical or high finding. Likely findings make it READY WITH RISKS.
-- **Exit code.** By default only proven findings fail the run. `--fail-evidence likely` (or `report.fail_evidence`, or the Action's `fail-evidence` input) also fails on likely ones, and `advice` on everything. `--fail-on` still sets the minimum severity.
-- **SARIF.** A likely finding is at most a `warning`. Advice is a `note`.
+- **Verdict.** Any fail makes a run NOT READY. Notes alone make it READY WITH NOTES.
+- **Exit code.** A fail at or above `--fail-on` (default `low`) fails the run. Notes never do.
+- **SARIF.** A fail gets the level of its severity. A note is a `note`.
+- **Confirmation.** Each fail runs again in a fresh server process (`runs.max_confirmations`, default 40 per scan). The report says "Happened again in a fresh server process".
 
-A level describes the kind of evidence, not a measured precision. "Proven" means vetto observed it directly. It does not mean vetto has measured how often it is right.
-
-The level of each oracle is set in `src/vetto/core/evidence.py`. An oracle can set a different level for one of its branches with `self.fail(..., level=Evidence.LIKELY)`. A test fails if an oracle has no level.
+The outcome of each oracle is set in `src/vetto/core/evidence.py`. An oracle can turn one branch into a note with `self.fail(..., level=Evidence.NOTE)`. A test fails if an oracle has none. Reports from earlier versions load: proven becomes fail, likely and advice become notes.

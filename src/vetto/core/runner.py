@@ -117,6 +117,7 @@ class Runner:
         self.progress = progress or (lambda msg, i, n: None)
         self.redactor = Redactor.from_config(cfg)
         self.octx = OracleContext(config=cfg)
+        self._confirmations = 0
 
     async def run(self, cases: list[TestCase] | None = None) -> RunResult:
         cfg = self.cfg
@@ -178,8 +179,8 @@ class Runner:
             res.actual = f"The server printed {len(noise)}+ non-protocol line(s) on stdout, e.g. {noise[0]!r}."
             res.runs = [CaseRun(passed=False, observation=Observation(), oracle_results=[
                 _OR(oracle="stdout_clean", passed=False, reason=res.actual, severity=Severity.MEDIUM,
-                    level=Evidence.PROVEN)])]
-            res.evidence = Evidence.PROVEN
+                    level=Evidence.FAIL)])]
+            res.evidence = Evidence.FAIL
         return res
 
     async def _baselines(self, target: Target, tools: list[ToolSpec], run: RunResult) -> dict[str, tuple[bool, str]]:
@@ -243,24 +244,32 @@ class Runner:
             decided = [r for r in results if r.passed is not None]
             passed = None if not decided else all(r.passed for r in decided)
             runs.append(CaseRun(passed=passed, oracle_results=results, observation=obs))
-        if n <= 1 and runs and runs[-1].passed is False and any(
-                r.passed is False and r.severity == Severity.CRITICAL for r in runs[-1].oracle_results):
-            # a critical claim must reproduce: run the case once more before reporting it as consistent
-            confirm = True
-            try:
-                obs = await target.execute(case)
-                results = await self.evaluate(case, obs)
-                decided = [r for r in results if r.passed is not None]
-                runs.append(CaseRun(passed=None if not decided else all(r.passed for r in decided),
-                                    oracle_results=results, observation=obs))
-            except Exception:  # noqa: BLE001 - the first run stands
-                pass
-            res = self.aggregate(case, runs, target.reproduce(case))
-            if confirm and res.verdict == Verdict.FLAKY:
-                res.severity = Severity.MEDIUM
-                res.actual = f"Did not reproduce on a second run (unconfirmed). {res.actual}"
-            return res
-        return self.aggregate(case, runs, target.reproduce(case))
+        res = self.aggregate(case, runs, target.reproduce(case))
+        if res.verdict == Verdict.FAIL and res.evidence == Evidence.FAIL:
+            await self._confirm(target, case, res)
+        return res
+
+    async def _confirm(self, target: Target, case: TestCase, res: CaseResult) -> None:
+        """Run a fail again in a fresh server process. One that does not come back is reported as a note.
+
+        A crash left behind by an earlier case, or state that earlier cases built up, can make a call fail
+        that is fine on its own. Only what a clean server does again counts as a fail."""
+        if self._confirmations >= self.cfg.runs.max_confirmations:
+            return
+        self._confirmations += 1
+        try:
+            await target.fresh()
+            obs = await target.execute(case)
+            results = await self.evaluate(case, obs)
+        except Exception:  # noqa: BLE001 - the observed fail stands
+            return
+        again = [r for r in results if r.passed is False and r.level == Evidence.FAIL]
+        res.runs.append(CaseRun(passed=not again, oracle_results=results, observation=obs))
+        res.confirmed = bool(again)
+        if not again:
+            res.verdict = Verdict.FLAKY
+            res.evidence = Evidence.NOTE
+            res.actual = f"Did not happen again in a fresh server process. First run: {res.actual}"
 
     async def evaluate(self, case: TestCase, obs: Observation) -> list[OracleResult]:
         out: list[OracleResult] = []
@@ -278,7 +287,7 @@ class Runner:
             if res.passed is False and res.severity is None:
                 res.severity = ref.severity or case.severity
             out.append(res)
-        stamp(case, out)
+        stamp(case, out, self.cfg.report.strict)
         return out
 
     def aggregate(self, case: TestCase, runs: list[CaseRun], reproduce: str) -> CaseResult:

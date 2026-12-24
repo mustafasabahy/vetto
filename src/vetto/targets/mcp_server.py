@@ -61,6 +61,10 @@ class MCPServerTarget(Target):
     async def stop(self) -> None:
         await self.conn.close()
 
+    async def fresh(self) -> None:
+        await self.conn.reconnect()
+        await self.conn.list_tools()
+
     async def tools(self) -> list[ToolSpec]:
         return self._tools
 

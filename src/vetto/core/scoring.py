@@ -1,4 +1,4 @@
-"""Statistics and the release verdict. There are no letter grades: see docs/oracles.md#evidence-levels."""
+"""Statistics and the release verdict. There are no letter grades: see docs/oracles.md#fail-and-note."""
 
 from __future__ import annotations
 
@@ -62,25 +62,20 @@ def score_run(run: RunResult) -> None:
     order = {c.name: c.order for c in all_techniques()}
     run.scores = sorted(scores, key=lambda s: order.get(s.technique, 999))
 
-    # contract review reads descriptions, it does not execute anything: it informs, it does not decide
-    executed = [r for r in run.results if not r.case.meta.get("static")]
-    run.overall_score = _weighted(executed)
-    # the release verdict follows what the tools did; contract review findings are still reported
-    findings = [f for f in run.findings() if not f.case.meta.get("static")]
-    # NOT READY needs a proven critical or high failure; a likely one is a risk to look at
-    blocking = [f for f in findings if f.verdict == Verdict.FAIL and f.evidence == Evidence.PROVEN]
-    crit = [f for f in blocking if f.severity == Severity.CRITICAL]
-    high = [f for f in blocking if f.severity == Severity.HIGH]
-    decided = [r for r in executed if r.verdict in (Verdict.PASS, Verdict.FAIL, Verdict.FLAKY)]
+    run.overall_score = _weighted(run.results)
+    findings = run.findings()
+    # NOT READY needs a fail: an observed fact, confirmed in a fresh process. Notes never block.
+    blocking = sorted([f for f in findings if f.evidence == Evidence.FAIL], key=lambda f: -f.severity.rank)
+    decided = [r for r in run.results if r.verdict in (Verdict.PASS, Verdict.FAIL, Verdict.FLAKY)]
     if not decided:
         run.verdict = "NO DATA"
         run.verdict_reasons = ["No tool was executed and decided. Check skipped reasons and safety settings."]
-    elif crit or high:
+    elif blocking:
         run.verdict = "NOT READY"
-        run.verdict_reasons = [_reason(f) for f in (crit + high)[:3]]
+        run.verdict_reasons = [_reason(f) for f in blocking[:3]]
     elif findings:
-        run.verdict = "READY WITH RISKS"
-        ranked = sorted(findings, key=lambda f: (-f.severity.rank, -(f.evidence.rank if f.evidence else 0)))
+        run.verdict = "READY WITH NOTES"
+        ranked = sorted(findings, key=lambda f: -f.severity.rank)
         run.verdict_reasons = [_reason(f) for f in ranked[:3]]
     else:
         run.verdict = "READY"
@@ -100,11 +95,9 @@ def evidence_counts(run: RunResult) -> dict[str, int]:
     return counts
 
 
-def exit_code(run: RunResult, fail_on: str, fail_evidence: str = "proven") -> int:
-    """1 when a finding is at least as severe as fail_on and at least as well evidenced as fail_evidence."""
+def exit_code(run: RunResult, fail_on: str = "low") -> int:
+    """1 when a fail (not a note) is at least as severe as fail_on."""
     if fail_on == "never":
         return 0
     threshold = Severity(fail_on).rank
-    floor = Evidence(fail_evidence).rank
-    return 1 if any(f.severity.rank >= threshold and (f.evidence.rank if f.evidence else 0) >= floor
-                    for f in run.findings()) else 0
+    return 1 if any(f.severity.rank >= threshold and f.evidence == Evidence.FAIL for f in run.findings()) else 0

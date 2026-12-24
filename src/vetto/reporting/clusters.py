@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from vetto.core.models import CaseResult, Verdict
+from vetto.core.models import CaseResult, Evidence, Verdict
 
 _CUT = re.compile(r"\s*(Response|Reply|Trace|Args|Indicator|When it failed)\b.*$", re.S)
 _QUOTED = re.compile(r"('[^']*'|\"[^\"]*\")")
@@ -46,6 +46,15 @@ class Cluster:
     @property
     def severity(self):  # type: ignore[no-untyped-def]
         return max((f.severity for f in self.findings), key=lambda s: s.rank)
+
+    @property
+    def outcome(self) -> str:
+        """'fail' when any finding in the group is a fail, else 'note'."""
+        return "fail" if any(f.evidence == Evidence.FAIL for f in self.findings) else "note"
+
+    @property
+    def label(self) -> str:
+        return f"{self.severity.value} {self.outcome}"
 
     @property
     def size(self) -> int:
@@ -107,4 +116,4 @@ def cluster_findings(findings: list[CaseResult]) -> list[Cluster]:
         msg = headline(oracle, f.actual)
         key = (str(tool), oracle, msg)
         groups.setdefault(key, Cluster(*key)).findings.append(f)
-    return sorted(groups.values(), key=lambda c: (-c.severity.rank, -c.size, c.tool))
+    return sorted(groups.values(), key=lambda c: (c.outcome != "fail", -c.severity.rank, -c.size, c.tool))

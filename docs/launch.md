@@ -1,19 +1,22 @@
 # Launch checklist (founder)
 
-Everything here needs an account, a credential, a decision in your name, or a human label. The code,
+Everything here needs an account, a credential or a decision in your name. The code,
 workflows and site are ready for it.
 
 ## Accounts and names
 
 1. Create a PyPI account with 2FA.
-2. On pypi.org, under "Publishing", add a **pending publisher** for each project:
-   - project `vetto`: owner `mustafasabahy`, repository `vetto`, workflow `release.yml`, environment `pypi`;
-   - project `errorbar`: owner `mustafasabahy`, repository `errorbar`, workflow `release.yml`, environment `pypi`.
+2. On pypi.org, under "Publishing", add a **pending publisher**: project `vetto`, owner `mustafasabahy`,
+   repository `vetto`, workflow `release.yml`, environment `pypi`.
 
    A pending publisher does not reserve the name. The name is taken only by the first successful upload.
-3. Publish the draft GitHub Release `v0.1.0` of vetto. That runs `release.yml`: tests, build, a clean-install
-   scan, then the upload to PyPI.
-4. Optional: reserve the names on npm and run a trademark search.
+3. Publish the draft GitHub Release `v0.2.0` of vetto, after the work on `main` is merged. Publishing creates
+   the tag on `main` and runs `release.yml`: tests, build, a clean-install scan, then the upload to PyPI.
+   Do not publish `v0.1.0`: that tag holds the code from before the cut (agent testing, LLM judge).
+4. GitHub Marketplace: open `action.yml` on GitHub, choose "Draft a release", tick "Publish this Action to
+   the GitHub Marketplace" (it asks you to accept the Marketplace terms once), and use the same `v0.2.0`
+   release. Then move the `v0` tag to it, so `uses: mustafasabahy/vetto@v0` gets the new version.
+5. Optional: reserve the names on npm and run a trademark search.
 
 ## Domain
 
@@ -25,21 +28,12 @@ workflows and site are ready for it.
    - a subdomain gets a `CNAME` to `mustafasabahy.github.io`.
 3. Once the certificate is issued, turn on "Enforce HTTPS".
 
-## errorbar
+## Before you post
 
-1. Review the private repository, then make it public.
-2. Publish its `v0.1.0a1` release.
-3. Find a statistician to review `src/errorbar/stats.py` and `tests/test_coverage.py` by name before any
-   public post about it.
-
-## Evidence before Show HN (the launch gate in the vision)
-
-1. Label the pilot (`~/Developer/vetto-pilot/labels`, 75 cases) and get a second labeller for the same cases.
-2. Choose 50 or more servers that vetto was never tuned on, write the list down first, and scan them in a
-   container or the sandbox profile from the pilot.
-3. Label 100 or more findings. Publish the precision of proven findings, with its interval, in
-   `docs/precision.md`.
-4. Report any real bug privately to its maintainer first. See `docs/responsible-disclosure.md`.
+1. Check that the `official-servers` workflow and the bug zoo are green on `main` (see `docs/precision.md`).
+   No human labeling is needed: those two gates are how vetto checks itself.
+2. Report any real bug vetto finds in someone else's server privately to its maintainer first. See
+   `docs/responsible-disclosure.md`.
 
 ## Posts
 

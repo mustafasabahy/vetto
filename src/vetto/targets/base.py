@@ -27,6 +27,10 @@ class Target(ABC):
     def reproduce(self, case: TestCase) -> str:
         return ""
 
+    @abstractmethod
+    async def fresh(self) -> None:
+        """Start over with a new server process (stdio) or a new session (http)."""
+
     async def __aenter__(self) -> Target:
         await self.start()
         return self

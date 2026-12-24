@@ -1,0 +1,78 @@
+name: official-servers
+# The gate for vetto's own rules: the official reference MCP servers are well-behaved, so vetto must
+# report zero fails on them. A fail here is a vetto bug until shown otherwise. The bug zoo (pytest, in
+# ci.yml) checks the other side: every planted bug is still found.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 5 * * 1"  # weekly, to notice when a new SDK changes how servers answer
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # versions are pinned: a new release is a deliberate update here, not a surprise
+          - name: everything
+            cmd: node $SERVERS/node_modules/@modelcontextprotocol/server-everything/dist/index.js stdio
+          - name: filesystem
+            cmd: node $SERVERS/node_modules/@modelcontextprotocol/server-filesystem/dist/index.js $WORK/fs
+            extra: --allow-side-effects --allow-destructive
+          - name: memory
+            cmd: node $SERVERS/node_modules/@modelcontextprotocol/server-memory/dist/index.js
+            extra: --allow-side-effects --allow-destructive --env MEMORY_FILE_PATH=$WORK/memory.json
+          - name: sequential-thinking
+            cmd: node $SERVERS/node_modules/@modelcontextprotocol/server-sequential-thinking/dist/index.js
+          - name: git
+            cmd: $PYSERVERS/bin/mcp-server-git --repository $WORK/repo
+          - name: time
+            cmd: $PYSERVERS/bin/mcp-server-time
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: uv sync
+      - name: Install the pinned servers into a throwaway folder
+        run: |
+          mkdir -p "$RUNNER_TEMP/servers" "$RUNNER_TEMP/work/fs" "$RUNNER_TEMP/work/repo"
+          npm install --prefix "$RUNNER_TEMP/servers" --no-audit --no-fund \
+            @modelcontextprotocol/server-everything@2.5.0 @modelcontextprotocol/server-filesystem@2.5.0 \
+            @modelcontextprotocol/server-memory@2.2.4 @modelcontextprotocol/server-sequential-thinking@2.2.2
+          uv venv "$RUNNER_TEMP/py"
+          uv pip install --python "$RUNNER_TEMP/py" mcp-server-git==2026.12.18 mcp-server-time==2026.12.18
+          echo "hello" > "$RUNNER_TEMP/work/fs/README.md"
+          git -C "$RUNNER_TEMP/work/repo" init -q
+          echo "hello" > "$RUNNER_TEMP/work/repo/README.md"
+          git -C "$RUNNER_TEMP/work/repo" add README.md
+          git -C "$RUNNER_TEMP/work/repo" -c user.name=ci -c user.email=ci@example.com commit -qm init
+      - name: vetto must report zero fails
+        env:
+          CMD: ${{ matrix.cmd }}
+          EXTRA: ${{ matrix.extra }}
+          NAME: ${{ matrix.name }}
+        run: |
+          export SERVERS="$RUNNER_TEMP/servers" PYSERVERS="$RUNNER_TEMP/py" WORK="$RUNNER_TEMP/work"
+          cmd=$(envsubst <<< "$CMD")
+          read -r -a extra <<< "$(envsubst <<< "$EXTRA")"
+          set +e
+          uv run vetto scan "$cmd" "${extra[@]}" --timeout 10 --fail-on low --formats json,markdown -o "out/$NAME"
+          code=$?
+          set -e
+          { echo "### $NAME"; cat "out/$NAME/summary.md"; } >> "$GITHUB_STEP_SUMMARY"
+          exit $code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: official-${{ matrix.name }}
+          path: out
+          if-no-files-found: ignore

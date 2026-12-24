@@ -93,8 +93,8 @@ def _resolve_config(target: str | None, config: Path | None, **flags: Any) -> Co
         cfg.report.output_dir = str(flags["output"])
     if flags.get("fail_on"):
         cfg.report.fail_on = flags["fail_on"]
-    if flags.get("fail_evidence"):
-        cfg.report.fail_evidence = _fail_evidence(flags["fail_evidence"])
+    if flags.get("strict"):
+        cfg.report.strict = True
     if flags.get("baseline"):
         cfg.report.baseline = str(flags["baseline"])
     if flags.get("formats"):
@@ -136,7 +136,7 @@ def _execute(cfg: Config) -> int:
         print_report(run, console)
     for kind, p in paths.items():
         console.print(f"[dim]{kind}:[/] {p}")
-    return exit_code(run, cfg.report.fail_on, cfg.report.fail_evidence)
+    return exit_code(run, cfg.report.fail_on)
 
 
 Target = Annotated[str | None, typer.Argument(help="MCP server command (quoted), http(s) URL, or vetto.yaml")]
@@ -160,16 +160,17 @@ def scan(
     seed: Annotated[int | None, typer.Option(help="Random seed")] = None,
     output: Annotated[Path | None, typer.Option("--output", "-o", help="Report directory")] = None,
     formats: Annotated[str | None, typer.Option(help="terminal,json,junit,sarif,badge,markdown")] = None,
-    fail_on: Annotated[str | None, typer.Option(help="critical|high|medium|low|never")] = None,
-    fail_evidence: Annotated[str | None, typer.Option(
-        help="proven|likely|advice: the weakest evidence that may fail the run (default proven)")] = None,
+    fail_on: Annotated[str | None, typer.Option(
+        help="critical|high|medium|low|never: lowest severity of a fail that fails the run (default low)")] = None,
+    strict: Annotated[bool, typer.Option(
+        "--strict", help="Input the schema clearly forbids that was accepted is a fail, not a note")] = False,
     env: EnvOpt = None,
     baseline: BaselineOpt = None,
 ) -> None:
     """Generate test cases from the server's own contract, run them, and print the report."""
     cfg = _resolve_config(target, config, env=env, techniques=techniques, allow_side_effects=allow_side_effects,
                           allow_destructive=allow_destructive, timeout=timeout, seed=seed,
-                          output=output, formats=formats, fail_on=fail_on, fail_evidence=fail_evidence,
+                          output=output, formats=formats, fail_on=fail_on, strict=strict,
                           baseline=baseline)
     raise typer.Exit(_execute(cfg))
 
@@ -201,13 +202,6 @@ def lock(
     waived = len(result.suppressed_findings())
     console.print(f"[green]Wrote {n} finding(s)[/] to {out}" + (f" ({waived} of them waived)" if waived else "")
                   + f". Commit it, then run: vetto scan --baseline {out}")
-
-
-def _fail_evidence(value: str) -> Any:
-    if value not in ("proven", "likely", "advice"):
-        err.print(f"[red]Config error:[/] --fail-evidence must be proven, likely or advice, not {escape(value)!r}.")
-        raise typer.Exit(EXIT_CONFIG)
-    return value
 
 
 @app.command()

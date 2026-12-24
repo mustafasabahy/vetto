@@ -179,7 +179,7 @@ class HostileFileHandled(Oracle):
             if kind == "deep" and not r.is_error and not r.protocol_error and SHALLOW in out and DEEP not in out:
                 return self.fail(f"'{st.call.tool}' dropped text nested {DEPTH} levels deep without an error or a "
                                  "warning. The result looks complete but is not.", Severity.MEDIUM,
-                                 level=Evidence.LIKELY, step=i)
+                                 level=Evidence.NOTE, step=i)
         return self.ok("Hostile file handled safely.")
 
 

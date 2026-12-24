@@ -16,8 +16,8 @@ SEV_STYLE = {
     Severity.LOW: "cyan",
     Severity.INFO: "dim",
 }
-EVIDENCE_STYLE = {Evidence.PROVEN: "bold", Evidence.LIKELY: "", Evidence.ADVICE: "dim"}
-VERDICT_STYLE = {"READY": "bold green", "READY WITH RISKS": "bold yellow", "NOT READY": "bold red", "NO DATA": "dim"}
+EVIDENCE_STYLE = {Evidence.FAIL: "bold red", Evidence.NOTE: "dim"}
+VERDICT_STYLE = {"READY": "bold green", "READY WITH NOTES": "bold yellow", "NOT READY": "bold red", "NO DATA": "dim"}
 
 
 def bar(score: float | None, width: int = 12) -> Text:
@@ -61,15 +61,14 @@ def evidence_line(run: RunResult) -> Text:
     from vetto.core.scoring import evidence_counts
 
     c = evidence_counts(run)
-    return Text.assemble(("Findings: ", "bold"), (f"{c['proven']} proven", "bold"), " · ", f"{c['likely']} likely",
-                         " · ", (f"{c['advice']} advice", "dim"),
-                         ("   (only proven critical/high findings make it NOT READY)", "dim"))
+    return Text.assemble(("Findings: ", "bold"), (f"{c['fail']} fail", "bold"), " · ", (f"{c['note']} note", "dim"),
+                         ("   (only a fail makes it NOT READY; notes never fail a run)", "dim"))
 
 
 def suppressed_line(run: RunResult) -> Text:
     s = run.suppressed_findings()
     waived = sum(1 for r in s if (r.suppressed or "").startswith("waived"))
-    return Text(f"Not counted: {len(s) - waived} in baseline · {waived} waived (listed in the HTML and JSON reports)",
+    return Text(f"Not counted: {len(s) - waived} in baseline · {waived} waived (listed in run.json)",
                 style="dim")
 
 
@@ -93,6 +92,8 @@ def finding_block(r: CaseResult, i: int) -> Panel:
     lines = [head, Text(r.case.rationale, style="dim")]
     if r.verdict == Verdict.FLAKY and r.ci_low is not None:
         lines.append(Text(f"Pass rate {r.passes}/{r.total} (95% CI {r.ci_low:.0%}–{r.ci_high:.0%})", style="yellow"))
+    if r.confirmed:
+        lines.append(Text("Happened again in a fresh server process.", style="dim"))
     lines.append(Text.assemble(("Expected: ", "bold"), r.expected))
     lines.append(Text.assemble(("Actual:   ", "bold"), r.actual))
     if r.reproduce:
@@ -121,7 +122,7 @@ def print_report(run: RunResult, console: Console | None = None, max_findings: i
         t.add_column("Seen with", style="dim")
         for c in clusters[:15]:
             # plain Text, not markup strings: tool names and messages come from the server under test
-            t.add_row(Text(c.severity.value, style=SEV_STYLE[c.severity]), Text(c.tool),
+            t.add_row(Text(c.label, style=SEV_STYLE[c.severity] if c.outcome == "fail" else "dim"), Text(c.tool),
                       Text(c.message + (" (flaky)" if c.flaky else "")), str(c.size), Text(", ".join(c.examples)))
         console.print(t)
         console.print(Text(f"\nFindings ({len(findings)})", style="bold"))

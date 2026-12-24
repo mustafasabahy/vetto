@@ -1,58 +1,55 @@
-"""Evidence levels: how directly each finding was observed.
+"""The two outcomes: fail and note.
 
-Only proven findings fail CI by default (``--fail-evidence``) and only proven critical or high findings
-make a run NOT READY. A level describes the kind of evidence, not a measured precision.
+A fail is an observed fact (see ``DEFAULT_LEVEL``) and only a fail can make a run NOT READY or fail CI.
+Everything else vetto saw is a note. With ``--strict``, input the schema clearly forbids that was
+accepted is a fail too.
 
-Every registered oracle has a default level here; a test fails when an oracle is added without one. An
-oracle overrides the default for a single failure with ``self.fail(..., level=Evidence.X)`` when one of
-its branches is weaker or stronger than the rest (a hang is proven, a slow call is advice).
+Every registered oracle has a default outcome here; a test fails when an oracle is added without one. An
+oracle overrides it for a single failure with ``self.fail(..., level=Evidence.NOTE)`` when one of its
+branches is an interpretation rather than a fact.
 """
 
 from __future__ import annotations
 
 from vetto.core.models import CaseResult, Evidence, OracleResult, TestCase, Verdict
 
-P, L, A = Evidence.PROVEN, Evidence.LIKELY, Evidence.ADVICE
+F, N = Evidence.FAIL, Evidence.NOTE
 
 DEFAULT_LEVEL: dict[str, Evidence] = {
-    # observed facts
-    "no_crash": P,                  # the process died or stopped answering health checks
-    "no_unhandled_exception": P,    # a raw exception came back as JSON-RPC -32603
-    "schema_conformance": P,        # the result broke the tool's own outputSchema
-    "security_not_executed": P,     # the payload's product, /etc/passwd or uid= came back
-    "hostile_file_handled": P,      # entity content, entity expansion, a file outside the folder
-    "stdout_clean": P,              # non-protocol bytes on a stdio server's stdout
-    "rejects_invalid": P,           # input its own schema forbids was accepted
-    # vetto's interpretation
-    "accepts_valid": L,
-    "no_stack_trace_leak": L,
+    "no_crash": F,                  # the process died, or the call and a health check both got no answer
+    "no_unhandled_exception": F,    # JSON-RPC -32603 or a raw stack trace instead of a tool result
+    "schema_conformance": F,        # the result broke the tool's own outputSchema
+    "security_not_executed": F,     # the payload's product, /etc/passwd or uid= came back
+    "hostile_file_handled": F,      # entity content, entity expansion, a file outside the folder
+    "stdout_clean": F,              # non-protocol bytes on a stdio server's stdout
+    "no_stack_trace_leak": F,       # an exact stack trace signature in an error
+    "rejects_invalid": N,           # input its own schema forbids was accepted (a fail with --strict)
+    "accepts_valid": N,             # valid input was rejected: the tool is not covered
 }
 
 # Cases whose 'must reject' comes straight from the schema.
 SCHEMA_TECHNIQUES = frozenset({"boundary", "equivalence", "negative"})
 
 
-def level_of(case: TestCase, result: OracleResult) -> Evidence:
+def level_of(case: TestCase, result: OracleResult, strict: bool = False) -> Evidence:
     if result.level is not None:
         return result.level
-    base = DEFAULT_LEVEL.get(result.oracle, L)
-    if result.oracle == "rejects_invalid" and case.technique not in SCHEMA_TECHNIQUES:
-        return L
-    return base
+    if (strict and result.oracle == "rejects_invalid" and case.technique in SCHEMA_TECHNIQUES
+            and (result.evidence or {}).get("clear")):
+        return F
+    return DEFAULT_LEVEL.get(result.oracle, N)
 
 
-def stamp(case: TestCase, results: list[OracleResult]) -> None:
-    """Set the level on every failing oracle result."""
+def stamp(case: TestCase, results: list[OracleResult], strict: bool = False) -> None:
+    """Set the outcome on every failing oracle result."""
     for r in results:
         if r.passed is False:
-            r.level = level_of(case, r)
+            r.level = level_of(case, r, strict)
 
 
 def case_level(res: CaseResult, deciding: OracleResult | None) -> Evidence | None:
-    """The level of the oracle that decided the case's severity. A flaky result is at most likely."""
+    """The outcome of the oracle that decided the case. A result that did not reproduce is a note."""
     if res.verdict not in (Verdict.FAIL, Verdict.FLAKY) or deciding is None:
         return None
     level = deciding.level or level_of(res.case, deciding)
-    if res.verdict == Verdict.FLAKY and level == P:
-        return L
-    return level
+    return N if res.verdict == Verdict.FLAKY else level

@@ -237,7 +237,7 @@ def test_wilson_interval_is_honest_for_small_samples() -> None:
 
 
 def _result(sev: Severity, verdict: Verdict = Verdict.FAIL, title: str = "t", actual: str = "x",
-            evidence: Evidence | None = Evidence.PROVEN) -> CaseResult:
+            evidence: Evidence | None = Evidence.FAIL) -> CaseResult:
     case = TestCase(technique="boundary", title=title, rationale="", target_kind=TargetKind.MCP_SERVER, severity=sev)
     failed = verdict in (Verdict.FAIL, Verdict.FLAKY)
     return CaseResult(case=case, verdict=verdict, severity=sev, actual=actual, evidence=evidence if failed else None)
@@ -251,7 +251,7 @@ def test_no_letter_grades_anywhere() -> None:
                     results=[_result(Severity.HIGH)])
     score_run(run)
     assert "overall_grade" not in run.model_dump() and "grade" not in TechniqueScore.model_fields
-    assert json.loads(badge_json(run)) == {"schemaVersion": 1, "label": "contract", "message": "1 proven",
+    assert json.loads(badge_json(run)) == {"schemaVersion": 1, "label": "contract", "message": "1 failing",
                                             "color": "red"}
     assert "Grade" not in markdown_summary(run)
     # results.json files written before grades were removed still load
@@ -264,7 +264,7 @@ def test_badge_passing_and_no_data() -> None:
     from vetto.reporting.ci import badge_json
 
     run = RunResult(vetto_version="t", target={}, target_kind=TargetKind.MCP_SERVER, seed=1,
-                    results=[_result(Severity.HIGH, Verdict.PASS), _result(Severity.LOW, evidence=Evidence.LIKELY)])
+                    results=[_result(Severity.HIGH, Verdict.PASS), _result(Severity.LOW, evidence=Evidence.NOTE)])
     score_run(run)
     assert json.loads(badge_json(run))["message"] == "passing"
     empty = RunResult(vetto_version="t", target={}, target_kind=TargetKind.MCP_SERVER, seed=1)
@@ -292,41 +292,40 @@ def test_verdicts() -> None:
     run = RunResult(vetto_version="t", target={}, target_kind=TargetKind.MCP_SERVER, seed=1, results=passing)
     score_run(run)
     assert run.verdict == "READY"
+    run.results.append(_result(Severity.CRITICAL, evidence=Evidence.NOTE))
+    score_run(run)
+    assert run.verdict == "READY WITH NOTES", "a note never blocks, whatever its severity"
     run.results.append(_result(Severity.LOW))
     score_run(run)
-    assert run.verdict == "READY WITH RISKS"
-    run.results.append(_result(Severity.CRITICAL, evidence=Evidence.LIKELY))
-    score_run(run)
-    assert run.verdict == "READY WITH RISKS", "a likely critical finding is a risk, not a blocker"
-    run.results.append(_result(Severity.CRITICAL))
-    score_run(run)
-    assert run.verdict == "NOT READY"
-    assert run.verdict_reasons[0].startswith("[critical proven]")
+    assert run.verdict == "NOT READY", "any fail blocks"
+    assert run.verdict_reasons[0].startswith("[low fail]")
 
 
-@pytest.mark.parametrize(("evidence", "fail_evidence", "code"), [
-    (Evidence.PROVEN, "proven", 1),
-    (Evidence.LIKELY, "proven", 0),
-    (Evidence.LIKELY, "likely", 1),
-    (Evidence.ADVICE, "likely", 0),
-    (Evidence.ADVICE, "advice", 1),
-    (Evidence.PROVEN, "advice", 1),
+@pytest.mark.parametrize(("evidence", "fail_on", "code"), [
+    (Evidence.FAIL, "low", 1),
+    (Evidence.FAIL, "high", 1),
+    (Evidence.FAIL, "critical", 0),  # severity still filters
+    (Evidence.FAIL, "never", 0),
+    (Evidence.NOTE, "low", 0),
 ])
-def test_exit_code_needs_enough_evidence(evidence: Evidence, fail_evidence: str, code: int) -> None:
+def test_only_fails_fail_the_run(evidence: Evidence, fail_on: str, code: int) -> None:
     run = RunResult(vetto_version="t", target={}, target_kind=TargetKind.MCP_SERVER, seed=1,
                     results=[_result(Severity.HIGH, evidence=evidence)])
-    assert exit_code(run, "high", fail_evidence) == code
-    assert exit_code(run, "critical", fail_evidence) == 0  # severity still filters
-    assert exit_code(run, "never", "advice") == 0
+    assert exit_code(run, fail_on) == code
 
 
-def test_sarif_caps_likely_findings_at_warning() -> None:
+def test_sarif_notes_are_notes() -> None:
     from vetto.reporting.ci import sarif_level
 
     assert sarif_level(_result(Severity.CRITICAL)) == "error"
-    assert sarif_level(_result(Severity.CRITICAL, evidence=Evidence.LIKELY)) == "warning"
-    assert sarif_level(_result(Severity.HIGH, evidence=Evidence.ADVICE)) == "note"
-    assert sarif_level(_result(Severity.LOW, evidence=Evidence.LIKELY)) == "note"
+    assert sarif_level(_result(Severity.CRITICAL, evidence=Evidence.NOTE)) == "note"
+
+
+def test_old_reports_load_with_two_outcomes() -> None:
+    assert Evidence("proven") is Evidence.FAIL and Evidence("likely") is Evidence.NOTE
+    assert Evidence("advice") is Evidence.NOTE
+    old = RunResult(vetto_version="t", target={}, target_kind=TargetKind.MCP_SERVER, seed=1).model_dump(mode="json")
+    assert RunResult.model_validate(old | {"verdict": "READY WITH RISKS"}).verdict == "READY WITH NOTES"
 
 
 # ------------------------------------------------------------------------- faults
@@ -406,18 +405,20 @@ def test_backpressure_is_not_a_rejection() -> None:
     assert res.passed is True
 
 
-def test_clean_protocol_error_is_medium_raw_crash_is_high() -> None:
+def test_internal_error_is_a_fail_a_readable_protocol_error_is_a_note() -> None:
     from vetto.config import config_for_command
     from vetto.core.oracle import OracleContext
     from vetto.judges.deterministic import NoUnhandledException
 
     _, case = _accept_case()
     ctx = OracleContext(config=config_for_command("x"))
-    clean = ToolCallRecord(tool="x", protocol_error="MCPError: Invalid URL format: abc", protocol_error_code=-32603)
-    raw = ToolCallRecord(tool="x", protocol_error="MCPError: TypeError: Cannot read properties of undefined (reading 'map')",
-                         protocol_error_code=-32603)
-    assert asyncio.run(NoUnhandledException().evaluate(case, _obs(clean), {}, ctx)).severity == Severity.MEDIUM
-    assert asyncio.run(NoUnhandledException().evaluate(case, _obs(raw), {}, ctx)).severity == Severity.HIGH
+    readable = ToolCallRecord(tool="x", protocol_error="MCPError: Invalid URL format: abc", protocol_error_code=-32000)
+    internal = ToolCallRecord(tool="x", protocol_error="MCPError: Cannot read properties of undefined (reading 'map')",
+                              protocol_error_code=-32603)
+    note = asyncio.run(NoUnhandledException().evaluate(case, _obs(readable), {}, ctx))
+    assert note.passed is False and note.level == Evidence.NOTE
+    fail = asyncio.run(NoUnhandledException().evaluate(case, _obs(internal), {}, ctx))
+    assert fail.passed is False and fail.level is None and fail.severity == Severity.HIGH  # default level: fail
 
 
 def test_field_description_reads_nested_fields() -> None:
@@ -538,7 +539,7 @@ def test_integer_boundaries_are_ints_even_when_the_schema_writes_floats() -> Non
     assert isinstance(tp.base_args["petId"], int)
 
 
-def test_node_modules_in_normal_content_is_not_a_leak() -> None:
+def test_an_internal_path_alone_is_not_a_leak() -> None:
     from vetto.config import config_for_command
     from vetto.core.oracle import OracleContext
     from vetto.judges.deterministic import NoStackTraceLeak
@@ -548,7 +549,7 @@ def test_node_modules_in_normal_content_is_not_a_leak() -> None:
     content = ToolCallRecord(tool="x", result_text='{"$schema": "./node_modules/nx/schemas/nx-schema.json"}')
     error = ToolCallRecord(tool="x", is_error=True, result_text="Cannot find module /app/node_modules/x/index.js")
     assert asyncio.run(NoStackTraceLeak().evaluate(case, _obs(content), {}, ctx)).passed is True
-    assert asyncio.run(NoStackTraceLeak().evaluate(case, _obs(error), {}, ctx)).passed is False
+    assert asyncio.run(NoStackTraceLeak().evaluate(case, _obs(error), {}, ctx)).passed is True
 
 
 def test_example_problems_flags_unknown_tools_and_schema_mismatches() -> None:
@@ -785,10 +786,10 @@ def test_every_registered_oracle_has_an_evidence_level() -> None:
 
 
 @pytest.mark.parametrize(("technique", "oracle", "params", "level"), [
-    ("boundary", "rejects_invalid", {}, Evidence.PROVEN),
-    ("boundary", "rejects_invalid", {"lenient": True}, Evidence.ADVICE),
-    ("security", "security_not_executed", {"kind": "sql_injection"}, Evidence.LIKELY),
-    ("security", "security_not_executed", {"kind": "command_injection", "proof": "42"}, Evidence.PROVEN),
+    ("boundary", "rejects_invalid", {}, Evidence.NOTE),
+    ("boundary", "rejects_invalid", {"lenient": True}, Evidence.NOTE),
+    ("security", "security_not_executed", {"kind": "sql_injection"}, Evidence.NOTE),
+    ("security", "security_not_executed", {"kind": "command_injection", "proof": "42"}, Evidence.FAIL),
 ])
 async def test_evidence_level_of_a_failure(technique: str, oracle: str, params: dict, level: Evidence) -> None:
     from vetto.config import Config
@@ -815,3 +816,107 @@ def test_defaults_that_break_their_schema_are_not_used() -> None:
                                                "variables": {"type": "string", "default": None}}, "required": ["query"]}
     present = [p for p in tool_probes(schema).probes if p.field == "variables" and p.label == "optional field present"]
     assert present and present[0].value is not None
+
+
+@pytest.mark.parametrize(("params", "strict", "level"), [
+    ({}, True, Evidence.FAIL),                   # a clear violation is a fail with --strict
+    ({"lenient": True}, True, Evidence.NOTE),    # leniency stays a note
+    ({}, False, Evidence.NOTE),
+])
+async def test_strict_makes_clear_violations_fail(params: dict, strict: bool, level: Evidence) -> None:
+    from vetto.config import Config
+    from vetto.core.evidence import stamp
+    from vetto.core.models import StepOutcome, ToolCall
+    from vetto.core.oracle import OracleContext, get_oracle
+
+    call = ToolCall(tool="t", arguments={"n": 31}, expect=Expectation.REJECT, label="max+1")
+    obs = Observation(steps=[StepOutcome(call=call, record=ToolCallRecord(tool="t", arguments={}, result_text="ok"))])
+    case = TestCase(technique="boundary", title="t", rationale="r", target_kind=TargetKind.MCP_SERVER, calls=[call])
+    cfg = Config.model_validate({"target": {"kind": "mcp_server", "mcp": {"command": "x"}}})
+    res = await get_oracle("rejects_invalid").evaluate(case, obs, params, OracleContext(config=cfg))
+    stamp(case, [res], strict)
+    assert res.level == level
+
+
+def test_slow_tools_are_skipped_by_name() -> None:
+    from vetto.config import SafetyConfig
+    from vetto.core.models import ToolSpec
+    from vetto.safety import is_allowed, slow_by_design
+
+    assert slow_by_design(ToolSpec(name="trigger-long-running-operation"))
+    assert slow_by_design(ToolSpec(name="sleep"))
+    assert not slow_by_design(ToolSpec(name="get_weather", description="Waits for the weather API to answer."))
+    slow = ToolSpec(name="sleep", risk=Risk.SAFE)
+    assert not is_allowed(slow, SafetyConfig())[0]
+    assert is_allowed(slow, SafetyConfig(tool_allowlist=["sleep"]))[0]
+
+
+async def test_slow_call_on_a_live_server_is_not_a_finding() -> None:
+    from vetto.config import Config
+    from vetto.core.models import StepOutcome, ToolCall
+    from vetto.core.oracle import OracleContext, get_oracle
+
+    call = ToolCall(tool="t", arguments={})
+    cfg = Config.model_validate({"target": {"kind": "mcp_server", "mcp": {"command": "x"}}})
+    slow = Observation(steps=[StepOutcome(call=call, record=ToolCallRecord(tool="t", timed_out=True), server_alive_after=True)])
+    dead = Observation(steps=[StepOutcome(call=call, record=ToolCallRecord(tool="t", timed_out=True), server_alive_after=False)])
+    case = TestCase(technique="boundary", title="t", rationale="r", target_kind=TargetKind.MCP_SERVER, calls=[call])
+    assert (await get_oracle("no_crash").evaluate(case, slow, {}, OracleContext(config=cfg))).passed is None
+    assert (await get_oracle("no_crash").evaluate(case, dead, {}, OracleContext(config=cfg))).passed is False
+
+
+@pytest.mark.parametrize(("text", "is_error", "found"), [
+    ("Traceback (most recent call last):\n  File \"x.py\", line 3", True, True),
+    ("TypeError: boom\n    at handler (/app/server.js:10:5)", True, True),
+    ("Traceback (most recent call last):", False, False),   # normal content may quote one
+    ('File "x.py", line 3 has a typo', True, False),         # a path and a line alone are not a trace
+])
+async def test_stack_trace_needs_an_exact_signature_in_an_error(text: str, is_error: bool, found: bool) -> None:
+    from vetto.config import Config
+    from vetto.core.models import StepOutcome, ToolCall
+    from vetto.core.oracle import OracleContext, get_oracle
+
+    call = ToolCall(tool="t", arguments={})
+    obs = Observation(steps=[StepOutcome(call=call, record=ToolCallRecord(tool="t", result_text=text, is_error=is_error))])
+    case = TestCase(technique="negative", title="t", rationale="r", target_kind=TargetKind.MCP_SERVER, calls=[call])
+    cfg = Config.model_validate({"target": {"kind": "mcp_server", "mcp": {"command": "x"}}})
+    res = await get_oracle("no_stack_trace_leak").evaluate(case, obs, {}, OracleContext(config=cfg))
+    assert (res.passed is False) == found
+
+
+@pytest.mark.parametrize(("crash_again", "verdict", "level", "confirmed"), [
+    (True, Verdict.FAIL, Evidence.FAIL, True),
+    (False, Verdict.FLAKY, Evidence.NOTE, False),  # only happened after earlier cases: a note
+])
+async def test_a_fail_must_happen_again_in_a_fresh_process(crash_again: bool, verdict: Verdict, level: Evidence,
+                                                         confirmed: bool) -> None:
+    from vetto.config import config_for_command
+    from vetto.core.models import OracleRef, StepOutcome, ToolCall
+    from vetto.core.runner import Runner
+    from vetto.targets.base import Target
+
+    call = ToolCall(tool="t", arguments={})
+
+    class Fake(Target):
+        kind = TargetKind.MCP_SERVER
+        restarted = False
+
+        async def start(self) -> None: ...
+        async def stop(self) -> None: ...
+        async def tools(self) -> list: return []
+        def describe(self) -> dict: return {}
+
+        async def fresh(self) -> None:
+            self.restarted = True
+
+        async def execute(self, case: TestCase) -> Observation:
+            alive = self.restarted and not crash_again
+            return Observation(steps=[StepOutcome(call=call, record=ToolCallRecord(tool="t", protocol_error="closed"),
+                                                  server_alive_after=alive)])
+
+    case = TestCase(technique="negative", title="t", rationale="r", target_kind=TargetKind.MCP_SERVER, calls=[call],
+                    oracles=[OracleRef(name="no_crash")])
+    fake = Fake()
+    res = await Runner(config_for_command("x")).run_case(fake, case)
+    assert fake.restarted
+    assert (res.verdict, res.evidence, res.confirmed) == (verdict, level, confirmed)

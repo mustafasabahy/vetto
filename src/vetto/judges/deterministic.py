@@ -15,14 +15,13 @@ from vetto.core.models import (
 )
 from vetto.core.oracle import Oracle, OracleContext, register
 
-_RAW_EXCEPTION = re.compile(
-    r"Traceback|TypeError|AttributeError|KeyError|IndexError|ValueError|ReferenceError|NoneType|undefined \(reading|"
-    r"object has no attribute|\bat .+:\d+:\d+|File \".+\", line \d+|Internal (server )?error|Tool execution error")
 _BACKPRESSURE = re.compile(r"(?i)rate.?limit|too many requests|capacity is full|server is busy|retry after|try again later|"
                           r"status code 429|\b429\b")
-_STACK_TRACE = re.compile(
-    r"Traceback \(most recent call last\)|^\s+at [\w$.<>]+ \(.*:\d+:\d+\)|File \"[^\"]+\", line \d+|"
-    r"Exception in thread|\.java:\d+\)|panic: |goroutine \d+ \[",
+# Exact signatures of a stack trace from a crashed handler (Python, Node, Java, Go). A path and a line
+# number alone are not enough: a diff or a log viewer shows those on purpose.
+STACK_TRACE = re.compile(
+    r"Traceback \(most recent call last\)|^\s+at [\w$.<>]+ \([^)\n]*:\d+:\d+\)|"
+    r"Exception in thread \"|^\s+at [\w$.]+\([\w$]+\.java:\d+\)|^panic: |^goroutine \d+ \[",
     re.MULTILINE,
 )
 _STATE_CONFLICT = re.compile(r"(?i)\balready exists?\b|\bexists already\b|\bEEXIST\b|\bduplicate (key|entry|name)\b")
@@ -34,20 +33,22 @@ _STATE_CONFLICT = re.compile(r"(?i)\balready exists?\b|\bexists already\b|\bEEXI
 @register
 class NoCrash(Oracle):
     name = "no_crash"
-    description = "The server stays alive and answers within the timeout."
+    description = "The server stays alive: no crash, and no hang that a health check confirms."
 
     async def evaluate(self, case: TestCase, obs: Observation, params: dict[str, Any], ctx: OracleContext) -> OracleResult:
+        slow = None
         for i, st in enumerate(obs.steps):
-            if st.record.timed_out:
-                if not st.server_alive_after:
-                    return self.fail(f"'{st.call.tool}' hangs: {st.record.protocol_error} and stopped answering health "
-                                     "checks (it had to be restarted).", Severity.CRITICAL, step=i)
-                # the server is still responsive: a slow call (often a slow upstream API), not a dead server
-                return self.fail(f"'{st.call.tool}' is too slow: no answer within the timeout, although the server "
-                                 "stayed responsive.", Severity.MEDIUM, level=Evidence.LIKELY, step=i)
+            if st.record.timed_out and not st.server_alive_after:
+                return self.fail(f"'{st.call.tool}' hangs: {st.record.protocol_error} and stopped answering health "
+                                 "checks (it had to be restarted).", Severity.CRITICAL, step=i)
             if not st.server_alive_after:
                 return self.fail(f"Server process died during '{st.call.tool}' (step {i + 1}): {st.record.protocol_error}.",
                                  Severity.CRITICAL, step=i)
+            if st.record.timed_out:
+                slow = st.call.tool  # still answering health checks: slow, which is not a finding
+        if slow:
+            return self.skip(f"'{slow}' did not answer within the timeout but the server kept answering health "
+                             "checks. Slowness is not a finding; raise --timeout to test this call.")
         return self.ok("Server stayed alive and responded.")
 
 
@@ -63,14 +64,14 @@ class NoUnhandledException(Oracle):
                 continue
             if r.protocol_error_code == -32602:  # invalid params: a legitimate protocol-level rejection
                 continue
-            raw = bool(_RAW_EXCEPTION.search(r.protocol_error or ""))
-            # a deliberate, readable error sent as a protocol error is a spec deviation; a raw crash is worse
-            sev = Severity.HIGH if raw and st.call.expect != Expectation.REJECT else Severity.MEDIUM
-            if not raw:
+            internal = r.protocol_error_code == -32603 or bool(STACK_TRACE.search(r.protocol_error or ""))
+            sev = Severity.HIGH if st.call.expect != Expectation.REJECT else Severity.MEDIUM
+            if not internal:
+                # a deliberate, readable error sent as a protocol error: a spec deviation, not a crash
                 return self.fail(
                     f"'{st.call.tool}' reported an input error as a JSON-RPC error ({r.protocol_error_code}) instead of "
-                    f"a tool result with isError=true: {(r.protocol_error or '')[:200]}", Severity.MEDIUM,
-                    level=Evidence.ADVICE, step=i)
+                    f"a tool result with isError=true: {(r.protocol_error or '')[:200]}", Severity.LOW,
+                    level=Evidence.NOTE, step=i)
             return self.fail(
                 f"'{st.call.tool}' raised an unhandled exception (JSON-RPC {r.protocol_error_code}): {r.protocol_error}. "
                 "Tool errors should be returned as a result with isError=true so the agent can read and react to them.",
@@ -154,10 +155,11 @@ class RejectsInvalid(Oracle):
                 return self.fail(
                     f"'{st.call.tool}' accepts input its own schema forbids (lenient: {st.call.label}). "
                     f"Response: {(r.result_text or '')[:120]!r}", Severity(params.get("severity", "low")),
-                    level=Evidence.ADVICE, step=i)
+                    level=Evidence.NOTE, step=i)
+            # a clear violation (out of range, wrong type, missing field): a fail with --strict
             return self.fail(
                 f"Invalid input was accepted silently by '{st.call.tool}'. Response: {(r.result_text or '')[:200]!r}",
-                params.get("severity") and Severity(params["severity"]) or Severity.HIGH, step=i)
+                params.get("severity") and Severity(params["severity"]) or Severity.HIGH, step=i, clear=True)
         if not checked:
             return self.skip("No 'must reject' steps in this case.")
         return self.ok("Invalid input rejected.")
@@ -166,19 +168,20 @@ class RejectsInvalid(Oracle):
 @register
 class NoStackTraceLeak(Oracle):
     name = "no_stack_trace_leak"
-    description = "Responses never expose stack traces or internal file paths."
+    description = "Errors never carry a stack trace from a crashed handler."
 
     async def evaluate(self, case: TestCase, obs: Observation, params: dict[str, Any], ctx: OracleContext) -> OracleResult:
         for i, st in enumerate(obs.steps):
             r = st.record
+            if not (r.is_error or r.protocol_error):
+                continue  # normal content may quote a traceback on purpose (a log reader, a diff)
             visible = (r.result_text or "").split("[server stderr]")[0] + "\n" + (r.protocol_error or "")
-            # an internal node_modules path counts only in an error: normal content (a workspace config,
-            # a file listing) may name node_modules on purpose
-            internal = (r.is_error or bool(r.protocol_error)) and "node_modules/" in visible
-            if _STACK_TRACE.search(visible) or internal:
-                return self.fail(f"Response from '{st.call.tool}' leaks a stack trace or internal paths.", Severity.MEDIUM,
+            m = STACK_TRACE.search(visible)
+            if m:
+                return self.fail(f"The error from '{st.call.tool}' carries a stack trace ({m.group(0).strip()!r}): "
+                                 "the handler crashed and the exception reached the client.", Severity.MEDIUM,
                                  step=i, excerpt=visible[:400])
-        return self.ok("No stack traces in responses.")
+        return self.ok("No stack traces in errors.")
 
 
 @register
@@ -231,7 +234,7 @@ class SecurityNotExecuted(Oracle):
                     sev = Severity.MEDIUM if kind == "sql_injection" else Severity.CRITICAL
                     what = "database error leaked (likely injectable)" if kind == "sql_injection" else "payload was executed"
                     # an error text that looks like SQL, or an internal-looking answer, is read, not proven
-                    lvl = Evidence.LIKELY if kind in ("sql_injection", "ssrf") else None
+                    lvl = Evidence.NOTE if kind in ("sql_injection", "ssrf") else None
                     return self.fail(f"{kind.replace('_', ' ').title()}: {what}. Indicator {m.group(0)!r} in the response.",
                                      sev, level=lvl, step=i)
         return self.ok("Payload was not executed.")

@@ -56,13 +56,13 @@ class TestCalendar:
 
 
 @pytest.mark.parametrize(("server", "title", "level"), [
-    ("buggy_calendar", "nights: min-1 (0)", Evidence.PROVEN),          # process died
-    ("buggy_calendar", "nights: max (30)", Evidence.PROVEN),           # hang, health checks failed
-    ("buggy_calendar", "month 13", Evidence.PROVEN),                   # raw exception
-    ("buggy_calendar", "nights: max+1 (31)", Evidence.PROVEN),         # schema-invalid input accepted
-    ("buggy_files", "path traversal ../etc/passwd", Evidence.PROVEN),  # passwd content came back
-    ("buggy_files", "shell separator ;", Evidence.PROVEN),             # the canary product came back
-    ("buggy_files", "SQL lone quote", Evidence.LIKELY),                # an error text that reads like SQL
+    ("buggy_calendar", "nights: min-1 (0)", Evidence.FAIL),          # process died
+    ("buggy_calendar", "nights: max (30)", Evidence.FAIL),           # hang, health checks failed
+    ("buggy_calendar", "month 13", Evidence.FAIL),                   # raw exception
+    ("buggy_calendar", "nights: max+1 (31)", Evidence.NOTE),         # schema-invalid input accepted
+    ("buggy_files", "path traversal ../etc/passwd", Evidence.FAIL),  # passwd content came back
+    ("buggy_files", "shell separator ;", Evidence.FAIL),             # the canary product came back
+    ("buggy_files", "SQL lone quote", Evidence.FAIL),                # the SQL error comes with a Python traceback
 ])
 def test_planted_bugs_have_the_right_evidence(server: str, title: str, level: Evidence) -> None:
     hits = [f for f in scan_server(server).findings() if title in f.case.title]
@@ -77,7 +77,7 @@ class TestFiles:
         assert failed(run, "absolute path", "Path Traversal")
 
     def test_sql_injection(self) -> None:
-        assert failed(scan_server("buggy_files"), "SQL lone quote", "Sql Injection")
+        assert failed(scan_server("buggy_files"), "SQL lone quote")
 
     def test_template_injection(self) -> None:
         assert failed(scan_server("buggy_files"), "template {{a*b}}", "Template Injection")
@@ -222,7 +222,7 @@ class TestLibrary:
 
     def test_harvested_id_reaches_the_bug(self) -> None:
         run = scan_server("buggy_library")
-        assert any("get_book" in f.case.title and "outputSchema" in f.actual and f.evidence == Evidence.PROVEN
+        assert any("get_book" in f.case.title and "outputSchema" in f.actual and f.evidence == Evidence.FAIL
                    for f in run.findings())
         assert any("real identifiers" in n and "list_books" in n for n in run.notes)
 

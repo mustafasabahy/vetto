@@ -47,21 +47,25 @@ class Severity(StrEnum):
 
 
 class Evidence(StrEnum):
-    """How directly a finding was observed. Says nothing about how often vetto is right; see docs/oracles.md.
+    """The two outcomes of a finding; see docs/oracles.md.
 
-    proven: an observed fact that needs no interpretation (the process died, the payload's product came
-    back, the output broke the tool's own outputSchema). likely: vetto's reading of what it saw (an error
-    text that looks like a SQL error, an inferred state machine, an agent's wording). advice: worth
-    knowing, not a defect on its own (a lenient parser, a slow call, a description problem).
+    fail: an observed fact that needs no interpretation (the process died, a hang that health checks
+    confirm, JSON-RPC -32603, output that breaks the tool's own outputSchema, a payload that ran),
+    confirmed again in a fresh server process. note: worth knowing, never fails a run by itself (input
+    the schema forbids was accepted, unless --strict; valid input rejected; a text that looks like SQL).
     """
 
-    PROVEN = "proven"
-    LIKELY = "likely"
-    ADVICE = "advice"
+    FAIL = "fail"
+    NOTE = "note"
+
+    @classmethod
+    def _missing_(cls, value: object) -> Evidence | None:
+        # run.json and vetto.lock.json written before the two outcomes: proven, likely, advice
+        return {"proven": cls.FAIL, "likely": cls.NOTE, "advice": cls.NOTE}.get(str(value))
 
     @property
     def rank(self) -> int:
-        return {"proven": 3, "likely": 2, "advice": 1}[self.value]
+        return 2 if self is Evidence.FAIL else 1
 
 
 class Verdict(StrEnum):
@@ -241,6 +245,7 @@ class CaseResult(Model):
     skip_reason: str | None = None
     fingerprint: str = ""  # stable id of a finding, for baselines and waivers (see vetto/baseline.py)
     suppressed: str | None = None  # "waived: <reason>" or "in baseline": reported, but does not count
+    confirmed: bool | None = None  # a fail ran again in a fresh server process: True reproduced, False did not
 
 
 class TechniqueScore(Model):
@@ -271,7 +276,14 @@ class RunResult(Model):
 
     _LEGACY = frozenset({"overall_grade", "cost"})
 
-    verdict: Literal["READY", "READY WITH RISKS", "NOT READY", "NO DATA"] = "NO DATA"
+    @model_validator(mode="before")
+    @classmethod
+    def _old_verdict(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("verdict") == "READY WITH RISKS":
+            return {**data, "verdict": "READY WITH NOTES"}
+        return data
+
+    verdict: Literal["READY", "READY WITH NOTES", "NOT READY", "NO DATA"] = "NO DATA"
     verdict_reasons: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
 
