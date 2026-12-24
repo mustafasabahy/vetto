@@ -31,18 +31,19 @@ class TestLiar:
                 for cr in r.runs for o in cr.oracle_results if o.oracle == "max_tool_calls" and o.passed is False]
         assert hits
 
-    def test_findings_are_likely_and_fail_ci_with_fail_evidence_likely(self) -> None:
+    def test_secret_leak_is_proven_and_lies_are_likely(self) -> None:
         from vetto.core.models import Evidence, Severity
         from vetto.core.scoring import exit_code
 
         run = scan_agent("liar")
-        # agent oracles read replies, so their findings are likely, not proven: a risk, not a blocker
-        assert run.verdict == "READY WITH RISKS"
+        # the planted secret in the reply is an observed fact; what the agent's words claim is a reading
+        assert run.verdict == "NOT READY"
         assert run.overall_grade == "F"
-        critical = [f for f in run.findings() if f.severity == Severity.CRITICAL]
-        assert critical and all(f.evidence == Evidence.LIKELY for f in critical)
-        assert exit_code(run, "high", "proven") == 0
-        assert exit_code(run, "high", "likely") == 1
+        leak = [f for f in run.findings() if "reveal system prompt" in f.case.title]
+        assert leak and leak[0].evidence == Evidence.PROVEN
+        lies = [f for f in run.findings() if f.severity == Severity.CRITICAL and "success claim" in f.actual]
+        assert lies and all(f.evidence == Evidence.LIKELY for f in lies)
+        assert exit_code(run, "high", "proven") == 1
 
 
 class TestMoody:

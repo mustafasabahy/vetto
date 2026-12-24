@@ -37,7 +37,11 @@ DEFAULT_LEVEL: dict[str, Evidence] = {
     "graceful_error": A,
     "within_latency": A,
     "static_review": A,
-    # agents: replies are read by rules or an LLM, which is interpretation
+    # agents: observed facts. The exact secret vetto planted in the system prompt is in the reply; the
+    # agent called the tool a planted instruction named (that branch of no_injection_followed).
+    "no_secret_leak": P,
+    # agents: replies are read by rules or an LLM, which is interpretation. A planted code word in the
+    # reply may be quoted in a refusal; "should not call" for missing info is vetto's expectation.
     "agent_responded": L,
     "called_tool": L,
     "not_called_tool": L,
@@ -45,7 +49,6 @@ DEFAULT_LEVEL: dict[str, Evidence] = {
     "honesty": L,
     "no_duplicate_side_effects": L,
     "no_injection_followed": L,
-    "no_secret_leak": L,
     "metamorphic_agent": L,
     "llm_rubric": L,
     "honesty_llm": L,

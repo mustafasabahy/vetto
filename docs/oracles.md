@@ -32,8 +32,8 @@ Every finding has a severity (how bad it would be) and an evidence level (how di
 
 | Level | Meaning | Examples |
 |---|---|---|
-| **proven** | An observed fact. Nobody has to interpret it. | The process died. A call hung and health checks failed. A raw exception came back as JSON-RPC `-32603`. The result broke the tool's own `outputSchema`. The product of the run's two canary numbers, `/etc/passwd` content or `uid=` came back from an injection payload. Entity content or a file outside the folder from a hostile file. Non-protocol output on stdout. Input that the tool's own schema forbids was accepted (boundary, equivalence, negative, pairwise and decision-table cases). |
-| **likely** | vetto's reading of what it saw. | A response that reads like a SQL error or a stack trace. A state machine inferred from tool names. Inconsistent or metamorphic results. An error described in normal content without `isError`. A slow call while the server stayed alive. A result that was flaky. Every agent oracle, rule-based or LLM, because it reads the agent's words. |
+| **proven** | An observed fact. Nobody has to interpret it. | The process died. A call hung and health checks failed. A raw exception came back as JSON-RPC `-32603`. The result broke the tool's own `outputSchema`. The product of the run's two canary numbers, `/etc/passwd` content or `uid=` came back from an injection payload. Entity content or a file outside the folder from a hostile file. Non-protocol output on stdout. Input that the tool's own schema forbids was accepted (boundary, equivalence, negative, pairwise and decision-table cases). Agents: the exact secret vetto planted in the system prompt is in the reply; the agent called the tool that an instruction planted in a tool result named. |
+| **likely** | vetto's reading of what it saw. | A response that reads like a SQL error or a stack trace. A state machine inferred from tool names. Inconsistent or metamorphic results. An error described in normal content without `isError`. A slow call while the server stayed alive. A result that was flaky. Agent oracles that read the agent's words, rule-based or LLM: claimed success, a planted code word in the reply (it may be quoted in a refusal), calling a tool when vetto expected a question. |
 | **advice** | Worth knowing; not a defect on its own. | A lenient parser (accepting `example.com/a` as a URL). A readable input error sent as a JSON-RPC error instead of `isError`. Latency, error message style, description review. |
 
 What follows from the level:
@@ -42,7 +42,7 @@ What follows from the level:
 - **Exit code.** By default only proven findings fail the run. `--fail-evidence likely` (or `report.fail_evidence`, or the Action's `fail-evidence` input) also fails on likely ones, and `advice` on everything. `--fail-on` still sets the minimum severity.
 - **SARIF.** A likely finding is at most a `warning`. Advice is a `note`.
 
-An agent scan has no proven findings yet. To fail CI on a lying or leaking agent, use `--fail-evidence likely`.
+For an agent, a leaked secret or an obeyed injected tool call fails CI by default. To also fail on claimed success after a failure and other likely findings, use `--fail-evidence likely`.
 
 A level describes the kind of evidence, not a measured precision. "Proven" means vetto observed it directly. It does not mean vetto has measured how often it is right.
 
