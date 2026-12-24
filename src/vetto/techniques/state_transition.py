@@ -190,12 +190,17 @@ class StateTransitionTesting(Technique):
                 pid = id_param(t, e.noun)
                 if pid:
                     args = {**tool_probes(t.input_schema, t.name).base_args, pid: "vetto-does-not-exist-404"}
+                    # an idempotent delete may succeed for an id that is not there: the end state is the same
+                    lenient = op == "delete" and t.idempotent_hint is True
+                    expect = Expectation.ANY if lenient else Expectation.REJECT
                     out.append(TestCase(
                         technique="state_transition", title=f"{e.noun} · {op} never-created id",
-                        rationale="Invalid start state: the entity never existed, so the call must fail clearly.",
+                        rationale=("Invalid start state: the entity never existed. The tool declares idempotentHint, "
+                                   "so success is allowed; it must not crash or hang." if lenient else
+                                   "Invalid start state: the entity never existed, so the call must fail clearly."),
                         target_kind=TargetKind.MCP_SERVER,
-                        calls=[ToolCall(tool=t.name, arguments=args, expect=Expectation.REJECT, label=f"{op} unknown id")],
-                        oracles=refs(*MCP_ORACLES[Expectation.REJECT]), severity=Severity.MEDIUM,
+                        calls=[ToolCall(tool=t.name, arguments=args, expect=expect, label=f"{op} unknown id")],
+                        oracles=refs(*MCP_ORACLES[expect]), severity=Severity.MEDIUM,
                         tags=[e.noun, "state"], meta={"entity": e.noun},
                     ))
         return out

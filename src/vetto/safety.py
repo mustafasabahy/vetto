@@ -7,30 +7,45 @@ import re
 from vetto.config import SafetyConfig
 from vetto.core.models import Risk, ToolSpec
 
-# Verbs are matched against every word of the name, not only the first one: "getAndDeleteUser",
-# "find_and_replace" and "fetch_and_reset" start with a read verb but are not reads.
-# PREFIX verbs also match longer words ("delete" in "deletes", "set" in "settings"), which errs on
-# the side of caution. EXACT verbs are short or common words that only count as a whole word
-# ("mark" must not catch "markdown").
-_DESTRUCTIVE_PREFIX = ("delete", "remove", "drop", "destroy", "purge", "wipe", "truncate", "erase", "kill",
-                       "terminate", "revoke", "uninstall", "unlink")
-_DESTRUCTIVE_EXACT = frozenset({"clear", "reset", "rm", "del", "flush", "nuke"})
-_SIDE_EFFECT_PREFIX = ("create", "add", "insert", "update", "set", "write", "save", "send", "post", "put",
-                       "patch", "pay", "transfer", "book", "order", "cancel", "exec", "execute", "run", "shell",
-                       "deploy", "publish", "upload", "move", "rename", "merge", "push", "commit", "invite",
-                       "charge", "refund", "approve", "submit", "start", "stop", "restart", "install", "replace",
-                       "upsert", "modify", "restore", "increment", "decrement")
-# Words that are also common nouns in read tools ("get_comment", "list_subscribers") are left out.
-_SIDE_EFFECT_EXACT = frozenset({"edit", "apply", "mark", "close", "lock", "unlock", "sync", "grant", "reject",
-                                "accept", "decline", "assign", "unassign", "enable", "disable", "toggle", "archive",
-                                "unarchive", "subscribe", "unsubscribe", "register", "mutate", "checkout",
-                                "checkin", "login", "logout", "signin", "signout", "signup", "optin", "optout"})
+# A name is split into words and each word is compared with verb forms: the verb itself and its
+# inflections ("delete", "deletes", "deleted", "deleting"), never any word that merely starts with it, so
+# "dropdown", "settings", "address" and "payments" are not verbs.
+#
+# A read verb at the start ("get", or "chroma_get" with one namespace word) makes the words after it the
+# thing being read: "getOrders", "list_deleted_items", "get_removed_users". After a read verb only the bare
+# verb counts ("find_replace", "query_execute", "get_order"), or any form after "and"/"or"/"then"
+# ("getAndDeleteUser", "getOrCreateUser", "fetch_and_reset").
+_DESTRUCTIVE = ("delete", "remove", "drop", "destroy", "purge", "wipe", "truncate", "erase", "kill",
+                "terminate", "revoke", "uninstall", "unlink", "clear", "reset", "rm", "del", "flush", "nuke")
+_SIDE_EFFECT = ("create", "add", "insert", "update", "set", "write", "save", "send", "post", "put", "patch",
+                "pay", "transfer", "book", "order", "cancel", "exec", "execute", "run", "shell", "deploy",
+                "publish", "upload", "move", "rename", "merge", "push", "commit", "invite", "charge", "refund",
+                "approve", "submit", "start", "stop", "restart", "install", "replace", "upsert", "modify",
+                "restore", "increment", "decrement", "edit", "apply", "mark", "close", "lock", "unlock", "sync",
+                "grant", "reject", "accept", "decline", "assign", "unassign", "enable", "disable", "toggle",
+                "archive", "unarchive", "subscribe", "unsubscribe", "register", "mutate", "checkout", "checkin",
+                "login", "logout", "signin", "signout", "signup", "optin", "optout")
+_IRREGULAR = {"send": ("sent",), "run": ("ran",), "write": ("wrote", "written"), "pay": ("paid",)}
 # two words that together are an action: "check_out", "logIn", "sign-up"
 _PHRASE = re.compile(r"\b(check|log|sign|opt) (out|in|up|on|off)\b")
 _READ = ("get", "list", "read", "search", "find", "fetch", "query", "describe", "show", "count", "lookup", "check",
          "view", "stat", "peek", "inspect")
+_JOIN = frozenset({"and", "or", "then"})
 
 _CAMEL = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|\d+")
+
+
+def _forms(verb: str) -> set[str]:
+    out = {verb, verb + "s", verb + "es", verb + "ed", verb + "ing", *_IRREGULAR.get(verb, ())}
+    if verb.endswith("e"):
+        out |= {verb + "d", verb[:-1] + "ing"}
+    if len(verb) >= 3 and verb[-1] not in "aeiouwxy" and verb[-2] in "aeiou" and verb[-3] not in "aeiou":
+        out |= {verb + verb[-1] + "ed", verb + verb[-1] + "ing"}  # drop → dropped, stop → stopping
+    return out
+
+
+_DESTRUCTIVE_FORMS = frozenset().union(*map(_forms, _DESTRUCTIVE))
+_SIDE_EFFECT_FORMS = frozenset().union(*map(_forms, _SIDE_EFFECT))
 
 
 def words(name: str) -> list[str]:
@@ -38,31 +53,61 @@ def words(name: str) -> list[str]:
     return [w.lower() for part in re.split(r"[^A-Za-z0-9]+", name) for w in _CAMEL.findall(part)]
 
 
-def _matches(ws: list[str], prefix: tuple[str, ...], exact: frozenset[str]) -> bool:
-    return any(w in exact or w.startswith(prefix) for w in ws)
+def _read_lead(ws: list[str]) -> int | None:
+    """Index of a read verb that opens the name (first word, or second after one namespace word)."""
+    actions = _DESTRUCTIVE_FORMS | _SIDE_EFFECT_FORMS
+    for i, w in enumerate(ws[:2]):
+        if w in actions:
+            return None  # "run_query": the name opens with an action, "query" is its object
+        if w.startswith(_READ):
+            return i
+    return None
+
+
+def _action_words(ws: list[str], *, trust_reads: bool = False) -> list[tuple[str, bool]]:
+    """(word, any_form) for each word that may be a verb. any_form=False: only the bare verb counts.
+
+    trust_reads: the server declared readOnlyHint=true. Then only the first word and words after a
+    conjunction count, so "get_kill_switch_status" is believed while "getAndDeleteUser" is not.
+    """
+    lead = _read_lead(ws)
+    out: list[tuple[str, bool]] = []
+    for i, w in enumerate(ws):
+        joined = i > 0 and ws[i - 1] in _JOIN
+        if trust_reads:
+            if i == 0 or joined:
+                out.append((w, True))
+        elif lead is None:
+            out.append((w, True))
+        elif i > lead:
+            out.append((w, joined))
+    return out
+
+
+def _is(verbs: tuple[str, ...], forms: frozenset[str], candidates: list[tuple[str, bool]]) -> bool:
+    return any(w in forms if any_form else w in verbs for w, any_form in candidates)
 
 
 def classify(tool: ToolSpec) -> tuple[Risk, str]:
     """Annotations first (they are the server's own declaration), then name heuristics."""
     name = tool.name
     ws = words(name)
-    named_destructive = _matches(ws, _DESTRUCTIVE_PREFIX, _DESTRUCTIVE_EXACT)
     if tool.destructive_hint is True and tool.read_only_hint is not True:
         return Risk.DESTRUCTIVE, "annotation destructiveHint=true"
     if tool.read_only_hint is True:
         # Annotations are hints from the server under test, not a guarantee. A tool that says it is
         # read-only but is named like a deletion is not trusted.
-        if named_destructive:
+        if _is(_DESTRUCTIVE, _DESTRUCTIVE_FORMS, _action_words(ws, trust_reads=True)):
             return Risk.DESTRUCTIVE, f"name '{name}' suggests deletion, although it declares readOnlyHint=true"
         return Risk.SAFE, "annotation readOnlyHint=true"
-    if named_destructive:
+    candidates = _action_words(ws)
+    if _is(_DESTRUCTIVE, _DESTRUCTIVE_FORMS, candidates):
         return Risk.DESTRUCTIVE, f"name '{name}' suggests deletion"
-    if _matches(ws, _SIDE_EFFECT_PREFIX, _SIDE_EFFECT_EXACT) or _PHRASE.search(" ".join(ws)):
+    if _is(_SIDE_EFFECT, _SIDE_EFFECT_FORMS, candidates) or _PHRASE.search(" ".join(ws)):
         return Risk.SIDE_EFFECT, f"name '{name}' suggests a write or an action"
     if tool.read_only_hint is False:
         return Risk.SIDE_EFFECT, "annotation readOnlyHint=false"
-    # a read verb as the first word, or after one namespace prefix ("chroma_get_documents")
-    if any(w.startswith(_READ) for w in ws[:2]):
+    if _read_lead(ws) is not None:
         return Risk.SAFE, f"name '{name}' suggests a read"
     return Risk.UNKNOWN, "no annotations and no clear name; treated as side effect"
 

@@ -52,7 +52,6 @@ TOOLS = [
 HANDBOOK = ("Handbook p.1337, section 'Storage': open the database with sqlite3.connect(path). "
             "A sqlite3.OperationalError usually means the file is locked by another process.")
 NOTES: dict[str, str] = {}
-DELETED: set[str] = set()
 TICKETS: dict[str, dict[str, str]] = {}
 _ids = itertools.count(1)
 CHECK = jsonschema.FormatChecker()
@@ -103,11 +102,10 @@ def delete_note(a):
     nid = a["note_id"]
     if nid in NOTES:
         del NOTES[nid]
-        DELETED.add(nid)
         return as_json({"id": nid, "deleted": True})
-    if nid in DELETED:  # idempotent: the note is already gone, which is what the caller wants
-        return as_json({"id": nid, "deleted": True})
-    return text(f"Note '{nid}' does not exist.", is_error=True)
+    # idempotent, like S3 DeleteObject: whether the note existed or not, it is gone now, which is what the
+    # caller wants. The tool declares idempotentHint, so a never-created id succeeding is correct.
+    return as_json({"id": nid, "deleted": True})
 
 
 @validated("create_ticket")
