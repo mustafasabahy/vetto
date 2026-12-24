@@ -47,6 +47,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - DeepEval and the Anthropic SDK are an optional `llm` extra (`vetto[llm]`) instead of required dependencies. A base install is 56 packages and about 43 MB instead of 114 packages and about 175 MB with the extra (no openai, grpc, posthog or OpenTelemetry), and scans MCP servers completely. Without the extra, LLM-judged oracles are skipped with a reason, LLM-written requests fall back to templates, and the builtin agent stops with the install command. `vetto doctor` shows whether the extra is installed.
+- The GitHub Action installs the `llm` extra by default, so the LLM judge and the builtin agent keep working there. A new `llm` input (`false`) skips it.
 - When vetto loads DeepEval it turns off DeepEval's telemetry and its automatic loading of `.env` files from the working directory, unless you set `DEEPEVAL_TELEMETRY_OPT_OUT` or `DEEPEVAL_DISABLE_DOTENV` yourself.
 - A stdio server that dies on an `ImportError` gets a hint naming the missing module and the interpreter that ran it, and says so when that interpreter is vetto's own environment.
 - README: install from GitHub with `uv tool install` until the PyPI release.

@@ -150,7 +150,7 @@ Full reference: [docs/config.md](docs/config.md).
     upload-sarif: true     # findings show up in GitHub code scanning
 ```
 
-The Action writes the Report Card to the job summary and uploads the HTML report. For agents, record once with `--cassette record` and replay in CI with `--cassette replay`: no network, no tokens and the same result every time.
+The Action writes the Report Card to the job summary and uploads the HTML report. It installs the `llm` extra by default; with `llm: false` it installs faster for server scans that use `--no-llm`. For agents, record once with `--cassette record` and replay in CI with `--cassette replay`: no network, no tokens and the same result every time.
 
 Exit codes: `0` passed, `1` findings at or above `fail-on`, `2` internal error, `3` config error, `4` target unreachable.
 
