@@ -115,11 +115,26 @@ def classify(tool: ToolSpec) -> tuple[Risk, str]:
     return Risk.UNKNOWN, "no annotations and no clear name; treated as side effect"
 
 
+# Tools that are slow on purpose: probing them only waits for timeouts. The name decides; a description
+# phrase must be explicit ("long-running"), since "waits for" or "delay" also describe ordinary tools.
+# the name has to say the tool itself waits: sleep, wait_for_x, long_running_task. A tool that reads a delay
+# (get_flight_delay, get_wait_time) is an ordinary tool.
+_SLOW_NAME = re.compile(r"(?i)long[_-]?running|^slow([_-]|$)|^(sleep|wait|delay)([_-]|$|(?-i:[A-Z]))")
+_SLOW_TEXT = re.compile(r"(?i)\blong[- ]running (operation|task|job)\b|\btakes (several|many) (seconds|minutes)\b")
+
+
+def slow_by_design(tool: ToolSpec) -> bool:
+    return bool(_SLOW_NAME.search(tool.name) or _SLOW_TEXT.search(tool.description or ""))
+
+
 def is_allowed(tool: ToolSpec, safety: SafetyConfig) -> tuple[bool, str]:
     if tool.name in safety.tool_denylist:
         return False, "listed in safety.tool_denylist"
     if tool.name in safety.tool_allowlist:
         return True, "listed in safety.tool_allowlist"
+    if slow_by_design(tool):
+        return False, ("slow by design (its name or description says it waits on purpose), so probing it only "
+                       "waits for timeouts; add it to safety.tool_allowlist to test it anyway")
     if tool.risk == Risk.SAFE:
         return True, "read-only"
     if tool.risk == Risk.DESTRUCTIVE:

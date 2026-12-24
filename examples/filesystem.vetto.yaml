@@ -11,4 +11,4 @@ examples:
   read_text_file: {path: ./sandbox/README.md}
 report:
   formats: [terminal, json, sarif, markdown]
-  fail_on: high
+  fail_on: low

@@ -30,15 +30,15 @@
   <pre class="term" aria-label="Example output"><span class="dim">$ vetto scan "python buggy_calendar.py"</span>
 
  Verdict: <b class="bad">NOT READY</b>
- Findings: <b>19 proven</b> · 0 likely · 0 advice
+ Findings: <b>13 fail</b> · 6 note
 
  Root causes: 4 behind 19 findings
- <span class="bad">critical</span>  check_availability  Hangs and stops answering       nights: max (30)
- <span class="bad">critical</span>  check_availability  Server process crashes          nights: min-1 (0)
- <span class="warn">high</span>      check_availability  Accepts invalid input silently  nights: max+1 (31), 2026-02-30 …
- <span class="dim">medium</span>    check_availability  Unhandled exception             month 13, emoji, empty …
+ <span class="bad">critical fail</span>  check_availability  Hangs and stops answering       nights: max (30)
+ <span class="bad">critical fail</span>  check_availability  Server process crashes          nights: min-1 (0)
+ <span class="bad">medium fail</span>    check_availability  Unhandled exception             month 13, emoji, empty …
+ <span class="dim">high note</span>      check_availability  Accepts invalid input silently  nights: max+1 (31), 2026-02-30 …
 
- #1 · <b>vf-d93a105c9dc7</b>  CRITICAL proven  nights: max (30)
+ #1 · <b>vf-d93a105c9dc7</b>  CRITICAL fail  nights: max (30)
     Upper boundary: maximum is 30, must be accepted.
     Actual:    'check_availability' hangs and stopped answering health checks.
     Reproduce: <span class="ok">vetto call 'python buggy_calendar.py' check_availability '{"start_date": "2026-03-15", "nights": 30}'</span></pre>
@@ -61,11 +61,10 @@
 </section>
 
 <section class="wrap" id="evidence">
-  <h2>Every finding says how sure it is</h2>
+  <h2>A fail is a fact</h2>
   <div class="levels">
-    <div><span class="chip proven">proven</span><p>Observed directly: a crash, a hang, a raw exception, output that breaks its <code>outputSchema</code>, an injection canary that came back. Only these fail CI by default.</p></div>
-    <div><span class="chip likely">likely</span><p>vetto's reading of the evidence: error text that looks like SQL, a valid input the server rejected.</p></div>
-    <div><span class="chip advice">advice</span><p>Worth fixing, never blocking: short descriptions, lenient parsing, readable errors returned the wrong way.</p></div>
+    <div><span class="chip proven">fail</span><p>Observed directly, then run again in a fresh server process: a crash, a hang a health check confirms, JSON-RPC <code>-32603</code>, output that breaks its <code>outputSchema</code>, an injection canary that came back. Only these fail CI.</p></div>
+    <div><span class="chip advice">note</span><p>Worth knowing, never blocking: invalid input that was accepted (a fail with <code>--strict</code>), valid input that was rejected, an error that reads like SQL.</p></div>
   </div>
   <p>No letter grades. A grade averages 49 passing cases with the one crash that matters.</p>
 </section>
@@ -82,8 +81,8 @@
 
 <section class="wrap" id="trust">
   <h2>Is it right?</h2>
-  <p>Not measured yet on servers vetto was never tuned on, and we would rather say so than guess. The bug zoo proves every planted bug is found and that servers built to look suspicious get no findings. The next step is to label findings on 50+ real servers and publish the precision of proven findings, with its interval. The measurement uses <strong>errorbar</strong>, a small statistics tool built for this: sensitivity, specificity and precision against human labels, each with a 95% interval, and "insufficient evidence" instead of a guess.</p>
-  <p><a href="https://github.com/mustafasabahy/vetto/blob/main/docs/precision.md">How precision is measured →</a></p>
+  <p>vetto claims no precision number. Two checks run on every change instead: six official reference MCP servers must get zero fails, and every planted bug in the bug zoo must still be found. A fail that turns out wrong becomes a test.</p>
+  <p><a href="https://github.com/mustafasabahy/vetto/blob/main/docs/precision.md">How vetto checks itself →</a></p>
 </section>
 </main>
 

@@ -13,6 +13,7 @@ from typing import Annotated, Any
 
 import typer
 import yaml
+from pydantic import ValidationError
 from rich.console import Console
 from rich.markup import escape
 from rich.progress import (
@@ -26,7 +27,14 @@ from rich.progress import (
 from rich.table import Table
 
 from vetto import __version__
-from vetto.config import ALL_TECHNIQUES, Config, ConfigError, config_for_command, load_config
+from vetto.config import (
+    ALL_TECHNIQUES,
+    Config,
+    ConfigError,
+    config_for_command,
+    format_validation_error,
+    load_config,
+)
 
 app = typer.Typer(add_completion=False, no_args_is_help=True, rich_markup_mode="rich",
                   help="Contract tests for MCP servers, generated from each tool's own JSON Schema. A finding is a "
@@ -93,12 +101,17 @@ def _resolve_config(target: str | None, config: Path | None, **flags: Any) -> Co
         cfg.report.output_dir = str(flags["output"])
     if flags.get("fail_on"):
         cfg.report.fail_on = flags["fail_on"]
-    if flags.get("fail_evidence"):
-        cfg.report.fail_evidence = _fail_evidence(flags["fail_evidence"])
+    if flags.get("strict"):
+        cfg.report.strict = True
     if flags.get("baseline"):
         cfg.report.baseline = str(flags["baseline"])
     if flags.get("formats"):
         cfg.report.formats = [f.strip() for f in flags["formats"].split(",")]  # type: ignore[misc]
+    try:  # flags are set after loading, so check the result once more: a typo must not scan, then crash or pass
+        Config.model_validate(cfg.model_dump())
+    except ValidationError as e:
+        err.print(f"[red]Config error:[/] {escape(format_validation_error(e))}")
+        raise typer.Exit(EXIT_CONFIG) from e
     return cfg
 
 
@@ -136,7 +149,7 @@ def _execute(cfg: Config) -> int:
         print_report(run, console)
     for kind, p in paths.items():
         console.print(f"[dim]{kind}:[/] {p}")
-    return exit_code(run, cfg.report.fail_on, cfg.report.fail_evidence)
+    return exit_code(run, cfg.report.fail_on)
 
 
 Target = Annotated[str | None, typer.Argument(help="MCP server command (quoted), http(s) URL, or vetto.yaml")]
@@ -160,16 +173,17 @@ def scan(
     seed: Annotated[int | None, typer.Option(help="Random seed")] = None,
     output: Annotated[Path | None, typer.Option("--output", "-o", help="Report directory")] = None,
     formats: Annotated[str | None, typer.Option(help="terminal,json,junit,sarif,badge,markdown")] = None,
-    fail_on: Annotated[str | None, typer.Option(help="critical|high|medium|low|never")] = None,
-    fail_evidence: Annotated[str | None, typer.Option(
-        help="proven|likely|advice: the weakest evidence that may fail the run (default proven)")] = None,
+    fail_on: Annotated[str | None, typer.Option(
+        help="critical|high|medium|low|never: lowest severity of a fail that fails the run (default low)")] = None,
+    strict: Annotated[bool, typer.Option(
+        "--strict", help="Input the schema clearly forbids that was accepted is a fail, not a note")] = False,
     env: EnvOpt = None,
     baseline: BaselineOpt = None,
 ) -> None:
     """Generate test cases from the server's own contract, run them, and print the report."""
     cfg = _resolve_config(target, config, env=env, techniques=techniques, allow_side_effects=allow_side_effects,
                           allow_destructive=allow_destructive, timeout=timeout, seed=seed,
-                          output=output, formats=formats, fail_on=fail_on, fail_evidence=fail_evidence,
+                          output=output, formats=formats, fail_on=fail_on, strict=strict,
                           baseline=baseline)
     raise typer.Exit(_execute(cfg))
 
@@ -201,13 +215,6 @@ def lock(
     waived = len(result.suppressed_findings())
     console.print(f"[green]Wrote {n} finding(s)[/] to {out}" + (f" ({waived} of them waived)" if waived else "")
                   + f". Commit it, then run: vetto scan --baseline {out}")
-
-
-def _fail_evidence(value: str) -> Any:
-    if value not in ("proven", "likely", "advice"):
-        err.print(f"[red]Config error:[/] --fail-evidence must be proven, likely or advice, not {escape(value)!r}.")
-        raise typer.Exit(EXIT_CONFIG)
-    return value
 
 
 @app.command()
@@ -392,7 +399,7 @@ def init(path: Annotated[Path, typer.Option("--path")] = Path("vetto.yaml")) -> 
     data: dict[str, Any] = {"target": {"kind": "mcp_server", "mcp": mcp}}
     side = typer.confirm("Is this a sandbox where tools may create/change data?", default=False)
     data["safety"] = {"allow_side_effects": side, "allow_destructive": False}
-    data["report"] = {"formats": ["terminal", "json", "markdown"], "fail_on": "high"}
+    data["report"] = {"formats": ["terminal", "json", "markdown"], "fail_on": "low"}
     path.write_text("# vetto configuration. Docs: docs/config.md\n" + yaml.safe_dump(data, sort_keys=False))
     console.print(f"[green]Wrote {path}.[/] Next: [bold]vetto scan -c {path}[/]")
 

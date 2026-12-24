@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import shlex
@@ -52,6 +53,8 @@ class MCPServerTarget(Target):
     def __init__(self, cfg: MCPTargetConfig, timeout: float = 20.0) -> None:
         self.cfg = cfg
         self.conn = MCPConnection(cfg, timeout=timeout)
+        self.timeout = timeout
+        self._restart = asyncio.Lock()  # concurrent calls that all see a dead server restart it once
         self._tools: list[ToolSpec] = []
 
     async def start(self) -> None:
@@ -60,6 +63,10 @@ class MCPServerTarget(Target):
 
     async def stop(self) -> None:
         await self.conn.close()
+
+    async def fresh(self) -> None:
+        await self.conn.reconnect()
+        await self.conn.list_tools()
 
     async def tools(self) -> list[ToolSpec]:
         return self._tools
@@ -73,13 +80,17 @@ class MCPServerTarget(Target):
         self._check_output_schema(tool, rec)
         alive = True
         if rec.protocol_error or rec.timed_out:
-            alive = await self.conn.alive()
+            # after a timeout the server may still be busy with calls queued behind this one (a handler that
+            # blocks its event loop for a while): give the health check as long as a call gets
+            alive = await self.conn.alive(grace=max(5.0, self.timeout) if rec.timed_out else 5.0)
             if not alive:
                 tail = self.conn.stderr_tail(15)
                 if tail:
                     rec.result_text = (rec.result_text + "\n[server stderr]\n" + tail).strip()
-                await self.conn.reconnect()
-                await self.conn.list_tools()
+                async with self._restart:
+                    if not await self.conn.alive():
+                        await self.conn.reconnect()
+                        await self.conn.list_tools()
         return rec, alive
 
     def _check_output_schema(self, tool: str, rec: ToolCallRecord) -> None:

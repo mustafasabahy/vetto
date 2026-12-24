@@ -16,15 +16,16 @@ SEV_STYLE = {
     Severity.LOW: "cyan",
     Severity.INFO: "dim",
 }
-EVIDENCE_STYLE = {Evidence.PROVEN: "bold", Evidence.LIKELY: "", Evidence.ADVICE: "dim"}
-VERDICT_STYLE = {"READY": "bold green", "READY WITH RISKS": "bold yellow", "NOT READY": "bold red", "NO DATA": "dim"}
+EVIDENCE_STYLE = {Evidence.FAIL: "bold red", Evidence.NOTE: "dim"}
+VERDICT_STYLE = {"READY": "bold green", "READY WITH NOTES": "bold yellow", "NOT READY": "bold red", "NO DATA": "dim"}
 
 
-def bar(score: float | None, width: int = 12) -> Text:
-    if score is None:
+def bar(passed: int, decided: int, width: int = 12) -> Text:
+    """How many decided cases passed, drawn as a bar: a count, not a score."""
+    if decided == 0:
         return Text("·" * width, style="dim")
-    filled = round(score / 100 * width)
-    style = "green" if score >= 80 else "yellow" if score >= 60 else "red"
+    filled = round(passed / decided * width)
+    style = "green" if passed == decided else "red"
     return Text("█" * filled, style=style) + Text("░" * (width - filled), style="dim")
 
 
@@ -41,7 +42,7 @@ def report_card(run: RunResult) -> Panel:
             continue
         frac = f"{s.passed}/{decided}" if decided else "-"
         bad = s.failed + s.flaky
-        t.add_row(s.title, bar(s.score), frac, Text(str(bad), style="red" if bad else "dim"),
+        t.add_row(s.title, bar(s.passed, decided), frac, Text(str(bad), style="red" if bad else "dim"),
                   Text(s.worst or "✓", style="dim" if not s.worst else ""))
     target = run.target.get("target", "")
     title = Text.assemble(("vetto ", "bold"), ("Report Card", "bold magenta"), ("  ·  ", "dim"), (str(target), "cyan"))
@@ -61,15 +62,14 @@ def evidence_line(run: RunResult) -> Text:
     from vetto.core.scoring import evidence_counts
 
     c = evidence_counts(run)
-    return Text.assemble(("Findings: ", "bold"), (f"{c['proven']} proven", "bold"), " · ", f"{c['likely']} likely",
-                         " · ", (f"{c['advice']} advice", "dim"),
-                         ("   (only proven critical/high findings make it NOT READY)", "dim"))
+    return Text.assemble(("Findings: ", "bold"), (f"{c['fail']} fail", "bold"), " · ", (f"{c['note']} note", "dim"),
+                         ("   (only a fail makes it NOT READY; notes never fail a run)", "dim"))
 
 
 def suppressed_line(run: RunResult) -> Text:
     s = run.suppressed_findings()
     waived = sum(1 for r in s if (r.suppressed or "").startswith("waived"))
-    return Text(f"Not counted: {len(s) - waived} in baseline · {waived} waived (listed in the HTML and JSON reports)",
+    return Text(f"Not counted: {len(s) - waived} in baseline · {waived} waived (listed in run.json)",
                 style="dim")
 
 
@@ -91,8 +91,10 @@ def finding_block(r: CaseResult, i: int) -> Panel:
     level = Text(f" {r.evidence.value} ", style=EVIDENCE_STYLE[r.evidence]) if r.evidence else Text("")
     head = Text.assemble(sev, level, " ", (r.case.title, "bold"))
     lines = [head, Text(r.case.rationale, style="dim")]
-    if r.verdict == Verdict.FLAKY and r.ci_low is not None:
-        lines.append(Text(f"Pass rate {r.passes}/{r.total} (95% CI {r.ci_low:.0%}–{r.ci_high:.0%})", style="yellow"))
+    if r.verdict == Verdict.FLAKY and r.total > 1:
+        lines.append(Text(f"Passed {r.passes} of {r.total} runs", style="yellow"))
+    if r.confirmed:
+        lines.append(Text("Happened again in a fresh server process.", style="dim"))
     lines.append(Text.assemble(("Expected: ", "bold"), r.expected))
     lines.append(Text.assemble(("Actual:   ", "bold"), r.actual))
     if r.reproduce:
@@ -121,13 +123,13 @@ def print_report(run: RunResult, console: Console | None = None, max_findings: i
         t.add_column("Seen with", style="dim")
         for c in clusters[:15]:
             # plain Text, not markup strings: tool names and messages come from the server under test
-            t.add_row(Text(c.severity.value, style=SEV_STYLE[c.severity]), Text(c.tool),
+            t.add_row(Text(c.label, style=SEV_STYLE[c.severity] if c.outcome == "fail" else "dim"), Text(c.tool),
                       Text(c.message + (" (flaky)" if c.flaky else "")), str(c.size), Text(", ".join(c.examples)))
         console.print(t)
         console.print(Text(f"\nFindings ({len(findings)})", style="bold"))
         for i, f in enumerate(findings[:max_findings], 1):
             console.print(finding_block(f, i))
         if len(findings) > max_findings:
-            console.print(Text(f"... {len(findings) - max_findings} more in the HTML/JSON report.", style="dim"))
+            console.print(Text(f"... {len(findings) - max_findings} more in run.json and summary.md.", style="dim"))
     for note in run.notes[:8]:
         console.print(Text(f"note: {note}", style="dim"))

@@ -12,7 +12,7 @@ def test_readme_install_command_works_before_pypi_release() -> None:
     assert "uv tool install git+https://github.com/mustafasabahy/vetto" in text
     for line in text.splitlines():
         if "pip install vetto" in line:
-            assert "will not work" in line, f"README advertises a PyPI install that does not exist yet: {line}"
+            assert "0.2.0" in line, f"README advertises a PyPI install without saying from which version: {line}"
 
 
 CHANGELOG = README.parent / "CHANGELOG.md"
@@ -28,7 +28,7 @@ def test_changelog_has_unreleased_section_and_current_version() -> None:
 
 def test_readme_links_to_security_policy() -> None:
     assert (README.parent / "SECURITY.md").is_file()
-    assert "(SECURITY.md)" in README.read_text(encoding="utf-8")
+    assert "/SECURITY.md)" in README.read_text(encoding="utf-8")
 
 
 def test_issue_templates_are_valid_yaml_forms() -> None:

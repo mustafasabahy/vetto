@@ -63,13 +63,10 @@ def junit_xml(run: RunResult) -> str:
 
 
 def sarif_level(f: CaseResult) -> str:
-    """Severity sets the level; a likely finding is at most a warning and advice is a note."""
-    level = _SARIF_LEVEL[f.severity]
-    if f.evidence == Evidence.ADVICE:
+    """Severity sets the level of a fail; a vetto note is a SARIF note."""
+    if f.evidence != Evidence.FAIL:
         return "note"
-    if f.evidence != Evidence.PROVEN and level == "error":
-        return "warning"
-    return level
+    return _SARIF_LEVEL[f.severity]
 
 
 def sarif_location(cfg: Any) -> str | None:
@@ -123,14 +120,14 @@ def sarif(run: RunResult, location: str | None = None) -> str:
 
 
 def badge_json(run: RunResult) -> str:
-    """shields.io endpoint: 'contract: passing', or how many proven findings there are. No letter grade."""
+    """shields.io endpoint: 'contract: passing', or how many fails there are. No letter grade."""
     from vetto.core.scoring import evidence_counts
 
-    proven = evidence_counts(run)["proven"]
+    fails = evidence_counts(run)["fail"]
     if run.verdict == "NO DATA":
         message, color = "no data", "lightgrey"
-    elif proven:
-        message, color = f"{proven} proven", "red"
+    elif fails:
+        message, color = f"{fails} failing", "red"
     else:
         message, color = "passing", "brightgreen"
     return json.dumps({"schemaVersion": 1, "label": "contract", "message": message, "color": color})
@@ -157,7 +154,7 @@ def markdown_summary(run: RunResult) -> str:
     lines = [f"## vetto: {run.verdict}", ""]
     if run.findings():
         ev = evidence_counts(run)
-        lines += [f"Findings: **{ev['proven']} proven** · {ev['likely']} likely · {ev['advice']} advice", ""]
+        lines += [f"Findings: **{ev['fail']} fail** · {ev['note']} note", ""]
     suppressed = run.suppressed_findings()
     if suppressed:
         waived = sum(1 for r in suppressed if (r.suppressed or "").startswith("waived"))
@@ -176,7 +173,7 @@ def markdown_summary(run: RunResult) -> str:
         lines += ["", f"### Root causes ({len(clusters)} behind {len(findings)} findings)", "",
                   "| Severity | Tool | What goes wrong | Findings |", "|---|---|---|---|"]
         for c in clusters[:15]:
-            lines.append(f"| {c.severity.value} | {md(c.tool, 60)} | {md(c.message, 160)} | {c.size} |")
+            lines.append(f"| {c.label} | {md(c.tool, 60)} | {md(c.message, 160)} | {c.size} |")
         lines += ["", f"### Findings ({len(findings)})", ""]
         for f in findings[:20]:
             level = f" {f.evidence.value}" if f.evidence else ""

@@ -1,5 +1,5 @@
 name: vetto
-description: Contract tests for MCP servers, derived from your tools' own JSON Schemas. Each finding is proven, likely or advice, with a command to reproduce it.
+description: Contract tests for MCP servers from your tools' own JSON Schemas. Every fail is an observed fact, with a repro.
 author: vetto contributors
 branding:
   icon: check-circle
@@ -19,15 +19,15 @@ inputs:
     required: false
     default: ""
   fail-on:
-    description: Lowest finding severity that fails the job (critical, high, medium, low, never).
-    required: false
-    default: high
-  fail-evidence:
     description: >-
-      Weakest evidence that may fail the job: proven (default), likely or advice.
-      See docs/oracles.md for what each level means.
+      Lowest severity of a fail that fails the job (critical, high, medium, low, never). Empty uses the config
+      file, else low. Notes never fail it.
     required: false
-    default: proven
+    default: ""
+  strict:
+    description: Treat input the schema clearly forbids that was accepted as a fail, not a note.
+    required: false
+    default: "false"
   baseline:
     description: >-
       Path to vetto.lock.json (written by "vetto lock"). Findings listed there are reported but do not fail the job,
@@ -43,15 +43,21 @@ inputs:
     required: false
     default: "false"
   python-version:
+    description: Python used for vetto itself. vetto is installed in its own virtual environment, so it does not
+      change the packages your server uses.
     required: false
     default: "3.12"
+  artifact-name:
+    description: Name of the uploaded report artifact. Set it when vetto runs more than once in a workflow run.
+    required: false
+    default: ""
 
 outputs:
-  proven:
-    description: Number of proven findings that count (waived and baselined ones are left out).
-    value: ${{ steps.exam.outputs.proven }}
+  fails:
+    description: Number of fails that count (waived and baselined ones are left out).
+    value: ${{ steps.exam.outputs.fails }}
   verdict:
-    description: READY, READY WITH RISKS, NOT READY or NO DATA.
+    description: READY, READY WITH NOTES, NOT READY or NO DATA.
     value: ${{ steps.exam.outputs.verdict }}
   report-dir:
     description: Directory with run.json, junit.xml, results.sarif, badge.json and summary.md.
@@ -61,13 +67,18 @@ runs:
   using: composite
   steps:
     - uses: actions/setup-python@v5
+      id: py
       with:
         python-version: ${{ inputs.python-version }}
+        update-environment: false  # keep the job's own python (and your server's packages) on PATH
     - name: Install vetto
       shell: bash
       env:
         VETTO_SRC: ${{ github.action_path }}
-      run: python -m pip install --quiet "$VETTO_SRC"
+        VETTO_PY: ${{ steps.py.outputs.python-path }}
+      run: |
+        "$VETTO_PY" -m venv "$RUNNER_TEMP/vetto-venv"
+        "$RUNNER_TEMP/vetto-venv/bin/python" -m pip install --quiet "$VETTO_SRC"
     - name: Run the exam
       id: exam
       shell: bash
@@ -75,32 +86,33 @@ runs:
         AX_TARGET: ${{ inputs.target }}
         AX_CONFIG: ${{ inputs.config }}
         AX_TECH: ${{ inputs.techniques }}
-        AX_FAIL_EVIDENCE: ${{ inputs.fail-evidence }}
+        AX_STRICT: ${{ inputs.strict }}
         AX_FAIL_ON: ${{ inputs.fail-on }}
         AX_BASELINE: ${{ inputs.baseline }}
         AX_EXTRA: ${{ inputs.extra-args }}
       # inputs reach the shell only through env, never expanded into the script: an input built from a PR
       # title or branch name must not be able to run commands
       run: |
-        args=(scan --fail-on "$AX_FAIL_ON" --fail-evidence "$AX_FAIL_EVIDENCE" -o vetto-report
-              --formats terminal,json,junit,sarif,badge,markdown)
+        args=(scan -o vetto-report --formats terminal,json,junit,sarif,badge,markdown)
+        [ -n "$AX_FAIL_ON" ] && args+=(--fail-on "$AX_FAIL_ON")
         [ -n "$AX_TARGET" ] && args=(scan "$AX_TARGET" "${args[@]:1}")
         [ -n "$AX_CONFIG" ] && args+=(--config "$AX_CONFIG")
         [ -n "$AX_TECH" ] && args+=(--techniques "$AX_TECH")
         [ -n "$AX_BASELINE" ] && args+=(--baseline "$AX_BASELINE")
+        [ "$AX_STRICT" = "true" ] && args+=(--strict)
         set +e
         set -f  # split extra-args on whitespace without expanding globs
         read -r -a extra <<< "$AX_EXTRA"
         set +f
-        vetto "${args[@]}" "${extra[@]}"
+        "$RUNNER_TEMP/vetto-venv/bin/vetto" "${args[@]}" "${extra[@]}"
         code=$?
         set -e
         if [ -f vetto-report/run.json ]; then
-          python - <<'PY' >> "$GITHUB_OUTPUT"
+          "$RUNNER_TEMP/vetto-venv/bin/python" - <<'PY' >> "$GITHUB_OUTPUT"
         import json
         d = json.load(open("vetto-report/run.json"))
         counted = [r for r in d["results"] if r["verdict"] in ("fail", "flaky") and not r.get("suppressed")]
-        print(f"proven={sum(1 for r in counted if r.get('evidence') == 'proven')}")
+        print(f"fails={sum(1 for r in counted if r.get('evidence') in ('fail', 'proven'))}")
         print(f"verdict={d['verdict']}")
         PY
           cat vetto-report/summary.md >> "$GITHUB_STEP_SUMMARY"
@@ -110,7 +122,7 @@ runs:
       if: always()
       uses: actions/upload-artifact@v4
       with:
-        name: vetto-report
+        name: ${{ inputs.artifact-name || format('vetto-report-{0}-{1}', github.job, strategy.job-index) }}
         path: vetto-report
         if-no-files-found: ignore
     - name: Upload SARIF

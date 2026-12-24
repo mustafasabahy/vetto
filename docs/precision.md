@@ -1,39 +1,36 @@
-# How often vetto is right
+# How vetto keeps itself honest
 
-**Status: no measured precision yet.** This page will hold the numbers, with intervals, once findings
-have been labeled by people other than vetto's author.
+**Status: no measured precision.** vetto does not claim a precision number. It keeps two automatic
+checks instead, and both run in CI on every change.
 
-## What is measured
+## The two gates
 
-For every finding: *is it a real problem?* For a random sample of passing cases: *did vetto miss one?*
-Both come from human labels, and both are reported per technique and per evidence level, with a 95%
-interval and the number of labels behind it.
+1. **Well-behaved servers get zero fails.** `.github/workflows/official-servers.yml` scans six official
+   reference MCP servers at pinned versions (everything, filesystem, memory, sequential-thinking, git,
+   time). A single fail there is treated as a vetto bug until shown otherwise. Each server must also
+   decide a minimum number of cases, so a scan that tested nothing cannot pass. filesystem and git get
+   real files and a real repository as `examples` (`.github/official-servers/`), so their calls do the
+   tools' real work, not only refused paths.
+2. **Planted bugs are still found.** The bug zoo (`fixtures/`, see [BUGS.md](../BUGS.md)) asserts that
+   each planted bug is found, and that servers built to tempt the rules (`clean_server`,
+   `sneaky_correct`) get nothing.
 
-```bash
-vetto scan -c vetto.yaml --formats json
-vetto export-labels vetto-report/run.json --out labels --passes 20
-errorbar label labels/queue.jsonl --out labels/humans.jsonl
-errorbar validate labels/predictions.jsonl --labels labels/humans.jsonl
-```
+## Why a fail can be trusted
 
-[errorbar](https://github.com/mustafasabahy/errorbar) reports sensitivity, specificity and the precision
-of failures, each with a Wilson interval, and says INSUFFICIENT EVIDENCE below 30 labels.
+A fail is only one of these, observed, never inferred: the process died; a call and a health check
+both got no answer; JSON-RPC `-32603`; an exact stack trace signature in an error; output that breaks
+the tool's own `outputSchema`; non-protocol bytes on stdout; a payload that came back executed. Before
+it is reported, the case runs again in a fresh server process (the first 40 fails of a scan), and a fail
+that does not happen again becomes a note, unless the process died or hung: that stays a fail, marked as
+possibly depending on earlier calls.
 
-## Where things stand
+## What this does not show
 
-- The bug zoo (`fixtures/`, see [BUGS.md](../BUGS.md)) checks that every planted bug is found and that
-  servers built to tempt the oracles (`sneaky_correct`, `clean_server`) get no findings. It is written by
-  the same author as the oracles, so it proves the oracles do what they were built for, not how often
-  they are right on real servers.
-- A pilot ran on 6 official reference servers, in a sandbox with no network and no access to the home
-  folder. It is a smoke test: the servers were chosen in advance, the results are not used to tune
-  oracles, and they will not count as held-out data. Its findings are waiting for labels.
-- Before launch: 50 or more servers that vetto was never tuned on, 100 or more labeled findings, and the
-  precision of proven findings published with its interval.
+- Both gates are written by vetto's author. The official servers are a fixed, small set, and the zoo
+  checks that the rules do what they were built for.
+- On those six servers, the previous version of vetto (with interpretation checks) reported 23 findings,
+  most of them wrong when reviewed. The current rules report none there across 1,427 decided cases.
+  That shows fewer false alarms on these servers, not how often vetto is right elsewhere.
+- Notes are not checked by either gate beyond the zoo.
 
-## Rules
-
-- Only proven findings fail CI by default. A likely check can fail CI only after the lower bound of its
-  measured precision is at least 0.90.
-- A finding is labeled by someone other than vetto's author, or confirmed by the server's maintainer.
-- Every number here says how many labels it rests on.
+Found a fail that is wrong? Open an issue with the `vetto call` line: it becomes a test.

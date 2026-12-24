@@ -10,7 +10,15 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from vetto.core.models import TargetKind
 
@@ -77,6 +85,8 @@ class RunsConfig(_M):
     concurrency_stress: bool = True  # turn off for servers backed by rate-limited public APIs
     timeout_seconds: float = 20
     max_cases_per_tool: int = 60
+    # every fail is run again in a fresh server process before it is reported; at most this many per scan
+    max_confirmations: int = Field(default=40, ge=0)
 
 
 ReportFormat = Literal["terminal", "json", "junit", "sarif", "badge", "markdown"]
@@ -89,9 +99,10 @@ def _default_formats() -> list[ReportFormat]:
 class ReportConfig(_M):
     formats: list[ReportFormat] = Field(default_factory=_default_formats)
     output_dir: str = "vetto-report"
-    fail_on: Literal["critical", "high", "medium", "low", "never"] = "high"
-    # which findings may fail the job: only proven ones by default (see docs/oracles.md#evidence)
-    fail_evidence: Literal["proven", "likely", "advice"] = "proven"
+    # lowest severity of a fail that fails the job; notes never do
+    fail_on: Literal["critical", "high", "medium", "low", "never"] = "low"
+    # input the schema clearly forbids (out of range, wrong type, missing field) that was accepted is a fail
+    strict: bool = False
     # vetto.lock.json from `vetto lock`: findings listed there are reported but do not fail the run
     baseline: str | None = None
 
@@ -126,6 +137,15 @@ class Config(_M):
     waivers: list[Waiver] = Field(default_factory=list)
     # Known-good arguments per tool, e.g. {"read_file": {"path": "README.md"}}. Used as the valid base input.
     examples: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+    @field_validator("techniques")
+    @classmethod
+    def _known_techniques(cls, v: list[str]) -> list[str]:
+        # an old config naming a removed technique would otherwise test nothing and pass
+        unknown = [t for t in v if t not in ALL_TECHNIQUES]
+        if unknown:
+            raise ValueError(f"unknown technique {', '.join(unknown)}; choose from {', '.join(ALL_TECHNIQUES)}")
+        return v
 
 
 def config_json_schema() -> dict[str, Any]:

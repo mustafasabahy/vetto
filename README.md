@@ -6,14 +6,14 @@ vetto reads your tools' own contract (their JSON Schemas and annotations) and tu
 
 You don't write test cases. The techniques write them, and ID harvesting feeds `get_*` tools real identifiers from your own `list_*` tools, so they are tested with things that exist.
 
-How often is vetto right? Not measured yet on servers it was never tuned on, and it says so: see [docs/precision.md](docs/precision.md). Until then, only **proven** findings (a crash, a hang, a schema violation with a repro) fail your CI by default.
+Every finding is a **fail** or a **note**. A fail is an observed fact: a crash, a hang that a health check confirms, a raw exception, a broken `outputSchema`, an executed payload. Before it is reported, the call runs again in a fresh server process, and the report says whether it happened again. Only a fail fails your CI. How vetto checks itself: [docs/precision.md](https://github.com/mustafasabahy/vetto/blob/main/docs/precision.md).
 
 ```bash
 uv tool install git+https://github.com/mustafasabahy/vetto
 vetto scan "python my_mcp_server.py"
 ```
 
-To run it once without installing: `uvx --from git+https://github.com/mustafasabahy/vetto vetto scan "python my_mcp_server.py"`. A PyPI release is coming. Until then, `pip install vetto` will not work.
+To run it once without installing: `uvx --from git+https://github.com/mustafasabahy/vetto vetto scan "python my_mcp_server.py"`. From version 0.2.0, `pip install vetto` and `uv tool install vetto` work too.
 
 vetto never calls a model. Every verdict is a rule applied to what the server returned, so the same server gives the same result every time.
 
@@ -31,23 +31,24 @@ vetto starts a stdio server with the command you give it. Use the interpreter th
 │ Concurrency        ████████████      2/2       0  ✓                                  │
 │                                                                                      │
 │ Verdict: NOT READY                                                                   │
-│ Findings: 19 proven · 0 likely · 0 advice                                            │
+│ Findings: 13 fail · 6 note                                                           │
 ╰──────────────────────────────────────────────────────────────────────────────────────╯
 Root causes: 4 behind 19 finding(s)
- critical  check_availability  Hangs and stops answering                  nights: max (30)
- critical  check_availability  Server process crashes                     nights: min-1 (0)
- high      check_availability  Accepts invalid input silently         6   nights: max+1 (31), 2026-02-30, month 00 …
- medium    check_availability  Unhandled exception instead of a clean
-                               tool error                            11   month 13, Arabic / RTL text, emoji …
+ critical fail  check_availability  Hangs and stops answering             nights: max (30)
+ critical fail  check_availability  Server process crashes                nights: min-1 (0)
+ medium fail    check_availability  Unhandled exception instead of a
+                                    clean tool error                 11   month 13, Arabic / RTL text, emoji …
+ high note      check_availability  Accepts invalid input silently    6   nights: max+1 (31), 2026-02-30, month 00 …
 
 #1 · boundary · vf-d93a105c9dc7
-    CRITICAL  proven  check_availability · nights: max (30)
+    CRITICAL  fail  check_availability · nights: max (30)
     Upper boundary: maximum is 30, must be accepted.
+    Happened again in a fresh server process.
     Actual:    'check_availability' hangs and stopped answering health checks.
     Reproduce: vetto call 'python buggy_calendar.py' check_availability '{"start_date": "2026-03-15", "nights": 30}'
 ```
 
-That output is real. It comes from one of the servers in the [bug zoo](BUGS.md), which vetto's own test suite runs on every commit.
+That output is real. It comes from one of the servers in the [bug zoo](https://github.com/mustafasabahy/vetto/blob/main/BUGS.md), which vetto's own test suite runs on every commit.
 
 A finding that needs several steps gets one `vetto replay` line instead. It runs every step in a single session, so the server keeps its state, which separate `vetto call` lines would lose. Concurrent findings replay with `--concurrent`.
 
@@ -65,7 +66,7 @@ MCP tools publish what these techniques need: a JSON Schema with `minimum`, `max
 | **Concurrency** | The same read-only call several times at once |
 | **Protocol** | A call to a tool that does not exist; stdout of a stdio server must carry only JSON-RPC |
 
-Each technique has a page in [docs/techniques](docs/techniques/) written the way a QA engineer would explain it.
+Each technique has a page in [docs/techniques](https://github.com/mustafasabahy/vetto/blob/main/docs/techniques/) written the way a QA engineer would explain it.
 
 ## How it decides pass or fail (the oracles)
 
@@ -77,7 +78,9 @@ A test without a trustworthy oracle is noise, so every check is a rule about som
 - a payload ran: the product of two random numbers, `/etc/passwd` or `uid=` came back;
 - input the tool's own schema forbids was accepted (the JSON Schema itself, via `jsonschema` with format checking, decides what is valid).
 
-A tool that answers bad input with `isError: true` is doing its job, and that is a pass. Slowness on its own is never a finding.
+A tool that answers bad input with `isError: true` is doing its job, and that is a pass. Slowness on its own is never a finding, and tools whose name says they wait on purpose (`sleep`, `long_running_*`) are skipped.
+
+Accepting input the schema forbids is a **note**: many servers coerce `"5"` to `5` on purpose. Run with `--strict` (Action: `strict: true`) to make clear violations (out of range, wrong type, a missing required field) fail.
 
 Every finding comes with what was expected, what actually happened, a reproduce command and a stable id (`vf-...`) for baselines and waivers. Findings that share a tool, a failing check and a message are grouped into **root causes**, because nineteen symptoms are often four bugs.
 
@@ -108,7 +111,7 @@ vetto scan "python my_server.py" --allow-side-effects --allow-destructive
 
 Reports land in `vetto-report/`: `run.json` and `summary.md` by default; add `junit`, `sarif` or `badge` with `--formats`.
 
-Full reference: [docs/config.md](docs/config.md).
+Full reference: [docs/config.md](https://github.com/mustafasabahy/vetto/blob/main/docs/config.md).
 
 ## In CI
 
@@ -116,13 +119,13 @@ Full reference: [docs/config.md](docs/config.md).
 - uses: mustafasabahy/vetto@v0
   with:
     target: python my_server.py
-    fail-on: high          # fail the job on high or critical findings
+    fail-on: low           # any fail fails the job (the default); notes never do
     upload-sarif: true     # findings show up in GitHub code scanning
 ```
 
 The Action writes the report to the job summary and uploads the report folder.
 
-Every finding is **proven** (an observed fact: a crash, a hang, a raw exception, an injection canary that came back), **likely** (vetto's reading, such as an error text that looks like SQL) or **advice**. Only proven critical or high findings make a run NOT READY, and by default only proven findings fail CI. Use `--fail-evidence likely` (Action: `fail-evidence: likely`) to fail on likely ones too. See [docs/oracles.md](docs/oracles.md#evidence-levels).
+A fail makes the run NOT READY and fails the job; notes only make it READY WITH NOTES. `--fail-on high` (Action: `fail-on: high`) fails the job only on fails of that severity or worse. See [docs/oracles.md](https://github.com/mustafasabahy/vetto/blob/main/docs/oracles.md#fail-and-note).
 
 **Only new findings, once you have looked at the old ones.** `vetto lock` scans and writes today's findings to `vetto.lock.json`. Commit it, then run `vetto scan --baseline vetto.lock.json` (Action: `baseline: vetto.lock.json`): findings listed there are still reported, marked as known, but only new ones fail the job. To accept one finding for good, add a waiver with its id (shown as `vf-...` on every finding) and a reason:
 
@@ -135,9 +138,9 @@ waivers:
 
 A waiver that no longer matches anything is reported, so stale ones get cleaned up.
 
-Badge: the `badge` format writes a [shields.io endpoint](https://shields.io/badges/endpoint-badge) file that reads `contract: passing`, or how many proven findings there are.
+Badge: the `badge` format writes a [shields.io endpoint](https://shields.io/badges/endpoint-badge) file that reads `contract: passing`, or how many fails there are.
 
-Exit codes: `0` passed, `1` findings at or above `fail-on` with at least `fail-evidence`, `2` internal error, `3` config error, `4` target unreachable.
+Exit codes: `0` passed, `1` a fail at or above `fail-on` (default `low`), `2` internal error, `3` config error, `4` target unreachable.
 
 ## Safety
 
@@ -148,8 +151,8 @@ vetto is built to be pointed at real systems, so it is careful by default:
 - Secrets from your config and environment are redacted from every report.
 - A stdio server gets only the environment variables you pass with `--env`, not your whole shell.
 
-Found a security issue in someone else's server with vetto? Please read [responsible disclosure](docs/responsible-disclosure.md) first.
-Found a security issue in vetto itself? See [SECURITY.md](SECURITY.md).
+Found a security issue in someone else's server with vetto? Please read [responsible disclosure](https://github.com/mustafasabahy/vetto/blob/main/docs/responsible-disclosure.md) first.
+Found a security issue in vetto itself? See [SECURITY.md](https://github.com/mustafasabahy/vetto/blob/main/SECURITY.md).
 
 ## How it compares
 
@@ -159,7 +162,7 @@ Found a security issue in vetto itself? See [SECURITY.md](SECURITY.md).
 
 ## The bug zoo
 
-`fixtures/` holds MCP servers with **planted bugs**, documented in [BUGS.md](BUGS.md), plus clean controls. The test suite asserts that the planted bugs are found and that the clean servers produce **zero findings**. A QA tool that cries wolf is worse than none.
+`fixtures/` holds MCP servers with **planted bugs**, documented in [BUGS.md](https://github.com/mustafasabahy/vetto/blob/main/BUGS.md), plus clean controls. The test suite asserts that the planted bugs are found and that the clean servers produce **zero findings**. A QA tool that cries wolf is worse than none.
 
 ```bash
 uv run pytest
@@ -167,7 +170,7 @@ uv run pytest
 
 ## Contributing
 
-New techniques and oracles are plugins (Python entry points). See [CONTRIBUTING.md](CONTRIBUTING.md) for a 30-line example. Design decisions are recorded in [docs/decisions.md](docs/decisions.md).
+New techniques and oracles are plugins (Python entry points). See [CONTRIBUTING.md](https://github.com/mustafasabahy/vetto/blob/main/CONTRIBUTING.md) for a 30-line example. Design decisions are recorded in [docs/decisions.md](https://github.com/mustafasabahy/vetto/blob/main/docs/decisions.md).
 
 ## License
 

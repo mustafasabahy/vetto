@@ -1,0 +1,89 @@
+name: official-servers
+# The gate for vetto's own rules: the official reference MCP servers are well-behaved, so vetto must
+# report zero fails on them. A fail here is a vetto bug until shown otherwise. The bug zoo (pytest, in
+# ci.yml) checks the other side: every planted bug is still found.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 5 * * 1"  # weekly, to notice when a new SDK changes how servers answer
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # versions are pinned: a new release is a deliberate update here, not a surprise
+          - name: everything
+            min: 100  # decided cases; the pilot decided about 1.5 times this
+            cmd: node $SERVERS/node_modules/@modelcontextprotocol/server-everything/dist/index.js stdio
+          - name: filesystem
+            min: 400
+            config: .github/official-servers/filesystem.yaml  # real paths as examples
+          - name: memory
+            min: 80
+            cmd: node $SERVERS/node_modules/@modelcontextprotocol/server-memory/dist/index.js
+            extra: --allow-side-effects --allow-destructive --env MEMORY_FILE_PATH=$WORK/memory.json
+          - name: sequential-thinking
+            min: 1
+            cmd: node $SERVERS/node_modules/@modelcontextprotocol/server-sequential-thinking/dist/index.js
+          - name: git
+            min: 450
+            config: .github/official-servers/git.yaml
+          - name: time
+            min: 80
+            cmd: $PYSERVERS/bin/mcp-server-time
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"  # the pinned npm servers declare node >= 24
+      - run: uv sync
+      - name: Install the pinned servers into a throwaway folder
+        run: |
+          mkdir -p "$RUNNER_TEMP/servers"
+          npm install --prefix "$RUNNER_TEMP/servers" --no-audit --no-fund \
+            @modelcontextprotocol/server-everything@2.5.0 @modelcontextprotocol/server-filesystem@2.5.0 \
+            @modelcontextprotocol/server-memory@2.2.4 @modelcontextprotocol/server-sequential-thinking@2.2.2
+          uv venv "$RUNNER_TEMP/py"
+          uv pip install --python "$RUNNER_TEMP/py" mcp-server-git==2026.12.18 mcp-server-time==2026.12.18
+          bash .github/official-servers/setup.sh "$RUNNER_TEMP/work"
+      - name: vetto must report zero fails
+        env:
+          CMD: ${{ matrix.cmd }}
+          CONFIG: ${{ matrix.config }}
+          EXTRA: ${{ matrix.extra }}
+          NAME: ${{ matrix.name }}
+          MIN: ${{ matrix.min }}
+        run: |
+          export SERVERS="$RUNNER_TEMP/servers" PYSERVERS="$RUNNER_TEMP/py" WORK="$RUNNER_TEMP/work"
+          set +e
+          if [ -n "$CONFIG" ]; then
+            uv run vetto scan --config "$CONFIG" --fail-on low --formats json,markdown -o "out/$NAME"
+          else
+            cmd=$(envsubst <<< "$CMD")
+            read -r -a extra <<< "$(envsubst <<< "$EXTRA")"
+            uv run vetto scan "$cmd" "${extra[@]}" --timeout 10 --fail-on low --formats json,markdown -o "out/$NAME"
+          fi
+          code=$?
+          set -e
+          { echo "### $NAME"; cat "out/$NAME/summary.md"; } >> "$GITHUB_STEP_SUMMARY"
+          # zero fails means nothing if nothing was tested: require the cases the server can really decide
+          decided=$(uv run python -c "import json,sys; d=json.load(open(sys.argv[1])); print(sum(r['verdict'] in ('pass','fail','flaky') for r in d['results']))" "out/$NAME/run.json")
+          echo "$NAME: $decided decided cases (need $MIN)"
+          test "$decided" -ge "$MIN" || { echo "::error::$NAME: only $decided decided cases, need $MIN"; exit 1; }
+          exit $code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: official-${{ matrix.name }}
+          path: out
+          if-no-files-found: ignore

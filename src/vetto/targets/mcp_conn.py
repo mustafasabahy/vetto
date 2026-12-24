@@ -263,12 +263,12 @@ class MCPConnection:
     def raw_tools(self) -> list[types.Tool]:
         return self._raw_tools
 
-    async def alive(self) -> bool:
-        """Health check: the worker is running and the server still answers tools/list."""
+    async def alive(self, grace: float = 5) -> bool:
+        """Health check: the worker is running and the server still answers tools/list within ``grace``."""
         if self._worker is None or self._worker.done():
             return False
         try:
-            await self._submit("list", None, timeout=5)
+            await self._submit("list", None, timeout=grace)
             return True
         except BaseException:  # noqa: BLE001
             return False
@@ -293,7 +293,10 @@ class MCPConnection:
                 code = getattr(err, "code", None)
             rec.protocol_error_code = code if isinstance(code, int) else None
             rec.protocol_error = _describe(e)
-            if "timed out" in rec.protocol_error.lower() or "timeout" in rec.protocol_error.lower():
+            # the client's own timeout has no code or the SDK's REQUEST_TIMEOUT (-32001); an error the server
+            # sent (-32603 about an upstream timeout) is an answer, not silence
+            if rec.protocol_error_code in (None, -32001) and ("timed out" in rec.protocol_error.lower()
+                                                              or "timeout" in rec.protocol_error.lower()):
                 rec.timed_out = True
         rec.latency_ms = (time.perf_counter() - t0) * 1000
         return rec, raw

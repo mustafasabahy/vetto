@@ -25,7 +25,7 @@ from vetto.core.models import (
     Verdict,
 )
 from vetto.core.oracle import OracleContext, get_oracle
-from vetto.core.scoring import score_run, wilson
+from vetto.core.scoring import score_run
 from vetto.core.technique import GenerationContext, all_techniques
 from vetto.safety import is_allowed
 from vetto.targets.base import CaseSkipped, Target
@@ -117,6 +117,7 @@ class Runner:
         self.progress = progress or (lambda msg, i, n: None)
         self.redactor = Redactor.from_config(cfg)
         self.octx = OracleContext(config=cfg)
+        self._confirmations = 0
 
     async def run(self, cases: list[TestCase] | None = None) -> RunResult:
         cfg = self.cfg
@@ -178,8 +179,8 @@ class Runner:
             res.actual = f"The server printed {len(noise)}+ non-protocol line(s) on stdout, e.g. {noise[0]!r}."
             res.runs = [CaseRun(passed=False, observation=Observation(), oracle_results=[
                 _OR(oracle="stdout_clean", passed=False, reason=res.actual, severity=Severity.MEDIUM,
-                    level=Evidence.PROVEN)])]
-            res.evidence = Evidence.PROVEN
+                    level=Evidence.FAIL)])]
+            res.evidence = Evidence.FAIL
         return res
 
     async def _baselines(self, target: Target, tools: list[ToolSpec], run: RunResult) -> dict[str, tuple[bool, str]]:
@@ -243,24 +244,45 @@ class Runner:
             decided = [r for r in results if r.passed is not None]
             passed = None if not decided else all(r.passed for r in decided)
             runs.append(CaseRun(passed=passed, oracle_results=results, observation=obs))
-        if n <= 1 and runs and runs[-1].passed is False and any(
-                r.passed is False and r.severity == Severity.CRITICAL for r in runs[-1].oracle_results):
-            # a critical claim must reproduce: run the case once more before reporting it as consistent
-            confirm = True
-            try:
-                obs = await target.execute(case)
-                results = await self.evaluate(case, obs)
-                decided = [r for r in results if r.passed is not None]
-                runs.append(CaseRun(passed=None if not decided else all(r.passed for r in decided),
-                                    oracle_results=results, observation=obs))
-            except Exception:  # noqa: BLE001 - the first run stands
-                pass
-            res = self.aggregate(case, runs, target.reproduce(case))
-            if confirm and res.verdict == Verdict.FLAKY:
-                res.severity = Severity.MEDIUM
-                res.actual = f"Did not reproduce on a second run (unconfirmed). {res.actual}"
-            return res
-        return self.aggregate(case, runs, target.reproduce(case))
+        res = self.aggregate(case, runs, target.reproduce(case))
+        if res.verdict == Verdict.FAIL and res.evidence == Evidence.FAIL:
+            await self._confirm(target, case, res)
+        if res.verdict == Verdict.PASS:
+            slow = [st.call.tool for r in runs for st in r.observation.steps if st.record.timed_out]
+            if slow:  # no answer is not a pass: say the case was not decided
+                res.verdict = Verdict.SKIPPED
+                res.skip_reason = (f"'{slow[0]}' did not answer within {self.cfg.runs.timeout_seconds:g}s, though "
+                                   "the server kept answering health checks. Not a finding; raise --timeout to test it.")
+        return res
+
+    async def _confirm(self, target: Target, case: TestCase, res: CaseResult) -> None:
+        """Run a fail again in a fresh server process. One that does not come back is reported as a note.
+
+        A crash left behind by an earlier case, or state that earlier cases built up, can make a call fail
+        that is fine on its own. Only what a clean server does again counts as a fail."""
+        if self._confirmations >= self.cfg.runs.max_confirmations:
+            return
+        self._confirmations += 1
+        try:
+            await target.fresh()
+            obs = await target.execute(case)
+            results = await self.evaluate(case, obs)
+        except Exception:  # noqa: BLE001 - the observed fail stands
+            return
+        again = [r for r in results if r.passed is False and r.level == Evidence.FAIL]
+        res.runs.append(CaseRun(passed=not again, oracle_results=results, observation=obs))
+        res.confirmed = bool(again)
+        if again:
+            return
+        first = next((o for r in res.runs[:-1] for o in r.oracle_results if o.passed is False), None)
+        if first is not None and first.oracle == "no_crash":
+            # a dead or hung process is a fact even when it needs the calls before it: it stays a fail
+            res.actual = (f"{res.actual} It did not happen again with this call alone in a fresh server process, "
+                          "so it may depend on earlier calls.")
+            return
+        res.verdict = Verdict.FLAKY
+        res.evidence = Evidence.NOTE
+        res.actual = f"Did not happen again in a fresh server process. First run: {res.actual}"
 
     async def evaluate(self, case: TestCase, obs: Observation) -> list[OracleResult]:
         out: list[OracleResult] = []
@@ -278,7 +300,7 @@ class Runner:
             if res.passed is False and res.severity is None:
                 res.severity = ref.severity or case.severity
             out.append(res)
-        stamp(case, out)
+        stamp(case, out, self.cfg.report.strict)
         return out
 
     def aggregate(self, case: TestCase, runs: list[CaseRun], reproduce: str) -> CaseResult:
@@ -296,8 +318,6 @@ class Runner:
             return res
         res.total = len(decided)
         res.passes = sum(1 for r in decided if r.passed)
-        if res.total > 1:
-            res.ci_low, res.ci_high = wilson(res.passes, res.total)
         failing = [o for r in decided if not r.passed for o in r.oracle_results if o.passed is False]
         if res.passes == res.total:
             res.verdict = Verdict.PASS
@@ -306,9 +326,9 @@ class Runner:
         else:
             res.verdict = Verdict.FLAKY
         if failing:
-            # the most severe failure decides; between equally severe ones, the best evidenced
-            worst = max(failing, key=lambda o: ((o.severity or case.severity).rank,
-                                                 (o.level or level_of(case, o)).rank))
+            # a fail decides over any note, whatever the note's severity; then the most severe
+            worst = max(failing, key=lambda o: ((o.level or level_of(case, o)).rank,
+                                                 (o.severity or case.severity).rank))
             res.severity = worst.severity or case.severity
             res.evidence = case_level(res, worst)
             res.actual = worst.reason
