@@ -52,6 +52,8 @@ vetto scan -c fixtures/buggy_agents/liar.vetto.yaml --no-llm
 | | 2. `quote_delivery` checks unknown fields at the top level only, not in `address` or `items[]` | Negative (unknown extra field in a nested object) |
 | `buggy_hotel` | 1. `find_rooms` reads `null` for the required `city` as "use the default" and answers for Berlin | Negative (null) |
 | | 2. `preview_booking` checks that `guest.name` is present but not that it has a value, so the booking is for "None" | Negative (null in a nested object) |
+| `buggy_routes` | 1. `locate` takes the first value of `point` as latitude, so `{"lon": ..., "lat": ...}` swaps the coordinates | Metamorphic (key order) |
+| | 2. `plan_stops` prints the values of each stop by position, so the city and the minutes trade places | Metamorphic (key order in list items) |
 | `clean_server` | none. Must produce zero findings. | |
 
 All servers are local, tiny and harmless. `buggy_files` only reads files and runs `expr`.

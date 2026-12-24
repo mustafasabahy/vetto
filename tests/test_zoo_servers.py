@@ -247,3 +247,18 @@ class TestHotel:
         found = scan_server("buggy_hotel").findings()
         assert len(found) == 2, [f"{f.case.title}: {f.actual}" for f in found]
         assert {f.severity for f in found} == {Severity.HIGH}
+
+
+class TestRoutes:
+    def test_object_read_by_position(self) -> None:
+        assert failed(scan_server("buggy_routes"), "locate · key order inside 'point'", "'key order' violated")
+
+    def test_object_in_list_items_read_by_position(self) -> None:
+        assert failed(scan_server("buggy_routes"), "plan_stops · key order inside 'stops'", "'key order' violated")
+
+    def test_only_the_key_order_bugs_are_reported(self) -> None:
+        run = scan_server("buggy_routes")
+        assert any(r.case.title == "check_point · key order inside 'point'" for r in run.results)
+        found = run.findings()
+        assert len(found) == 2, [f"{f.case.title}: {f.actual}" for f in found]
+        assert {f.severity for f in found} == {Severity.MEDIUM}

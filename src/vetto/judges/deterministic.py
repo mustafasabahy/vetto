@@ -60,6 +60,22 @@ def _norm(text: str) -> str:
     return _VOLATILE.sub("<v>", text).strip()
 
 
+def _sort_json_keys(text: str) -> str:
+    """Rewrite every JSON object found in ``text`` with sorted keys, so only a real difference is left."""
+    decoder = json.JSONDecoder()
+    out: list[str] = []
+    pos = 0
+    while (start := text.find("{", pos)) != -1:
+        out.append(text[pos:start])
+        try:
+            value, pos = decoder.raw_decode(text, start)
+            out.append(json.dumps(value, sort_keys=True, ensure_ascii=False))
+        except (ValueError, RecursionError):  # a brace that does not start a JSON object
+            out.append("{")
+            pos = start + 1
+    return "".join(out) + text[pos:]
+
+
 def _failed(rec: ToolCallRecord) -> bool:
     return bool(rec.is_error or rec.protocol_error or rec.timed_out)
 
@@ -391,6 +407,9 @@ class MetamorphicSame(Oracle):
             # adds one line to the answer without changing it, so that line is left out of the comparison.
             line = re.compile(rf'(?im)^\s*"?{re.escape(str(echo["name"]))}"?\s*[:=]\s*"?{re.escape(str(echo["value"]))}"?\s*,?\s*$\n?')
             texts = [line.sub("", t) for t in texts]
+        if params.get("ignore_key_order"):
+            # A server may send the object back as it came in. That is the same JSON, so it is not a difference.
+            texts = [_sort_json_keys(t) for t in texts]
         sig = [(_norm(t), s.record.is_error) for t, s in zip(texts, obs.steps, strict=True)]
         if sig[0] != sig[1]:
             # Live data (prices, temperatures) changes numbers but not structure: compare with numbers masked.

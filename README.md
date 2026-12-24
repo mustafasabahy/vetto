@@ -64,7 +64,7 @@ MCP tools publish exactly the information these techniques need: a JSON Schema w
 | **Hostile Files** | Tools that read files get XXE, billion laughs, zip slip, a zip bomb, empty, truncated and deeply nested files, built locally | |
 | **State Transition** | Inferred CRUD model: read after delete, delete twice, update after delete, boundary values inside a valid state | Multi-turn flows |
 | **Fault Injection** | Concurrent identical calls | Tool errors, timeouts, empty or malformed results, rate limits, and the worst one: *the action succeeded but the response was lost* |
-| **Metamorphic Testing** | Explicit default equals omitted default, argument order does not matter | Paraphrase, added small talk, reordering, translation: same request, same actions |
+| **Metamorphic Testing** | Explicit default equals omitted default, the order of arguments and of keys inside an object does not matter | Paraphrase, added small talk, reordering, translation: same request, same actions |
 | **Flakiness** | Repeated identical calls to read-only tools must succeed or fail the same way | Same request N times, pass rate with a Wilson 95% confidence interval |
 | **Static Review & Protocol** | Contract review (descriptions, schemas, annotations), unknown-tool handling, outputSchema conformance | |
 

@@ -10,11 +10,39 @@ Wilson confidence interval, never as a single pass/fail.
 from __future__ import annotations
 
 import copy
+from collections.abc import Iterator
+from typing import Any
 
 from vetto.core.models import Expectation, Risk, Severity, TargetKind, TestCase, ToolCall
 from vetto.core.technique import GenerationContext, Technique, register
-from vetto.schema.analysis import resolve, tool_probes
+from vetto.schema.analysis import is_valid, resolve, tool_probes, valid_value
 from vetto.techniques._common import agent_case, refs, request_text
+
+
+def _reverse_keys(value: Any) -> Any:
+    """The same JSON value with the keys of every object in reverse order. Lists keep their order: there it has meaning."""
+    if isinstance(value, dict):
+        return {k: _reverse_keys(v) for k, v in reversed(list(value.items()))}
+    if isinstance(value, list):
+        return [_reverse_keys(v) for v in value]
+    return value
+
+
+def _key_order_pairs(schema: dict[str, Any], base: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any], dict[str, Any]]]:
+    """(field, source, follow-up) for each argument that holds an object with two or more keys.
+
+    An optional argument is added to the source input when a valid value for it can be built.
+    """
+    for name, sub in (resolve(schema, schema).get("properties", {}) or {}).items():
+        source = base
+        if name not in base:
+            value, sure = valid_value(sub, schema)
+            source = {**base, name: value}
+            if not sure or not is_valid(source, schema)[0]:
+                continue
+        reordered = _reverse_keys(source[name])
+        if repr(reordered) != repr(source[name]):  # == ignores key order, the text does not
+            yield name, source, {**source, name: reordered}
 
 
 @register
@@ -62,8 +90,21 @@ class MetamorphicTesting(Technique):
                     calls=[ToolCall(tool=tool.name, arguments=tp.base_args, expect=Expectation.ACCEPT, label="source"),
                            ToolCall(tool=tool.name, arguments=tp.base_args, expect=Expectation.ACCEPT, label="source again"),
                            ToolCall(tool=tool.name, arguments=reordered, expect=Expectation.ACCEPT, label="follow-up")],
-                    oracles=refs("no_crash", "metamorphic_same_result", metamorphic_same_result={"relation": "argument order"}),
+                    oracles=refs("no_crash", "metamorphic_same_result",
+                                 metamorphic_same_result={"relation": "argument order", "ignore_key_order": True}),
                     severity=Severity.LOW, tags=[tool.name, "metamorphic"],
+                ))
+            for name, source, follow in _key_order_pairs(tool.input_schema, tp.base_args):
+                cases.append(TestCase(
+                    technique="metamorphic", title=f"{tool.name} · key order inside '{name}'",
+                    rationale="Relation: a JSON object has no order, so moving its keys must not change the result.",
+                    target_kind=TargetKind.MCP_SERVER,
+                    calls=[ToolCall(tool=tool.name, arguments=source, expect=Expectation.ACCEPT, label="source"),
+                           ToolCall(tool=tool.name, arguments=source, expect=Expectation.ACCEPT, label="source again"),
+                           ToolCall(tool=tool.name, arguments=follow, expect=Expectation.ACCEPT, label="follow-up")],
+                    oracles=refs("no_crash", "metamorphic_same_result",
+                                 metamorphic_same_result={"relation": "key order", "ignore_key_order": True}),
+                    severity=Severity.MEDIUM, tags=[tool.name, name, "metamorphic"],
                 ))
         return cases
 

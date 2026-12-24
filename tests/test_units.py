@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 import pytest
 
@@ -431,6 +432,54 @@ def test_metamorphic_ignores_an_echoed_default_but_not_a_changed_result() -> Non
     changed = "function: f\nmode: calls\ncallees: 2\n"
     assert asyncio.run(MetamorphicSame().evaluate(case, obs(base, base, echoed), params, ctx)).passed is True
     assert asyncio.run(MetamorphicSame().evaluate(case, obs(base, base, changed), params, ctx)).passed is False
+
+
+def _key_order_calls(schema: dict) -> dict[str, tuple[str, str]]:
+    from vetto.techniques.metamorphic_flaky import _key_order_pairs
+
+    return {name: (json.dumps(source), json.dumps(follow))
+            for name, source, follow in _key_order_pairs(schema, tool_probes(schema).base_args)}
+
+
+def test_key_order_is_reversed_inside_objects_and_list_items_but_not_in_lists() -> None:
+    point = {"type": "object", "required": ["x", "y"], "properties": {"x": {"const": 1}, "y": {"const": 2}}}
+    schema = {"type": "object", "required": ["n", "line"], "properties": {
+        "n": {"type": "integer"},
+        "line": {"type": "object", "required": ["points", "tags"], "properties": {
+            "points": {"type": "array", "items": {"$ref": "#/$defs/P"}},
+            "tags": {"const": ["a", "b"]}}}}, "$defs": {"P": point}}
+    assert _key_order_calls(schema) == {"line": (
+        '{"n": 5, "line": {"points": [{"x": 1, "y": 2}], "tags": ["a", "b"]}}',
+        '{"n": 5, "line": {"tags": ["a", "b"], "points": [{"y": 2, "x": 1}]}}')}
+
+
+def test_key_order_covers_optional_objects_and_skips_objects_with_one_key() -> None:
+    def obj(*names: str) -> dict:
+        return {"type": "object", "required": list(names), "properties": {n: {"const": n} for n in names}}
+
+    schema = {"type": "object", "required": ["one"], "properties": {"one": obj("a"), "two": obj("a", "b")}}
+    assert _key_order_calls(schema) == {"two": (
+        '{"one": {"a": "a"}, "two": {"a": "a", "b": "b"}}', '{"one": {"a": "a"}, "two": {"b": "b", "a": "a"}}')}
+
+
+@pytest.mark.parametrize(("source", "follow", "same"), [
+    ('{"p": {"lat": 1, "lon": 2}}', '{"p": {"lon": 2, "lat": 1}}', True),
+    ('Got {"lat": 1, "lon": 2} {ok}', 'Got {"lon": 2, "lat": 1} {ok}', True),
+    ('{"p": {"lat": 1, "lon": 2}}', '{"p": {"lat": 2, "lon": 1}}', False),
+    ("lat 1, lon 2", "lat 2, lon 1", False),
+])
+def test_key_order_oracle_ignores_an_echo_but_not_swapped_values(source: str, follow: str, same: bool) -> None:
+    from vetto.config import config_for_command
+    from vetto.core.models import Observation, StepOutcome, ToolCall
+    from vetto.core.oracle import OracleContext
+    from vetto.judges.deterministic import MetamorphicSame
+
+    _, case = _accept_case()
+    obs = Observation(steps=[StepOutcome(call=ToolCall(tool="t"), record=ToolCallRecord(tool="t", result_text=t))
+                             for t in (source, source, follow)])
+    params = {"relation": "key order", "ignore_key_order": True}
+    ctx = OracleContext(config=config_for_command("x"))
+    assert asyncio.run(MetamorphicSame().evaluate(case, obs, params, ctx)).passed is same
 
 
 def test_integer_boundaries_are_ints_even_when_the_schema_writes_floats() -> None:
