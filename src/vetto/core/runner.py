@@ -134,12 +134,18 @@ class Runner:
 
     async def run(self, cases: list[TestCase] | None = None) -> RunResult:
         cfg = self.cfg
+        launch_notes: list[str] = []
+        if cfg.target.mcp is not None and cfg.target.mcp.transport == "stdio" and cfg.target.mcp.command:
+            from vetto.targets.mcp_conn import resolve_interpreter
+
+            cfg.target.mcp.command, why = resolve_interpreter(cfg.target.mcp.command)
+            launch_notes += [why] if why else []
         target = build_target(cfg, self.cassette, self.cost)
         from vetto.targets.mcp_conn import MCPConnection
 
         MCPConnection.reset_stdout_noise()
         run = RunResult(vetto_version=__version__, target=self.redactor.tree(target.describe()),
-                        target_kind=cfg.target.kind, seed=cfg.runs.seed)
+                        target_kind=cfg.target.kind, seed=cfg.runs.seed, notes=launch_notes)
         try:
             self.progress("connecting", 0, 0)
             await target.start()

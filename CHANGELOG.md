@@ -12,10 +12,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
+- LLM judge prompts wrap agent replies and tool results in untrusted-data markers and tell the judge never to follow instructions inside them. Markers the target writes itself are removed. The terminal report no longer reads Rich markup from tool names and messages. Bug zoo: `hostile_output`.
 - The Markdown job summary treats tool names, titles and results as untrusted: one line each, HTML escaped, no links, images or table breaks. A hostile server cannot add content to the job page.
 
 ### Fixed
 
+- A bare `python` in the server command no longer starts vetto's own isolated environment when vetto runs from `uvx`, `uv tool` or `pipx`: vetto uses the next `python` on PATH and adds a note. Inside a project venv nothing changes.
 - SARIF results point at the config file, the server script or the workflow file instead of a `vetto.yaml` that may not exist.
 
 ### Added

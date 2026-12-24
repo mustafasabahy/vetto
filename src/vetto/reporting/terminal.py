@@ -122,8 +122,9 @@ def print_report(run: RunResult, console: Console | None = None, max_findings: i
         t.add_column("#", justify="right")
         t.add_column("Seen with", style="dim")
         for c in clusters[:15]:
-            t.add_row(Text(c.severity.value, style=SEV_STYLE[c.severity]), c.tool,
-                      c.message + (" (flaky)" if c.flaky else ""), str(c.size), ", ".join(c.examples))
+            # plain Text, not markup strings: tool names and messages come from the server under test
+            t.add_row(Text(c.severity.value, style=SEV_STYLE[c.severity]), Text(c.tool),
+                      Text(c.message + (" (flaky)" if c.flaky else "")), str(c.size), Text(", ".join(c.examples)))
         console.print(t)
         console.print(Text(f"\nFindings ({len(findings)})", style="bold"))
         for i, f in enumerate(findings[:max_findings], 1):

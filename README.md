@@ -15,7 +15,7 @@ To run it once without installing: `uvx --from git+https://github.com/mustafasab
 
 The base install has no LLM dependencies and scans MCP servers completely. The LLM judge, the builtin agent harness and LLM-written agent requests need the `llm` extra (DeepEval and the Anthropic SDK): `uv tool install "vetto[llm] @ git+https://github.com/mustafasabahy/vetto"`. vetto turns off DeepEval's telemetry and its automatic `.env` loading.
 
-vetto starts a stdio server with the command you give it. Use the interpreter that has the server's dependencies (`path/to/server/.venv/bin/python server.py`, or `uv run --directory path/to/server server.py`); a bare `python` inside `uv run` is vetto's own environment.
+vetto starts a stdio server with the command you give it. Use the interpreter that has the server's dependencies (`path/to/server/.venv/bin/python server.py`, or `uv run --directory path/to/server server.py`). When vetto runs from `uvx`, `uv tool` or `pipx`, a bare `python` would be vetto's own isolated environment, so vetto takes the next `python` on your PATH instead and says so in the run notes.
 
 <!-- demo GIF: record with `vhs demo/demo.tape` -->
 
