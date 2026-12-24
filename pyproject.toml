@@ -17,8 +17,6 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
 ]
 dependencies = [
-    "anthropic>=2.16,<3",
-    "deepeval>=4.3,<5",
     "httpx>=0.28",
     "jinja2>=3.1",
     "jsonpath-ng>=1.7",
@@ -28,6 +26,14 @@ dependencies = [
     "pyyaml>=6.0",
     "rich>=14",
     "typer>=0.15",
+]
+
+[project.optional-dependencies]
+# The LLM judge (DeepEval G-Eval with Claude), the builtin agent harness and LLM-written agent requests.
+# Everything else, including every deterministic oracle and the whole MCP server scan, works without it.
+llm = [
+    "anthropic>=2.16,<3",
+    "deepeval>=4.3,<5",
 ]
 
 [project.scripts]
@@ -42,6 +48,8 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "anthropic>=2.16,<3",
+    "deepeval>=4.3,<5",
     "mypy>=1.13",
     "pytest>=8",
     "pytest-asyncio>=0.24",
@@ -51,6 +59,8 @@ dev = [
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+# DeepEval registers a pytest plugin that would print its own banner in vetto's test run
+addopts = "-p no:deepeval"
 testpaths = ["tests"]
 asyncio_default_fixture_loop_scope = "function"
 

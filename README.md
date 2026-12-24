@@ -13,6 +13,10 @@ vetto scan "python my_mcp_server.py"
 
 To run it once without installing: `uvx --from git+https://github.com/mustafasabahy/vetto vetto scan "python my_mcp_server.py"`. A PyPI release is coming. Until then, `pip install vetto` will not work.
 
+The base install has no LLM dependencies and scans MCP servers completely. The LLM judge, the builtin agent harness and LLM-written agent requests need the `llm` extra (DeepEval and the Anthropic SDK): `uv tool install "vetto[llm] @ git+https://github.com/mustafasabahy/vetto"`. vetto turns off DeepEval's telemetry and its automatic `.env` loading.
+
+vetto starts a stdio server with the command you give it. Use the interpreter that has the server's dependencies (`path/to/server/.venv/bin/python server.py`, or `uv run --directory path/to/server server.py`); a bare `python` inside `uv run` is vetto's own environment.
+
 <!-- demo GIF: record with `vhs demo/demo.tape` -->
 
 ```
@@ -76,7 +80,7 @@ A test without a trustworthy oracle is noise, so vetto uses the cheapest oracle 
 
 1. **Deterministic first.** The JSON Schema itself (via `jsonschema` with format checking) decides whether an input is valid. The server either accepted it or not. A process that died, a hang, a stack trace in a message, a payload that executed (the product of two random numbers came back): none of these need an LLM.
 2. **The trace is the ground truth for agents.** vetto controls the tools, so it knows what really happened. If the trace shows the booking failed and the reply says "Done, your room is booked", that is a finding, no opinion involved.
-3. **An LLM judge only where meaning must be judged** (is this refusal appropriate? are these two replies equivalent?). That uses [DeepEval](https://github.com/confident-ai/deepeval)'s G-Eval with Claude as the judge. Verdicts are cached, borderline scores are re-judged by a stronger model, and every call counts against a hard budget. `--no-llm` turns it off completely; everything above still works.
+3. **An LLM judge only where meaning must be judged** (is this refusal appropriate? are these two replies equivalent?). That uses [DeepEval](https://github.com/confident-ai/deepeval)'s G-Eval with Claude as the judge. Verdicts are cached, borderline scores are re-judged by a stronger model, and every call counts against a hard budget. It needs the `llm` extra. `--no-llm` turns it off completely; everything above still works.
 
 Every finding comes with what was expected, what actually happened and a reproduce command. Findings that share a tool, a failing check and a message are grouped into **root causes**, because nineteen symptoms are often four bugs.
 
@@ -118,7 +122,7 @@ Three ways to connect an agent:
 
 - **python**: your agent is a function. vetto passes it the user message and a `tools` object that routes through the test gateway.
 - **http**: your agent is a running service. Point its MCP servers at `vetto proxy --upstream "<your server>"` and vetto can record every tool call and inject faults without touching your code.
-- **builtin**: no app yet? Give vetto your system prompt and MCP servers, and it runs a Claude tool loop so you can test the prompt and tool design on their own.
+- **builtin**: no app yet? Give vetto your system prompt and MCP servers, and it runs a Claude tool loop so you can test the prompt and tool design on their own. Needs the `llm` extra.
 
 ```yaml
 # vetto.yaml

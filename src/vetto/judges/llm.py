@@ -15,10 +15,11 @@ from typing import Any
 
 from vetto.core.models import Observation, OracleResult, Severity, TestCase
 from vetto.core.oracle import Oracle, OracleContext, register
+from vetto.extras import llm_extra_hint, quiet_deepeval
 
 
 def llm_available() -> bool:
-    return bool(os.environ.get("ANTHROPIC_API_KEY"))
+    return bool(os.environ.get("ANTHROPIC_API_KEY")) and llm_extra_hint("deepeval", "anthropic") is None
 
 
 class JudgeUnavailable(Exception):
@@ -59,6 +60,8 @@ class LLMJudge:
         if self.cfg.cache and self._cache_path(key).exists():
             hit = json.loads(self._cache_path(key).read_text())
             return float(hit["score"]), hit["reason"], model
+        if (hint := llm_extra_hint("deepeval", "anthropic")) is not None:
+            raise JudgeUnavailable(f"LLM-judged oracles are off: {hint}")
         if not llm_available():
             raise JudgeUnavailable("Set ANTHROPIC_API_KEY to enable LLM-judged oracles.")
 
@@ -68,6 +71,7 @@ class LLMJudge:
             cost.check(model, est_in * 2, 600)
 
         # DeepEval does the judging; Claude is the judge model.
+        quiet_deepeval()
         from deepeval.metrics import GEval
         from deepeval.models import AnthropicModel
         from deepeval.test_case import LLMTestCase, SingleTurnParams

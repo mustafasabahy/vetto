@@ -235,6 +235,16 @@ def test_finding_is_attributed_to_the_failing_call() -> None:
     assert failing_tool(CaseResult(case=case, verdict=Verdict.FAIL, runs=[run])) == "delete_note"
 
 
+def test_import_failure_hint_names_the_module_and_the_interpreter() -> None:
+    import sys
+
+    from vetto.targets.mcp_conn import import_failure_hint
+
+    hint = import_failure_hint("Traceback ...\nModuleNotFoundError: No module named 'mcp.server.fastmcp'", sys.executable)
+    assert hint and "mcp.server.fastmcp" in hint and sys.executable in hint
+    assert import_failure_hint("Server listening", sys.executable) is None
+
+
 def test_server_gets_only_declared_env(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     """The server under test must never see the parent environment, also when --env is given."""
     import sys

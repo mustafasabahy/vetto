@@ -15,6 +15,8 @@ import json
 import logging
 import os
 import re
+import shutil
+import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -146,9 +148,11 @@ class MCPConnection:
                         tg.start_soon(self._handle, client, req)
         except BaseException as e:  # noqa: BLE001
             if not ready.done():
+                tail = self.stderr_tail(12) if self.stderr_tail(1) else ""
+                hint = import_failure_hint(tail, self.cfg.argv()[0]) if self.cfg.transport == "stdio" else None
                 ready.set_exception(TargetUnreachable(
                     f"Could not connect to MCP server '{self.cfg.label()}': {_describe(e)}"
-                    + (f"\n{self.stderr_tail(12)}" if self.stderr_tail(1) else "")))
+                    + (f"\n{tail}" if tail else "") + (f"\n{hint}" if hint else "")))
         finally:
             # fail anything still waiting
             while not queue.empty():
@@ -312,6 +316,24 @@ class MCPConnection:
 
 async def _skip_validation(*_a: Any, **_k: Any) -> None:
     return None
+
+
+_IMPORT_ERROR = re.compile(r"(ModuleNotFoundError|ImportError): (?:No module named |cannot import name )?'?([\w.]+)'?")
+
+
+def import_failure_hint(stderr: str, command: str) -> str | None:
+    """Explain a server that died on an import, the usual sign of running in the wrong environment."""
+    m = _IMPORT_ERROR.search(stderr or "")
+    if not m:
+        return None
+    exe = shutil.which(command) or command
+    # a venv's python is a symlink to the base interpreter, so compare paths before resolving links
+    own = os.path.abspath(exe).startswith(os.path.abspath(sys.prefix) + os.sep)
+    where = (f"'{command}' is {exe}, which belongs to vetto's own environment ({sys.prefix}), not to your server's."
+             if own else f"'{command}' is {exe}.")
+    return (f"Hint: the server could not import '{m.group(2)}'. {where} Start the server with the interpreter "
+            "that has its dependencies, for example \"path/to/server/.venv/bin/python server.py\" or "
+            "\"uv run --directory path/to/server server.py\".")
 
 
 def _describe(e: BaseException) -> str:

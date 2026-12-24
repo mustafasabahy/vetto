@@ -2926,8 +2926,6 @@ name = "vetto"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "anthropic" },
-    { name = "deepeval" },
     { name = "httpx" },
     { name = "jinja2" },
     { name = "jsonpath-ng" },
@@ -2939,8 +2937,16 @@ dependencies = [
     { name = "typer" },
 ]
 
+[package.optional-dependencies]
+llm = [
+    { name = "anthropic" },
+    { name = "deepeval" },
+]
+
 [package.dev-dependencies]
 dev = [
+    { name = "anthropic" },
+    { name = "deepeval" },
     { name = "mypy" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -2950,8 +2956,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "anthropic", specifier = ">=2.16,<3" },
-    { name = "deepeval", specifier = ">=4.3,<5" },
+    { name = "anthropic", marker = "extra == 'llm'", specifier = ">=2.16,<3" },
+    { name = "deepeval", marker = "extra == 'llm'", specifier = ">=4.3,<5" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "jinja2", specifier = ">=3.1" },
     { name = "jsonpath-ng", specifier = ">=1.7" },
@@ -2962,9 +2968,12 @@ requires-dist = [
     { name = "rich", specifier = ">=14" },
     { name = "typer", specifier = ">=0.15" },
 ]
+provides-extras = ["llm"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "anthropic", specifier = ">=2.16,<3" },
+    { name = "deepeval", specifier = ">=4.3,<5" },
     { name = "mypy", specifier = ">=1.13" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.24" },

@@ -65,6 +65,17 @@ def test_doctor_reports_missing_optional_tools() -> None:
     assert status["npx"][1] is False
 
 
+def test_doctor_reports_the_llm_extra() -> None:
+    from vetto.cli import doctor_checks
+
+    gone = dict((c[0], c) for c in doctor_checks(which=lambda name: None, version_of=lambda path: "",
+                                                  llm_hint=lambda: "deepeval not installed. Install the LLM extra: x"))
+    assert gone["llm extra"][1:3] == (False, False) and "LLM extra" in gone["llm extra"][3]
+    there = dict((c[0], c) for c in doctor_checks(which=lambda name: None, version_of=lambda path: "",
+                                                   llm_hint=lambda: None))
+    assert there["llm extra"][2] is True
+
+
 def test_doctor_flags_old_python() -> None:
     from vetto.cli import doctor_checks
 
