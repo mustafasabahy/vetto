@@ -6,7 +6,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [0.2.0] - not released yet: the first release on PyPI
+## [0.2.0] - 2026-12-25 (the first release on PyPI)
 
 ### Added
 - Every fail runs again in a fresh server process before it is reported. One that does not happen again
@@ -172,5 +172,6 @@ First version.
 - A GitHub Action with `fail-on` and SARIF upload.
 - A bug zoo of servers and agents with planted bugs, documented in BUGS.md, and clean controls.
 
-[Unreleased]: https://github.com/mustafasabahy/vetto/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/mustafasabahy/vetto/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/mustafasabahy/vetto/releases/tag/v0.2.0
 [0.1.0]: https://github.com/mustafasabahy/vetto/releases/tag/v0.1.0
