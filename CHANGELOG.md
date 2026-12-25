@@ -6,7 +6,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [0.2.0] - not released yet: the first release on PyPI
+## [0.2.0] - 2026-12-25 (the first release on PyPI)
 
 ### Added
 - Every fail runs again in a fresh server process before it is reported. One that does not happen again
