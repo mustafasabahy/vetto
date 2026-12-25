@@ -22,10 +22,10 @@
   <h1>Contract tests for MCP servers.</h1>
   <p class="lead">vetto reads your tools' own JSON Schemas and annotations, derives the tests a QA engineer would write, runs them, and gives you a command that reproduces every failure. You don't write test cases.</p>
   <div class="install">
-    <code id="cmd">uvx --from git+https://github.com/mustafasabahy/vetto vetto scan "python my_server.py"</code>
+    <code id="cmd">uvx vetto scan "python my_server.py"</code>
     <button type="button" data-copy="cmd" aria-label="Copy the command">Copy</button>
   </div>
-  <p class="note">Python 3.12+. Not on PyPI yet. vetto never calls a model.</p>
+  <p class="note">Python 3.12+. On PyPI: <code>pip install vetto</code>. vetto never calls a model.</p>
 </section>
 
 <section class="wrap">
