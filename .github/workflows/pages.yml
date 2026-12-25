@@ -1,5 +1,4 @@
-# Publishes site/ to GitHub Pages. For a custom domain, add site/CNAME with the domain on one line
-# and point DNS at GitHub Pages (see docs/launch.md).
+# Publishes site/ to GitHub Pages at the domain in site/CNAME (see docs/launch.md).
 name: pages
 
 on:
