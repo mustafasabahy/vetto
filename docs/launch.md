@@ -22,13 +22,10 @@ workflows and site are ready for it.
 
 ## Domain
 
-1. In the repository settings, under Pages, set the custom domain. Or add `site/CNAME` containing only the
-   domain and push it.
-2. At your DNS provider:
-   - an apex domain gets `A` records for 185.199.108.153, 185.199.109.153, 185.199.110.153 and
-     185.199.111.153;
-   - a subdomain gets a `CNAME` to `mustafasabahy.github.io`.
-3. Once the certificate is issued, turn on "Enforce HTTPS".
+The site is at **https://vetto.testbot.online** (`site/CNAME`). testbot.online is registered at Namecheap
+(account `nadaraapp`) and its DNS is on Cloudflare. The record is a `CNAME` named `vetto` pointing to
+`mustafasabahy.github.io`, with the proxy **off** (DNS only), so GitHub can issue the certificate.
+The domain expires on Oct 26, 2027: keep auto-renew on.
 
 ## Before you post
 

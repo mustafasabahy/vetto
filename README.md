@@ -2,6 +2,8 @@
 
 **Contract tests for MCP servers.** vetto checks that your tools do what their own schema promises, and gives you a command that reproduces every failure.
 
+Website: [vetto.testbot.online](https://vetto.testbot.online)
+
 vetto reads your tools' own contract (their JSON Schemas and annotations) and turns it into tests: boundary values, equivalence classes, negative inputs, harmless injection payloads, hostile files and concurrent calls. It runs them and reports only what it can show: the server crashed, hung, answered with a raw exception, broke the protocol or its own `outputSchema`, or ran a payload. Each finding comes with a one-line command that reproduces it. There are no letter grades: a grade averages away the one crash that matters.
 
 You don't write test cases. The techniques write them, and ID harvesting feeds `get_*` tools real identifiers from your own `list_*` tools, so they are tested with things that exist.

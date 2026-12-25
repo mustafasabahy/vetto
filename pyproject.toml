@@ -36,7 +36,9 @@ gen = [
 vetto = "vetto.cli:app"
 
 [project.urls]
-Homepage = "https://github.com/mustafasabahy/vetto"
+Homepage = "https://vetto.testbot.online"
+Source = "https://github.com/mustafasabahy/vetto"
+Changelog = "https://github.com/mustafasabahy/vetto/blob/main/CHANGELOG.md"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]
