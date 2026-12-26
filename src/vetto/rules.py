@@ -32,14 +32,14 @@ class Rule:
         return f"https://modelcontextprotocol.io/specification/{version}/{self.page}"
 
 
+_VARY = ("This set MAY be empty and MAY change over time (see List Changed Notification), but MUST NOT vary "
+         "per-connection or as a side effect of other requests on the connection.")
+
 _RULES = [
     Rule("CAP-TOOLS-001", "MUST", ALL,
          "Servers that support tools MUST declare the `tools` capability", "server/tools#capabilities"),
     # a list may also change over time, and two snapshots cannot tell that from a per-connection difference
-    Rule("TOOLS-LIST-001", "MUST NOT", (V2026_07,),
-         "This set MAY be empty and MAY change over time (see List Changed Notification), but MUST NOT vary "
-         "per-connection or as a side effect of other requests on the connection.", "server/tools#capabilities",
-         note_only=True),
+    Rule("TOOLS-LIST-001", "MUST NOT", (V2026_07,), _VARY, "server/tools#capabilities", note_only=True),
     Rule("TOOLS-ORDER-001", "SHOULD", (V2026_07,),
          "Servers SHOULD return tools in a deterministic order", "server/tools#capabilities"),
     Rule("TOOLS-SCHEMA-001", "MUST", (V2025_11, V2026_07),
@@ -58,6 +58,54 @@ _RULES = [
     Rule("TOOLS-OUT-002", "SHOULD", ALL,
          "For backwards compatibility, a tool that returns structured content SHOULD also return the serialized "
          "JSON in a TextContent block.", "server/tools#structured-content"),
+    Rule("RPC-CODE-002", "MUST NOT", (V2026_07,),
+         "Implementations of this protocol version MUST NOT emit these codes: … -32002 — resource not found "
+         "(2025-11-25 and earlier; replaced by -32602).", "basic#error-codes"),
+    Rule("CAP-RES-001", "MUST", ALL,
+         "Servers that support resources MUST declare the `resources` capability", "server/resources#capabilities"),
+    Rule("CAP-PRM-001", "MUST", ALL,
+         "Servers that support prompts MUST declare the `prompts` capability", "server/prompts#capabilities"),
+    Rule("CAP-CMP-001", "MUST", ALL,
+         "Servers that support completions MUST declare the `completions` capability",
+         "server/utilities/completion#capabilities"),
+    # as TOOLS-LIST-001
+    Rule("RES-LIST-001", "MUST NOT", (V2026_07,), _VARY, "server/resources#capabilities", note_only=True),
+    Rule("PRM-LIST-001", "MUST NOT", (V2026_07,), _VARY, "server/prompts#capabilities", note_only=True),
+    Rule("RES-ERR-001", "SHOULD", (V2025_06, V2025_11),
+         "Servers SHOULD return standard JSON-RPC errors for common failure cases: … Resource not found: `-32002`",
+         "server/resources#error-handling"),
+    Rule("RES-ERR-002", "MUST", (V2026_07,),
+         "If the requested resource does not exist, servers MUST return a JSON-RPC error with code `-32602` "
+         "(Invalid Params).", "server/resources#error-handling"),
+    Rule("RES-ERR-003", "MUST NOT", (V2026_07,),
+         "Servers MUST NOT return an empty `contents` array for a non-existent resource.",
+         "server/resources#error-handling"),
+    Rule("RES-URI-001", "MUST", ALL,
+         "Custom URI schemes MUST be in accordance with RFC3986", "server/resources#custom-uri-schemes"),
+    Rule("RES-SEC-002", "MUST", ALL, "Binary data MUST be properly encoded", "server/resources#security-considerations"),
+    Rule("PRM-ERR-001", "SHOULD", ALL,
+         "Servers SHOULD return standard JSON-RPC errors for common failure cases: … Invalid prompt name: `-32602` "
+         "(Invalid params)", "server/prompts#error-handling"),
+    Rule("PRM-ERR-002", "SHOULD", ALL,
+         "Missing required arguments: `-32602` (Invalid params)", "server/prompts#error-handling"),
+    Rule("PRM-IMG-001", "MUST", ALL,
+         "The image data MUST be base64-encoded and include a valid MIME type.", "server/prompts#image-content"),
+    Rule("PRM-AUD-001", "MUST", ALL,
+         "The audio data MUST be base64-encoded and include a valid MIME type.", "server/prompts#audio-content"),
+    # lowercase in the schema page, so not an RFC 2119 keyword
+    Rule("CMP-MAX-001", "MUST (lowercase)", ALL,
+         "An array of completion values. Must not exceed 100 items.", "schema#completeresult", note_only=True),
+    Rule("CMP-ERR-001", "SHOULD", ALL,
+         "Servers SHOULD return standard JSON-RPC errors for common failure cases: … Method not found: `-32601` "
+         "(Capability not supported)", "server/utilities/completion#error-handling"),
+    Rule("PAG-ERR-001", "SHOULD", ALL,
+         "Invalid cursors SHOULD result in an error with code -32602 (Invalid params).",
+         "server/utilities/pagination#error-handling"),
+    Rule("PAG-CUR-001", "SHOULD", ALL,
+         "Servers SHOULD: … Provide stable cursors", "server/utilities/pagination#implementation-guidelines"),
+    Rule("CACHE-003", "MUST", (V2026_07,),
+         "Servers MUST apply the same `cacheScope` to all response pages for a given list request.",
+         "server/utilities/caching#interaction-with-pagination"),
 ]
 RULES = {r.id: r for r in _RULES}
 

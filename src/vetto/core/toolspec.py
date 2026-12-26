@@ -11,7 +11,7 @@ import binascii
 import copy
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import jsonschema
@@ -38,14 +38,14 @@ def schema_problem(schema: Any) -> str | None:
     a ``pattern`` may be a JavaScript regex that Python cannot compile.
     """
     if not isinstance(schema, dict):
-        return f"it is {_kind(schema)}, not a JSON Schema object"
+        return f"it is {kind_of(schema)}, not a JSON Schema object"
     named = schema.get("$schema")
     if named is None:
         cls = jsonschema.Draft202012Validator
     else:
         cls = validator_for({"$schema": named}, default=None) if isinstance(named, str) else None
         if cls is None:
-            return None if isinstance(named, str) else f"$schema is {_kind(named)}, not a string"
+            return None if isinstance(named, str) else f"$schema is {kind_of(named)}, not a string"
     try:
         err = jsonschema.exceptions.best_match(cls(cls.META_SCHEMA).iter_errors(schema))
     except Exception:  # noqa: BLE001 - e.g. nested deeper than Python recurses: not decided
@@ -102,13 +102,13 @@ def name_problem(name: str) -> tuple[str, str] | None:
 # ------------------------------------------------------------------------------- results
 
 
-def _kind(v: Any) -> str:
+def kind_of(v: Any) -> str:
     return {type(None): "null", bool: "a boolean", str: "a string", list: "a list", dict: "an object"}.get(type(v), "a number")
 
 
-def _base64_problem(data: Any) -> str | None:
+def base64_problem(data: Any) -> str | None:
     if not isinstance(data, str):
-        return "is missing" if data is None else f"is {_kind(data)}, not base64 text"
+        return "is missing" if data is None else f"is {kind_of(data)}, not base64 text"
     if data.startswith("data:"):
         return "is a data: URL, not the base64 text alone"
     try:
@@ -118,14 +118,14 @@ def _base64_problem(data: Any) -> str | None:
     return None
 
 
-def _block_problem(b: Any) -> str | None:
+def block_problem(b: Any) -> str | None:
     if not isinstance(b, dict):
-        return f"is {_kind(b)}, not an object"
+        return f"is {kind_of(b)}, not an object"
     kind = b.get("type")
     if kind == "text":
         return None if isinstance(b.get("text"), str) else "(text) has no 'text' string"
     if kind in ("image", "audio"):
-        if p := _base64_problem(b.get("data")):
+        if p := base64_problem(b.get("data")):
             return f"({kind}) 'data' {p}"
         mime = b.get("mimeType")
         if not isinstance(mime, str) or not _MIME.fullmatch(mime):
@@ -141,7 +141,7 @@ def _block_problem(b: Any) -> str | None:
         if not isinstance(res, dict) or not isinstance(res.get("uri"), str):
             return "(resource) has no 'resource.uri'"
         if "blob" in res:
-            p = _base64_problem(res["blob"])
+            p = base64_problem(res["blob"])
             return f"(resource) 'blob' {p}" if p else None
         return None if isinstance(res.get("text"), str) else "(resource) has neither 'text' nor 'blob'"
     return f"has the unknown type {kind!r}"
@@ -153,7 +153,7 @@ def content_problem(answer: Answer) -> str | None:
     if not isinstance(blocks, list):
         return "the result has no 'content' list"
     for i, b in enumerate(blocks):
-        if p := _block_problem(b):
+        if p := block_problem(b):
             return f"content block {i + 1} {p}"
     return f"the result does not match the MCP schema ({answer.refused})" if answer.refused else None
 
@@ -207,12 +207,9 @@ class Seen:
     structured: int = 0  # accepted results with structuredContent
     content: tuple[str, dict[str, Any], str] | None = None  # first problem: (problem, arguments, response text)
     mirror: tuple[str, dict[str, Any], str] | None = None
-    errors: list[str] = field(default_factory=list)  # protocol errors, the first few
 
     def add(self, args: dict[str, Any], rec: ToolCallRecord, answer: Answer | None) -> None:
         if answer is None:
-            if rec.protocol_error and len(self.errors) < 3:
-                self.errors.append(rec.protocol_error)
             return
         self.answers += 1
         if self.content is None and (p := content_problem(answer)):

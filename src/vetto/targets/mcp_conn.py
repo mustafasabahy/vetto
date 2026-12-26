@@ -32,7 +32,8 @@ from mcp_types.version import KNOWN_PROTOCOL_VERSIONS
 from pydantic import ValidationError
 
 from vetto.config import MCPTargetConfig
-from vetto.core.models import ToolCallRecord, ToolSpec
+from vetto.core.models import TOOL_CALL, ToolCallRecord, ToolSpec
+from vetto.core.offered import params_of, text_of
 from vetto.core.surface import ListFailure, Page
 from vetto.safety import classify
 
@@ -90,10 +91,13 @@ class _TapClient(Client):
             return session
 
         async def tapped(method: str, params: Any, opts: Any = None) -> dict[str, Any]:
-            raw = await send(method, params, opts)
             box = _RAW.get()
-            if box is not None and isinstance(raw, dict):
-                box.append((method, dict(raw)))
+            raw = None
+            try:
+                raw = await send(method, params, opts)
+            finally:  # an error leaves an empty result, so that it hides the round before it
+                if box is not None:
+                    box.append((method, dict(raw) if isinstance(raw, dict) else {}))
             return raw
 
         dispatcher.send_raw_request = tapped  # type: ignore[union-attr, method-assign, assignment]
@@ -116,9 +120,13 @@ class Handshake:
     capabilities: dict[str, Any]
 
 
+class _Request(types.Request[dict[str, Any], str]):
+    """Any method with any params. The SDK's own classes refuse to send a number where a string belongs."""
+
+
 @dataclass
 class Answer:
-    """A tools/call result: as sent, and the SDK's objection when it does not match the MCP schema."""
+    """A result as sent, and the SDK's objection when it does not match the MCP schema."""
 
     raw: dict[str, Any]
     refused: str | None = None
@@ -185,7 +193,7 @@ def tool_to_spec(t: types.Tool) -> ToolSpec:
 
 @dataclass
 class _Req:
-    op: str  # "call" | "list" | "ping"
+    op: str  # "call" | "request" | "list" | "ping"
     args: tuple[Any, ...] = ()
     fut: asyncio.Future[Any] = field(default_factory=lambda: asyncio.get_running_loop().create_future())
 
@@ -201,9 +209,23 @@ class MCPConnection:
         self._queue: asyncio.Queue[_Req | None] | None = None
         self._ready: asyncio.Future[None] | None = None
         self.handshake: Handshake | None = None
+        self.offer_client = False  # declare roots and elicitation on the next connection; see _client_side
+        self.asked_client: set[str] = set()
         # "auto" probes server/discover and falls back to initialize. Some older servers crash on
         # the probe instead of answering with an error, so connect() retries once in "legacy" mode.
         self.mode: str = "auto"
+
+    def _client_side(self) -> dict[str, Any]:
+        """The least a client can offer: no folder at all, and "decline" to every question. No real data."""
+        async def roots(ctx: Any) -> types.ListRootsResult:
+            self.asked_client.add("roots")
+            return types.ListRootsResult(roots=[])
+
+        async def elicit(ctx: Any, params: Any) -> types.ElicitResult:
+            self.asked_client.add("elicitation")
+            return types.ElicitResult(action="decline")
+
+        return {"list_roots_callback": roots, "elicitation_callback": elicit} if self.offer_client else {}
 
     # ------------------------------------------------------------------ worker
 
@@ -232,7 +254,7 @@ class MCPConnection:
         try:
             transport, resource = self._transport()
             _RAW.set(box)
-            async with _TapClient(transport, read_timeout_seconds=self.timeout, mode=self.mode) as client:
+            async with _TapClient(transport, read_timeout_seconds=self.timeout, mode=self.mode, **self._client_side()) as client:
                 _RAW.set(None)
                 self.handshake = _handshake(client, box)
                 # vetto validates outputSchema itself, so a violation becomes a finding with the
@@ -291,6 +313,16 @@ class MCPConnection:
                 else:
                     raw = _last(box, "tools/call")
                     result = (parsed, Answer(raw if raw is not None else _dump(parsed)))
+            elif req.op == "request":
+                method, params, limit = req.args
+                refused = None
+                try:
+                    await client.session.send_request(_Request(method=method, params=params), types.Result, limit)
+                except ValidationError as e:
+                    refused = refusal(e)
+                if (raw := _last(box, method)) is None:
+                    raise ConnectionError("the server sent no result")
+                result = (None, Answer(raw, refused))
             elif req.op == "ping":
                 hs = self.handshake
                 if hs is not None and hs.method == "server/discover":  # ping is gone in 2026-07-28
@@ -417,19 +449,23 @@ class MCPConnection:
         except BaseException as e:  # noqa: BLE001
             return isinstance(e, Exception) and _answered(e)
 
-    async def call(self, tool: str, arguments: dict[str, Any],
-                   timeout: float | None = None) -> tuple[ToolCallRecord, Answer | None]:
+    async def call(self, tool: str, arguments: dict[str, Any], timeout: float | None = None,
+                   method: str = TOOL_CALL) -> tuple[ToolCallRecord, Answer | None]:
         rec = ToolCallRecord(tool=tool, arguments=arguments)
         limit = timeout or self.timeout
+        what = ("call", tool, arguments) if method == TOOL_CALL else ("request", method, params_of(method, tool, arguments))
         t0 = time.perf_counter()
         answer: Answer | None = None
         try:
-            parsed, answer = await self._submit("call", tool, arguments, limit, timeout=limit + 1)
+            parsed, answer = await self._submit(*what, limit, timeout=limit + 1)
+            assert answer is not None
             if answer.raw.get("resultType") == "input_required":
                 # the tool wants the user, a model or a folder, and vetto offers none: nothing to judge here
                 rec.protocol_error_code = types.MISSING_REQUIRED_CLIENT_CAPABILITY
-                rec.protocol_error = "the tool asked the client for more input, which vetto does not support yet"
+                rec.protocol_error = "it asked the client for more input, which vetto does not support yet"
                 answer = None
+            elif method != TOOL_CALL:
+                rec.raw, rec.result_text = answer.raw, text_of(method, answer.raw)
             elif parsed is not None:
                 rec.is_error = bool(parsed.is_error)
                 rec.result_text = content_text(parsed)

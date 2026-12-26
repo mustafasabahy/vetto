@@ -85,6 +85,10 @@ class RunsConfig(_M):
     concurrency_stress: bool = True  # turn off for servers backed by rate-limited public APIs
     timeout_seconds: float = 20
     max_cases_per_tool: int = 60
+    # at most this many resources, this many templates and this many prompts are tested in one scan
+    max_listed_items: int = Field(default=50, ge=0)
+    # tell the server from the start that vetto has roots (an empty list) and elicitation (always declined)
+    offer_client_features: bool = False
     # every fail is run again in a fresh server process before it is reported; at most this many per scan
     max_confirmations: int = Field(default=40, ge=0)
 
@@ -116,6 +120,9 @@ class Waiver(_M):
 
 
 ALL_TECHNIQUES = [
+    "resources",
+    "prompts",
+    "completion",
     "boundary",
     "equivalence",
     "negative",

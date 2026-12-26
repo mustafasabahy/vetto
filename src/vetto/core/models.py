@@ -38,10 +38,6 @@ class Severity(StrEnum):
     INFO = "info"
 
     @property
-    def weight(self) -> int:
-        return {"critical": 5, "high": 3, "medium": 2, "low": 1, "info": 0}[self.value]
-
-    @property
     def rank(self) -> int:
         return {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}[self.value]
 
@@ -100,9 +96,14 @@ class Model(BaseModel):
 
 # --------------------------------------------------------------------------- tools
 
+TOOL_CALL = "tools/call"
+
 
 class ToolSpec(Model):
+    """A tool. Prompts and resource templates take this form too when cases are generated for them."""
+
     name: str
+    method: str = Field(default=TOOL_CALL, exclude=True)  # what uses it: tools/call, prompts/get, resources/read
     description: str = ""
     input_schema: dict[str, Any] = Field(default_factory=dict)
     output_schema: dict[str, Any] | None = None
@@ -113,9 +114,17 @@ class ToolSpec(Model):
     risk: Risk = Risk.UNKNOWN
     risk_reason: str = ""
 
+    @property
+    def label(self) -> str:
+        """The start of a case title: a prompt and a tool may share a name."""
+        return {"prompts/get": "prompt ", "resources/read": "template "}.get(self.method, "") + self.name
+
 
 class ToolCall(Model):
+    """One request. For anything but tools/call, vetto.core.offered says how the fields map to it."""
+
     tool: str
+    method: str = TOOL_CALL
     arguments: dict[str, Any] = Field(default_factory=dict)
     expect: Expectation = Expectation.ANY
     label: str = ""  # e.g. "create", "get after delete"
@@ -138,6 +147,7 @@ class ListWalk(Model):
     repeated_cursor: str | None = None  # a nextCursor the server had already sent: following it never ends
     stale_pages: int = 0  # pages in a row that repeated known items, when that stopped the walk
     stopped: str | None = None  # vetto's own limit was reached before the last page
+    cache_scopes: list[str] = Field(default_factory=list)  # the different cacheScope values over all pages
     refused: str | None = None  # the official SDK rejects the answer: it does not match the MCP schema
     error: str | None = None
     error_code: int | None = None
@@ -155,7 +165,10 @@ class SurfaceItem(Model):
     id: str  # the uri, the uriTemplate or the prompt name
     name: str = ""
     mime_type: str | None = None
-    arguments: list[dict[str, Any]] = Field(default_factory=list)  # prompts only
+    arguments: list[dict[str, Any]] = Field(default_factory=list)  # of a prompt, or the variables of a template
+    unusable: str = ""  # why vetto cannot fill in this template
+    values: dict[str, str] = Field(default_factory=dict, exclude=True)  # real values the server itself gave
+    confirmed: bool = Field(default=False, exclude=True)  # they come from a listed resource, so it must be readable
 
 
 class Surface(Model):
@@ -170,6 +183,7 @@ class Surface(Model):
     templates: list[SurfaceItem] = Field(default_factory=list)
     prompts: list[SurfaceItem] = Field(default_factory=list)
     ignored_tools: dict[str, str] = Field(default_factory=dict)  # listed, but a client must not use them: why
+    asked_client: list[str] = Field(default_factory=list)  # client features a tool used: roots, elicitation
     unsupported: str | None = None  # the SDK shares no protocol version with this server: nothing was listed
     # in run.json the tools are already under "tools"
     tools: list[ToolSpec] = Field(default_factory=list, exclude=True)
@@ -187,7 +201,7 @@ class Surface(Model):
 class CoverageRow(Model):
     """One declared item and what vetto did with it. See vetto.core.coverage."""
 
-    kind: str  # list, tool, resource, template, prompt, feature, protocol version
+    kind: str  # list, tool, resource, template, prompt, completion, feature, protocol version
     name: str
     status: Literal["TESTED", "SKIPPED", "NOT SUPPORTED YET"]
     reason: str = ""  # why it was not tested, or what limits a TESTED row
@@ -234,7 +248,9 @@ class TestCase(Model):
         payload = {
             "technique": self.technique,
             "title": self.title,
-            "calls": [c.model_dump(mode="json") for c in self.calls or []],
+            # without the default method: older versions had no other, and their ids must stay valid
+            "calls": [c.model_dump(mode="json", exclude={"method"} if c.method == TOOL_CALL else None)
+                      for c in self.calls or []],
             "conversation": None,  # kept so case ids match those of older versions
             "faults": [],
         }
@@ -250,6 +266,7 @@ class ToolCallRecord(Model):
     arguments: dict[str, Any] = Field(default_factory=dict)
     result_text: str = ""
     structured: Any = None
+    raw: dict[str, Any] | None = Field(default=None, exclude=True)  # the result as sent, for anything but a tool
     is_error: bool = False
     protocol_error: str | None = None
     protocol_error_code: int | None = None
@@ -261,7 +278,7 @@ class ToolCallRecord(Model):
 
 
 class StepOutcome(Model):
-    """Result of one direct tool call (MCP server target)."""
+    """Result of one request."""
 
     call: ToolCall
     record: ToolCallRecord

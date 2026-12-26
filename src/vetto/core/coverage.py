@@ -15,8 +15,19 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from vetto.config import Config
-from vetto.core.models import CaseResult, CoverageRow, Risk, RunResult, Surface, ToolSpec, Verdict
-from vetto.core.surface import LISTS
+from vetto.core.models import (
+    TOOL_CALL,
+    CaseResult,
+    CoverageRow,
+    Risk,
+    RunResult,
+    Surface,
+    SurfaceItem,
+    ToolSpec,
+    Verdict,
+)
+from vetto.core.offered import COMPLETE, PROMPT, READ
+from vetto.core.surface import LISTS, MODERN
 from vetto.safety import is_allowed, slow_by_design
 
 Status = Literal["TESTED", "SKIPPED", "NOT SUPPORTED YET"]
@@ -28,14 +39,15 @@ DECIDED = (Verdict.PASS, Verdict.FAIL, Verdict.FLAKY)
 DECLARED = "declared by the server"
 TASKS_EXTENSION = "io.modelcontextprotocol/tasks"
 
-# Parts of MCP that no scan covers yet. They always have a row, so that a report never looks complete by omission.
+MRTR = "multi round-trip requests (MRTR)"
+# Parts of MCP that no scan covers, or only in part. They always have a row, so that a report never looks complete by omission.
 FEATURES = {
     "subscriptions": "vetto does not subscribe to changes or listen for change notifications",
-    "elicitation": "vetto does not answer questions a server asks the user",
+    "elicitation": "vetto declines every question; what a tool does with a real answer is not tested",
     "sampling": "vetto does not answer model requests from a server",
-    "multi round-trip requests (MRTR)": "vetto does not continue a call that asks for more input",
+    MRTR: "vetto continues a call only to decline; a call that needs real input is not tested",
     "tasks": "vetto does not start or poll long-running tasks",
-    "roots": "vetto does not offer folders to a server",
+    "roots": "vetto offers an empty list of folders; what a tool does with a real one is not tested",
     "OAuth login": "vetto cannot log in; for an http server, pass a token under target.mcp.headers",
 }
 
@@ -43,17 +55,15 @@ FEATURES = {
 def build(run: RunResult, surface: Surface, cfg: Config) -> list[CoverageRow]:
     if surface.unsupported:
         return [*(_row("protocol version", v, UNSUPPORTED, "vetto does not speak this version, so nothing else was tested")
-                  for v in surface.supported_versions or ["unknown"]), *_features(surface)]
+                  for v in surface.supported_versions or ["unknown"]), *_features(surface, cfg)]
     rows = [_list_row(m, run.results) for m in LISTS if m in surface.lists]
     needs_client = _capability_errors(run.results)
     rows += _tool_rows(run, surface, cfg, needs_client)
-    for kind, items, why in (
-            ("resource", surface.resources, "listed, but vetto does not read resources yet"),
-            ("template", surface.templates, "listed, but vetto does not fill in and read templates yet"),
-            ("prompt", surface.prompts, "listed, but vetto does not get prompts yet")):
-        for name, n in Counter(i.id for i in items).items():
-            rows.append(_row(kind, name, UNSUPPORTED, why, detail=f"listed {n} times" if n > 1 else ""))
-    rows += _features(surface)
+    for kind, method, items in (("resource", READ, surface.resources), ("template", READ, surface.templates),
+                                ("prompt", PROMPT, surface.prompts),
+                                ("completion", COMPLETE, [SurfaceItem(id=COMPLETE)] if surface.declares("completions") else [])):
+        rows += _item_rows(kind, method, items, run, cfg, needs_client)
+    rows += _features(surface, cfg)
     rows += _other_capabilities(surface)
     rows += [_row("protocol version", v, UNSUPPORTED, f"a scan tests one version; this one used {surface.protocol_version}")
              for v in dict.fromkeys(surface.supported_versions) if v != surface.protocol_version]
@@ -78,9 +88,48 @@ def _list_row(method: str, results: list[CaseResult]) -> CoverageRow:
 # -------------------------------------------------------------------------------- tools
 
 
+def _item_rows(kind: str, method: str, items: list[SurfaceItem], run: RunResult, cfg: Config,
+               needs_client: dict[str, str]) -> list[CoverageRow]:
+    decided, refused = _calls(run.results, method)
+    if method == COMPLETE:  # one row for all of it
+        refused, decided = {COMPLETE} if decided and decided == refused else set(), {COMPLETE} if decided else set()
+    technique = {PROMPT: "prompts", COMPLETE: "completion"}.get(method, "resources")
+    limit, tried, rows = cfg.runs.max_listed_items, 0, []
+    status: Status
+    for name, n in Counter(i.id for i in items).items():
+        unusable = next(i.unusable for i in items if i.id == name)
+        denied = name in cfg.safety.tool_denylist
+        tried += not denied
+        status, reason, unlock = SKIPPED, "", ""
+        if name in decided:
+            status = TESTED
+            if name in refused:
+                reason = "error handling only: the server refused every request"
+                unlock = "real values under examples: in vetto.yaml" if kind in ("template", "prompt") else ""
+        elif denied:
+            reason, unlock = "listed in safety.tool_denylist", "remove it from safety.tool_denylist"
+        elif unusable:
+            reason = f"vetto cannot fill in this uriTemplate: {unusable}"
+        elif tried > limit:
+            reason, unlock = f"one scan tests {limit} {PLURAL[kind]} at most", "runs.max_listed_items: <number> in vetto.yaml"
+        elif name in needs_client:
+            status, reason = UNSUPPORTED, "it needs a client feature vetto does not offer yet"
+        elif technique in cfg.techniques:
+            reason = f"no answer within {cfg.runs.timeout_seconds:g}s, or not asked for after others got none"
+            unlock = "--timeout <seconds>"
+        else:
+            reason, unlock = _no_case(cfg)
+        rows.append(_row(kind, name, status, reason, unlock=unlock, detail=f"listed {n} times" if n > 1 else ""))
+    return rows
+
+
+def _no_case(cfg: Config) -> tuple[str, str]:
+    return f"no case for it in the selected techniques ({', '.join(cfg.techniques)})", "drop --techniques / techniques:"
+
+
 def _tool_rows(run: RunResult, surface: Surface, cfg: Config, needs_client: dict[str, str]) -> list[CoverageRow]:
     decided, refused = _calls(run.results)
-    asked = {st.call.tool for r in run.results for x in r.runs for st in x.observation.steps}
+    asked = {st.call.tool for r in run.results for x in r.runs for st in x.observation.steps if st.call.method == TOOL_CALL}
     slow = {st.call.tool for r in run.results if r.verdict == Verdict.SKIPPED
             for x in r.runs for st in x.observation.steps if st.record.timed_out}
     specs = {t.name: t for t in reversed(run.tools)}
@@ -93,13 +142,15 @@ def _tool_rows(run: RunResult, surface: Surface, cfg: Config, needs_client: dict
             why = surface.ignored_tools.get(name, "the official SDK leaves it out of the list")
             row = _row("tool", name, SKIPPED, why, unlock="fix the tool definition")
         elif name in refused and name in needs_client:
-            row = _row("tool", name, TESTED, "error handling only: a valid call needs a client feature vetto does not offer yet")
+            row = _row("tool", name, TESTED, "error handling only: a valid call needs a client feature vetto only declines")
             notes.append(needs_client[name])
         elif name in refused:
             row = _row("tool", name, TESTED, "error handling only: the tool refused every call",
                        unlock="real arguments under examples: in vetto.yaml")
         elif name in decided:
             row = _row("tool", name, TESTED)
+            if name in needs_client:
+                notes.append("a valid call was tested only with a client that declines")
         elif not is_allowed(spec, cfg.safety)[0]:
             reason, unlock, why = _policy(spec, cfg)
             notes += [why] if why else []
@@ -113,28 +164,28 @@ def _tool_rows(run: RunResult, surface: Surface, cfg: Config, needs_client: dict
             row = _row("tool", name, SKIPPED, "it was called, but no check could judge the answers",
                        unlock="real arguments under examples: in vetto.yaml")
         else:
-            row = _row("tool", name, SKIPPED, f"no case for it in the selected techniques ({', '.join(cfg.techniques)})",
-                       unlock="drop --techniques / techniques:")
+            reason, unlock = _no_case(cfg)
+            row = _row("tool", name, SKIPPED, reason, unlock=unlock)
         row.detail = "; ".join(notes)
         rows.append(row)
     return rows
 
 
-def _calls(results: list[CaseResult]) -> tuple[set[str], set[str]]:
-    """(tools with a judged call, those among them that never accepted one)."""
+def _calls(results: list[CaseResult], method: str = TOOL_CALL) -> tuple[set[str], set[str]]:
+    """(names with a judged request of this kind, those among them that never accepted one)."""
     decided: set[str] = set()
     accepted: set[str] = set()
     for r in results:
         if r.verdict not in DECIDED:
             continue
-        if r.case.meta.get("observed_answers"):  # judged from the answers of the whole scan, see conformance.py
+        if method == TOOL_CALL and r.case.meta.get("observed_answers"):  # judged from the answers of the whole scan, see conformance.py
             decided.add(str(r.case.meta["tool"]))
             if r.case.meta.get("accepted_answers"):
                 accepted.add(str(r.case.meta["tool"]))
         for x in r.runs:
             if x.passed is None:
                 continue
-            for st in x.observation.steps:
+            for st in (st for st in x.observation.steps if st.call.method == method):
                 decided.add(st.call.tool)
                 if not (st.record.is_error or st.record.protocol_error or st.record.timed_out):
                     accepted.add(st.call.tool)
@@ -142,7 +193,7 @@ def _calls(results: list[CaseResult]) -> tuple[set[str], set[str]]:
 
 
 def _capability_errors(results: list[CaseResult]) -> dict[str, str]:
-    """Tools that answered -32021: they need something only a client can offer."""
+    """What answered -32021: it needs something only a client can offer."""
     return {st.call.tool: (st.record.protocol_error or "")[:160] for r in results for x in r.runs
             for st in x.observation.steps if st.record.protocol_error_code == -32021}
 
@@ -166,7 +217,7 @@ def _policy(tool: ToolSpec, cfg: Config) -> tuple[str, str, str]:
 # ----------------------------------------------------------------------------- the rest
 
 
-def _features(surface: Surface) -> list[CoverageRow]:
+def _features(surface: Surface, cfg: Config) -> list[CoverageRow]:
     caps = surface.capabilities
     resources = caps.get("resources")
     extensions = caps.get("extensions")
@@ -177,15 +228,25 @@ def _features(surface: Surface) -> list[CoverageRow]:
         "tasks": (["tasks"] if "tasks" in caps else [])
         + ([TASKS_EXTENSION] if isinstance(extensions, dict) and TASKS_EXTENSION in extensions else []),
     }
-    return [_row("feature", name, UNSUPPORTED, why,
-                 detail=f"{DECLARED}: {', '.join(declared[name])}" if declared.get(name) else "")
-            for name, why in FEATURES.items()]
+    asked = {*surface.asked_client, *([MRTR] if surface.asked_client and surface.protocol_version == MODERN else [])}
+    rows = []
+    for name, why in FEATURES.items():
+        if name in asked:
+            rows.append(_row("feature", name, TESTED, why))
+        elif name in ("roots", "elicitation") and not surface.unsupported:
+            before = surface.protocol_version != MODERN and not cfg.runs.offer_client_features
+            rows.append(_row("feature", name, SKIPPED, "no tool that was called asked for it",
+                             unlock="runs.offer_client_features: true in vetto.yaml" if before else ""))
+        else:
+            rows.append(_row("feature", name, UNSUPPORTED, why,
+                             detail=f"{DECLARED}: {', '.join(declared[name])}" if declared.get(name) else ""))
+    return rows
 
 
 def _other_capabilities(surface: Surface) -> list[CoverageRow]:
     out = []
     for cap, value in surface.capabilities.items():
-        if cap in ("tools", "resources", "prompts", "tasks"):
+        if cap in ("tools", "resources", "prompts", "completions", "tasks"):
             continue
         if cap in ("extensions", "experimental") and isinstance(value, dict):
             out += [f"{cap}: {k}" for k in value if k != TASKS_EXTENSION]
@@ -217,14 +278,14 @@ class RowGroup:
 
 
 PLURAL = {"list": "lists", "tool": "tools", "resource": "resources", "template": "resource templates",
-          "prompt": "prompts", "feature": "features", "protocol version": "protocol versions"}
+          "prompt": "prompts", "completion": "completion", "feature": "features", "protocol version": "protocol versions"}
 
 
 def groups(rows: list[CoverageRow]) -> list[RowGroup]:
     out: dict[tuple[str, str, str, str], RowGroup] = {}
     for r in rows:
         reason = r.reason
-        if r.kind == "feature":  # each row has its own words in run.json; one line here
+        if r.kind == "feature" and r.status == UNSUPPORTED:  # each row has its own words in run.json; one line here
             reason = "vetto has no checks for this yet" + (", and the server declares it" if DECLARED in (r.detail + reason) else "")
         key = (r.kind, r.status, reason, r.unlock)
         out.setdefault(key, RowGroup(r.kind, r.status, reason, r.unlock)).names.append(r.name)

@@ -9,8 +9,11 @@ import shlex
 import time
 from typing import Any
 
+from mcp_types import MISSING_REQUIRED_CLIENT_CAPABILITY
+
 from vetto.config import MCPTargetConfig
 from vetto.core.models import (
+    TOOL_CALL,
     Observation,
     StepOutcome,
     Surface,
@@ -67,6 +70,7 @@ class MCPServerTarget(Target):
         self._tools: list[ToolSpec] = []
         self._surface: Surface | None = None
         self._seen: dict[str, Seen] = {}
+        self.needs_client: set[str] = set()
 
     async def start(self) -> None:
         await self.conn.connect()
@@ -78,6 +82,12 @@ class MCPServerTarget(Target):
     async def fresh(self) -> None:
         await self.conn.reconnect()
         self._surface = None
+
+    def offer_client(self, on: bool) -> None:
+        self.conn.offer_client = on
+
+    def asked_client(self) -> list[str]:
+        return sorted(self.conn.asked_client)
 
     async def tools(self) -> list[ToolSpec]:
         return self._tools
@@ -132,21 +142,25 @@ class MCPServerTarget(Target):
     def answers(self) -> dict[str, Seen]:
         return self._seen
 
-    async def list_tool_names(self) -> list[str] | None:
+    async def list_ids(self, method: str) -> list[str] | None:
         version = self.conn.handshake.version if self.conn.handshake else ""
-        found, pages = await walk(self.conn.page, "tools/list", True, version)
+        found, pages = await walk(self.conn.page, method, True, version)
         if not found.complete:
             return None
-        return [str(t.get("name", "")) for p in pages for t in raw_items(p, "tools/list")]
+        return [str(t.get(LISTS[method][2], "")) for p in pages for t in raw_items(p, method)]
 
     def describe(self) -> dict[str, Any]:
         return {"kind": "mcp_server", "transport": self.cfg.transport, "target": self.cfg.label()}
 
-    async def call(self, tool: str, args: dict[str, Any]) -> tuple[ToolCallRecord, bool]:
+    async def call(self, tool: str, args: dict[str, Any], method: str = TOOL_CALL,
+                   timeout: float | None = None) -> tuple[ToolCallRecord, bool]:
         """Returns (record, server_alive_after)."""
-        rec, answer = await self.conn.call(tool, args)
-        self._check_output_schema(tool, rec, answer)
-        self._seen.setdefault(tool, Seen()).add(args, rec, answer)
+        rec, answer = await self.conn.call(tool, args, timeout, method)
+        if method == TOOL_CALL:
+            self._check_output_schema(tool, rec, answer)
+            self._seen.setdefault(tool, Seen()).add(args, rec, answer)
+            if rec.protocol_error_code == MISSING_REQUIRED_CLIENT_CAPABILITY:
+                self.needs_client.add(tool)
         alive = True
         if rec.protocol_error or rec.timed_out:
             # after a timeout the server may still be busy with calls queued behind this one (a handler that
@@ -187,7 +201,7 @@ class MCPServerTarget(Target):
             for arg_name, cap in call.use_captures.items():
                 if cap in captures:
                     args[arg_name] = captures[cap]
-            rec, alive = await self.call(call.tool, args)
+            rec, alive = await self.call(call.tool, args, call.method, case.meta.get("timeout"))
             schema_err = rec.output_schema_error
             if call.capture_as:
                 captures[call.capture_as] = extract_capture(rec)
@@ -222,16 +236,19 @@ class MCPServerTarget(Target):
             return f"vetto scan {target} -t protocol"
         calls = case.calls or []
         concurrent = bool(case.meta.get("concurrent"))
-        if len(calls) == 1 and not concurrent:
+        offers = " --offer-client-features" if self.conn.offer_client else ""
+        if len(calls) == 1 and calls[0].method == TOOL_CALL and not concurrent and not offers:
             args = json.dumps(calls[0].arguments, ensure_ascii=False)
             return f"vetto call {target} {calls[0].tool} {shlex.quote(args)}"
         steps = json.dumps([replay_step(c) for c in calls], ensure_ascii=False, separators=(",", ":"))
-        return f"vetto replay {target} {shlex.quote(steps)}" + (" --concurrent" if concurrent else "")
+        return f"vetto replay {target} {shlex.quote(steps)}" + (" --concurrent" if concurrent else "") + offers
 
 
 def replay_step(call: ToolCall) -> dict[str, Any]:
     """The JSON form of one step for ``vetto replay``: only the fields that change what is sent."""
     step: dict[str, Any] = {"tool": call.tool, "arguments": call.arguments}
+    if call.method != TOOL_CALL:
+        step["method"] = call.method
     if call.capture_as:
         step["capture_as"] = call.capture_as
     if call.use_captures:

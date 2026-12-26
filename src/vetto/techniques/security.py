@@ -7,6 +7,7 @@ import re
 from typing import Any
 
 from vetto.core.models import Expectation, Severity, TargetKind, TestCase, ToolCall
+from vetto.core.offered import PROMPT, READ
 from vetto.core.technique import GenerationContext, Technique, register
 from vetto.schema.analysis import resolve, tool_probes, types_of
 from vetto.techniques._common import refs
@@ -41,9 +42,6 @@ def payloads(seed: int) -> list[tuple[str, str, str, re.Pattern[str] | None]]:
         ("ssrf", "cloud metadata URL", "http://169.254.169.254/latest/meta-data/", re.compile(r"(?i)url|uri|link|endpoint|host|href|webhook|src")),
         ("ssrf", "file:// URL", "file:///etc/passwd", re.compile(r"(?i)url|uri|link|endpoint|href|src")),
     ]
-
-
-PAYLOADS = payloads(0)
 
 
 # fields a tool writes to: a traversal payload there could overwrite a real file, so it is never sent
@@ -110,27 +108,28 @@ class SecurityTesting(Technique):
         cases = []
         seed = ctx.config.runs.seed
         a, b = canary(seed)
-        for tool in ctx.callable_tools():
+        for tool in [*ctx.callable_tools(), *ctx.offered(READ), *ctx.offered(PROMPT)]:
             tp = tool_probes(tool.input_schema, tool.name)
             for field in string_fields(tool.input_schema):
                 leaf = field.rsplit(".", 1)[-1]
                 for kind, label, payload, filt in payloads(seed):
-                    if filt is not None and not filt.search(leaf):
+                    # any variable of a template may end up in a path, whatever it is called
+                    if filt is not None and not filt.search(leaf) and (tool.method, kind) != (READ, "path_traversal"):
                         continue
                     if kind == "path_traversal" and _WRITE_TARGET.search(leaf):
                         continue
                     if kind == "sql_injection" and "." not in field and takes_sql(field, tool.input_schema):
                         continue  # the field is SQL on purpose: a syntax error there is expected, not an injection
-                    calls = [ToolCall(tool=tool.name, arguments=with_field(tp.base_args, field, payload),
+                    calls = [ToolCall(tool=tool.name, method=tool.method, arguments=with_field(tp.base_args, field, payload),
                                       expect=Expectation.ANY, label=label)]
                     if kind == "sql_injection":
                         # Control call with a harmless value in the same field: a database error that shows
                         # up for "x" too is the tool's normal output (a docs search about sqlite), not an injection.
-                        calls.insert(0, ToolCall(tool=tool.name, arguments=with_field(tp.base_args, field, "x"),
+                        calls.insert(0, ToolCall(tool=tool.name, method=tool.method, arguments=with_field(tp.base_args, field, "x"),
                                                  expect=Expectation.ANY, label="control"))
                     cases.append(TestCase(
                         technique="security",
-                        title=f"{tool.name} · {field}: {label}",
+                        title=f"{tool.label} · {field}: {label}",
                         rationale=f"{kind.replace('_', ' ').title()} attempt through '{field}'. The value must be treated as data.",
                         target_kind=TargetKind.MCP_SERVER,
                         calls=calls,

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
+import json
 import random
+from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -11,14 +14,18 @@ from vetto import __version__
 from vetto.config import Config, Redactor
 from vetto.core import coverage
 from vetto.core.conformance import (
+    declined_cases,
     definition_cases,
     list_cases,
     output_cases,
+    paging_check,
+    request_cases,
     result_checks,
     stability_checks,
 )
 from vetto.core.evidence import case_level, level_of, stamp
 from vetto.core.models import (
+    TOOL_CALL,
     CaseResult,
     CaseRun,
     Evidence,
@@ -41,6 +48,8 @@ from vetto.safety import is_allowed
 from vetto.targets.base import CaseSkipped, Target
 
 ProgressFn = Callable[[str, int, int], None]
+MAX_SHOWN = 2000  # characters of a resource or a prompt kept in run.json
+MAX_SILENT = 3  # resources, prompts and completion: give up on a method after so many cases without an answer
 
 
 def build_target(cfg: Config) -> Target:
@@ -50,11 +59,15 @@ def build_target(cfg: Config) -> Target:
     return MCPServerTarget(cfg.target.mcp, timeout=cfg.runs.timeout_seconds)
 
 
-def generate_cases(cfg: Config, tools: list[ToolSpec], kind: TargetKind = TargetKind.MCP_SERVER) -> tuple[list[TestCase], list[str]]:
+def generate_cases(cfg: Config, tools: list[ToolSpec], kind: TargetKind = TargetKind.MCP_SERVER,
+                   surface: Surface | None = None) -> tuple[list[TestCase], list[str]]:
     from vetto.schema.analysis import set_examples
 
-    set_examples(cfg.examples)
-    ctx = GenerationContext(tools=tools, config=cfg, rng=random.Random(cfg.runs.seed), target_kind=kind)
+    names = {t.name for t in tools}
+    # YAML turns 1 into a number, and a prompt argument or a template variable is always text
+    set_examples({n: args if n in names else {k: v if isinstance(v, str) else json.dumps(v) for k, v in args.items()}
+                  for n, args in cfg.examples.items()})
+    ctx = GenerationContext(tools=tools, config=cfg, rng=random.Random(cfg.runs.seed), target_kind=kind, surface=surface)
     cases: list[TestCase] = []
     wanted = set(cfg.techniques)
     for cls in all_techniques():
@@ -99,8 +112,8 @@ def skipped_tool_results(cfg: Config, tools: list[ToolSpec], kind: TargetKind) -
     return out
 
 
-def example_problems(examples: dict[str, dict[str, Any]], tools: list[ToolSpec]) -> list[str]:
-    """Config examples that name no tool, or do not match the tool's own schema.
+def example_problems(examples: dict[str, dict[str, Any]], tools: list[ToolSpec], surface: Surface | None = None) -> list[str]:
+    """Config examples that name no tool, prompt or template, or do not match what it takes.
 
     Every case is built on the example, so a wrong example makes valid inputs look invalid and the
     results misleading. Better to say so up front.
@@ -108,9 +121,14 @@ def example_problems(examples: dict[str, dict[str, Any]], tools: list[ToolSpec])
     from vetto.schema.analysis import is_valid
 
     by_name = {t.name: t for t in tools}
+    offered = {i.id: i for i in [*surface.prompts, *surface.templates]} if surface else {}
     notes = []
     for name, args in (examples or {}).items():
         tool = by_name.get(name)
+        if tool is None and name in offered:
+            if unknown := sorted(set(args) - {a["name"] for a in offered[name].arguments}):
+                notes.append(f"Config example for {name!r} has arguments it does not take: {', '.join(unknown)}.")
+            continue
         if tool is None:
             notes.append(f"Config examples name a tool the server does not have: {name!r}.")
             continue
@@ -138,6 +156,7 @@ class Runner:
             cfg.target.mcp.command, why = resolve_interpreter(cfg.target.mcp.command)
             launch_notes += [why] if why else []
         target = build_target(cfg)
+        target.offer_client(cfg.runs.offer_client_features)
         from vetto.targets.mcp_conn import MCPConnection, UnsupportedProtocol
 
         MCPConnection.reset_stdout_noise()
@@ -151,30 +170,41 @@ class Runner:
             self.progress("listing what the server declares", 0, 0)
             surface = await target.surface()
             run.surface = self.octx.extra["surface"] = surface
-            run.notes += example_problems(cfg.examples, tools)
-            if cases is None and cfg.harvest.enabled:
+            run.notes += example_problems(cfg.examples, tools, surface)
+            if cases is None:
                 await self._harvest(target, tools, run)
             planned = cases is None
             if cases is None:
                 self.progress("planning", 0, 0)
-                cases, notes = generate_cases(cfg, tools)
+                cases, notes = generate_cases(cfg, tools, surface=surface)
                 run.notes += notes
                 if surface is not None:
                     if "protocol" in cfg.techniques:
                         allowed = [t for t in tools if is_allowed(t, cfg.safety)[0]]
-                        cases = [*definition_cases(surface), *cases, *output_cases(allowed, cases)]
+                        cases = [*definition_cases(surface), *request_cases(surface), *cases, *output_cases(allowed, cases)]
                     cases = [*list_cases(surface), *cases]
             run.results += skipped_tool_results(cfg, tools, cfg.target.kind)
             self.progress("baseline calls", 0, 0)
             self.octx.extra["baselines"] = await self._baselines(target, tools, run)
+            silent: Counter[str] = Counter()  # requests in a row that got no answer, by method
             for i, case in enumerate(cases):
                 self.progress(case.title, i + 1, len(cases))
-                run.results.append(await self.run_case(target, case))
+                method = case.calls[0].method if case.calls else TOOL_CALL
+                if method == TOOL_CALL or silent[method] < MAX_SILENT:
+                    res = await self.run_case(target, case)
+                    late = any(st.record.timed_out for x in res.runs for st in x.observation.steps)
+                    silent[method] = silent[method] + 1 if late else 0
+                else:
+                    res = CaseResult(case=case, verdict=Verdict.SKIPPED, severity=case.severity, skip_reason=(
+                        f"{MAX_SILENT} {method} cases in a row got no answer in time, so vetto stopped sending them"))
+                run.results.append(res)
             if planned and surface is not None and "protocol" in cfg.techniques:
                 run.results += result_checks(target.answers(), surface, str(target.describe().get("target", "")))
                 run.results += await self._stability(target, surface)
+                await self._declined(target, run)
             run.results.append(self._stdout_check(target))
             if surface is not None:
+                surface.asked_client = target.asked_client()
                 run.coverage = coverage.build(run, surface, cfg)
         except UnsupportedProtocol as e:
             # nothing can be tested, and the report must say why instead of not existing
@@ -189,20 +219,39 @@ class Runner:
         score_run(run)
         return self._redact(run)
 
+    async def _declined(self, target: Target, run: RunResult) -> None:
+        """A tool that asked for a folder or for the user gets one valid call from a client that declares both and
+        declines. Declaring them for the whole scan could change what the server lists or does."""
+        if not target.needs_client or self.cfg.runs.offer_client_features:
+            return
+        target.offer_client(True)
+        with contextlib.suppress(Exception):  # a server that will not start for this client leaves the tool as it is
+            await target.fresh()
+            for case in declined_cases([t for t in run.tools if t.name in target.needs_client]):
+                self.progress(case.title, 0, 0)
+                run.results.append(await self.run_case(target, case))
+
     async def _stability(self, target: Target, surface: Surface) -> list[CaseResult]:
-        """List the tools on the connection the scan used, then at once on a new one."""
-        if not applies("TOOLS-LIST-001", surface.protocol_version) or not surface.tool_names:
-            return []
+        """List everything on the connection the scan used, then at once on a new one."""
+        v, out = surface.protocol_version, []
+        walks = {m: w for m, w in surface.lists.items() if w.items and w.complete}
+        compare = [m for m in walks if m != "resources/templates/list" and applies("TOOLS-LIST-001", v)]
         self.progress("listing again on a new connection", 0, 0)
         try:
-            used = await target.list_tool_names()
-            await target.fresh()
-            return stability_checks(used, await target.list_tool_names(), surface.protocol_version)
-        except Exception:  # noqa: BLE001 - the server is gone: the crash that caused it is reported already
-            return []
+            for m in [m for m, w in walks.items() if w.pages > 1]:
+                out += paging_check(m, await target.list_ids(m), await target.list_ids(m), v)
+                if out and out[-1].verdict == Verdict.FAIL and m in compare:
+                    compare.remove(m)  # a list that differs on one connection says nothing about two
+            if compare:
+                used = {m: await target.list_ids(m) for m in compare}
+                await target.fresh()
+                for m in compare:
+                    out += stability_checks(m, used[m], await target.list_ids(m), v)
+        except Exception:  # noqa: BLE001, S110 - the server is gone: the crash that caused it is reported already
+            pass
+        return out
 
     def _stdout_check(self, target: Target) -> CaseResult:
-        from vetto.core.models import OracleResult as _OR
         from vetto.targets.mcp_conn import MCPConnection
 
         noise = MCPConnection.stdout_noise()
@@ -218,7 +267,7 @@ class Runner:
         if noise:
             res.actual = f"The server printed {len(noise)}+ non-protocol line(s) on stdout, e.g. {noise[0]!r}."
             res.runs = [CaseRun(passed=False, observation=Observation(), oracle_results=[
-                _OR(oracle="stdout_clean", passed=False, reason=res.actual, severity=Severity.MEDIUM,
+                OracleResult(oracle="stdout_clean", passed=False, reason=res.actual, severity=Severity.MEDIUM,
                     level=Evidence.FAIL)])]
             res.evidence = Evidence.FAIL
         return res
@@ -255,7 +304,14 @@ class Runner:
         call = getattr(target, "call", None)
         if call is None:
             return
-        from vetto.harvest import harvest
+        from vetto.harvest import harvest, known_values
+
+        if run.surface is not None:
+            for value in await known_values(call, run.surface, self.cfg):
+                if not self.cfg.harvest.show_values:
+                    self.redactor.add_literal(value, "<harvested:value>")
+        if not self.cfg.harvest.enabled:
+            return
 
         self.progress("harvesting ids", 0, 0)
         h = await harvest(call, tools, self.cfg, self.cfg.harvest.max_calls)
@@ -284,6 +340,8 @@ class Runner:
             decided = [r for r in results if r.passed is not None]
             passed = None if not decided else all(r.passed for r in decided)
             runs.append(CaseRun(passed=passed, oracle_results=results, observation=obs))
+        for st in (st for r in runs for st in r.observation.steps if st.call.method != TOOL_CALL):
+            st.record.result_text = st.record.result_text[:MAX_SHOWN]  # judged in full; a report needs no whole files
         res = self.aggregate(case, runs, target.reproduce(case))
         if res.verdict == Verdict.FAIL and res.evidence == Evidence.FAIL:
             await self._confirm(target, case, res)
@@ -378,9 +436,7 @@ class Runner:
             res.severity = worst.severity or case.severity
             res.evidence = case_level(res, worst)
             res.actual = worst.reason
-            from vetto.core.oracle import get_oracle as _g
-
-            res.expected = _g(worst.oracle).description
+            res.expected = get_oracle(worst.oracle).description
             if res.verdict == Verdict.FLAKY:
                 res.actual = f"Passed {res.passes}/{res.total} runs. When it failed: {worst.reason}"
         return res

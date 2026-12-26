@@ -5,9 +5,9 @@ Whether stdout carries only JSON-RPC is checked by the runner (``stdout_clean``)
 
 from __future__ import annotations
 
-from vetto.core.models import Expectation, Severity, TargetKind, TestCase, ToolCall
+from vetto.core.models import Expectation, TargetKind, TestCase, ToolCall
 from vetto.core.technique import GenerationContext, Technique, register
-from vetto.techniques._common import refs
+from vetto.techniques._common import new_case, refs
 
 
 @register
@@ -23,11 +23,6 @@ class Protocol(Technique):
         dupes = {n for n in names if names.count(n) > 1}
         if dupes:
             ctx.notes.append(f"Duplicate tool names: {sorted(dupes)}")
-        return [TestCase(
-            technique="protocol", title="unknown tool name",
-            rationale="Calling a tool that does not exist must return an error, not crash or hang.",
-            target_kind=TargetKind.MCP_SERVER,
-            calls=[ToolCall(tool="vetto_nonexistent_tool", arguments={}, expect=Expectation.REJECT)],
-            oracles=refs("no_crash", "no_unhandled_exception", "no_stack_trace_leak"),
-            severity=Severity.MEDIUM, tags=["protocol"],
-        )]
+        return [new_case("protocol", "unknown tool name", "Calling a tool that does not exist must return an error, not crash or hang.",
+                         [ToolCall(tool="vetto_nonexistent_tool", arguments={}, expect=Expectation.REJECT)],
+                         refs("no_crash", "no_unhandled_exception", "no_stack_trace_leak"), tags=["protocol"])]

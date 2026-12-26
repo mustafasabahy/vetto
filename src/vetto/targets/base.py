@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Collection
 from typing import Any
 
 from vetto.core.models import Observation, Surface, TargetKind, TestCase, ToolSpec
@@ -9,6 +10,7 @@ from vetto.core.toolspec import Seen
 
 class Target(ABC):
     kind: TargetKind
+    needs_client: Collection[str] = ()  # tools that asked for something only a client can offer
 
     @abstractmethod
     async def start(self) -> None: ...
@@ -36,9 +38,17 @@ class Target(ABC):
         """Everything the server declares, as the current connection lists it. None: this target has none."""
         return None
 
-    async def list_tool_names(self) -> list[str] | None:
-        """The tools the current connection lists right now, in order. None: not known."""
+    async def list_ids(self, method: str) -> list[str] | None:
+        """What a list holds on the current connection right now, in order. None: not known."""
         return None
+
+    def offer_client(self, on: bool) -> None:
+        """From the next connection on, declare roots and elicitation, and decline whatever is asked."""
+        return None
+
+    def asked_client(self) -> list[str]:
+        """The client features the server used so far."""
+        return []
 
     def answers(self) -> dict[str, Seen]:
         """What each tool's results looked like over all calls so far."""
