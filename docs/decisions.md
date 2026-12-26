@@ -18,4 +18,10 @@
 
 **Show what was not tested.** Every declared item has one row in the [coverage table](coverage.md): tested, skipped with the way to change it, or not supported yet. No percentage, for the same reason as no grade.
 
+**Resources, prompts and completion go through the same path as tools.** A request for one of them is a tool call with another method, so confirming, replaying, grouping and coverage work without a second version of each. The case id leaves the method out for `tools/call`, so ids from 0.2 did not change.
+
+**`-32603` is a fail only where the server could have done better.** The official SDKs turn any exception into `-32603`, and answer some wrong inputs with it before the server's own code runs. So for a prompt argument of the wrong type only a crash or a hang counts. A missing prompt argument, an unknown prompt and any value vetto made up give a note. A uri that cannot exist is a fail from 2026-07-28 on, because the specification says which code it must get. An ordinary server on the official SDK (`tutorial_server` in the bug zoo) must get no fail.
+
+**The client declares nothing it does not need.** A client that declares roots or elicitation may be shown other tools. So the scan declares neither, and only at the end calls the tools that asked for one, with a client that declines. It never offers a real folder, an invented answer or user data.
+
 **No letter grades.** Earlier versions graded A to F, with a critical finding capping the grade at D. A grade still averages: 49 passing boundary cases make one crash look like a C. The verdict and the count of proven findings say what matters, so the grade, the grade column and the grade badge are gone. The badge says `contract: passing` or how many proven findings there are.

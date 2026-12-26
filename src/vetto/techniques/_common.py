@@ -54,6 +54,11 @@ def field_description(schema: dict[str, Any], field: str | None) -> str:
     return str(node.get("description", "")) if isinstance(node, dict) and field else ""
 
 
+def new_case(technique: str, title: str, rationale: str, calls: list[ToolCall], oracles: list[OracleRef], **more: Any) -> TestCase:
+    return TestCase(technique=technique, title=title, rationale=rationale, target_kind=TargetKind.MCP_SERVER, calls=calls,
+                    oracles=oracles, **more)
+
+
 def refs(*names: str, **params_by_name: dict[str, Any]) -> list[OracleRef]:
     return [OracleRef(name=n, params=params_by_name.get(n, {})) for n in names]
 

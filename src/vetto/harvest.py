@@ -19,7 +19,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from vetto.core.models import Risk, ToolCallRecord, ToolSpec
+from vetto.config import Config
+from vetto.core.models import Risk, Surface, SurfaceItem, ToolCallRecord, ToolSpec
+from vetto.core.offered import COMPLETE, PROMPT, READ, chosen, completion_args, completion_values, matched
 from vetto.safety import is_allowed, words
 from vetto.schema.analysis import is_valid, resolve, tool_probes, types_of
 
@@ -166,3 +168,23 @@ async def harvest(call: CallFn, tools: list[ToolSpec], cfg: Any, max_calls: int 
         h.notes.append(f"Used real identifiers returned by the server as base input for: {shown}. "
                        "Set examples in vetto.yaml to choose them yourself, or harvest: false to turn this off.")
     return h
+
+
+async def known_values(call: Callable[..., Awaitable[tuple[ToolCallRecord, bool]]], surface: Surface, cfg: Config) -> list[str]:
+    """Real values for template variables and prompt arguments, stored on each item: from a listed resource the
+    template matches, else the first one the server's own completion offers. Returns the completed ones."""
+    completed: list[str] = []
+    todo: list[tuple[str, SurfaceItem]] = [(PROMPT, p) for p in chosen(surface.prompts, cfg)]
+    for t in chosen(surface.templates, cfg):
+        t.values = next((v for r in surface.resources if (v := matched(t.id, r.id)) and all(v.values())), {})
+        t.confirmed = bool(t.values)
+        todo += [] if t.confirmed else [(READ, t)]
+    for method, item in todo if cfg.harvest.enabled and surface.declares("completions") else []:
+        for name in (a["name"] for a in item.arguments):
+            rec, _alive = await call(item.id, completion_args(item, method, name, ""), COMPLETE)
+            if rec.timed_out or rec.protocol_error_code == -32601:
+                return completed
+            if value := next((v for v in completion_values(rec.raw) if isinstance(v, str) and v), None):
+                item.values[name] = value
+                completed.append(value)
+    return completed

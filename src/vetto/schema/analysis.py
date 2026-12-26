@@ -73,10 +73,6 @@ class ToolProbes:
     # A schema can never tell us a valid value for those, so "must accept" cannot be asserted.
     reference_fields: list[str] = field(default_factory=list)
 
-    @property
-    def semantics_known(self) -> bool:
-        return not self.reference_fields
-
 
 _REFERENCE = re.compile(r"(?i)(^id$|_id$|[a-z]Id$|^uuid$|_uuid$|^key$|_key$|^slug$|^path$|_path$|^file(name)?$|"
                         r"_file$|^handle$|^ref$|_ref$|^token$|^urls?$|_url$|^uri$|_uri$|^link$|^href$)")

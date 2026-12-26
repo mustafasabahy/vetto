@@ -15,7 +15,7 @@ from tests.conftest import run as run_cfg
 from tests.conftest import scan_server, server_cmd, server_config
 from vetto.cli import app
 from vetto.config import config_for_command
-from vetto.core.coverage import DECIDED, FEATURES, TESTED, UNSUPPORTED
+from vetto.core.coverage import DECIDED, FEATURES, SKIPPED, TESTED, UNSUPPORTED
 from vetto.core.models import CaseResult, Evidence, RunResult, Surface, Verdict
 from vetto.core.surface import MAX_STALE_PAGES, ListFailure, Page, walk
 from vetto.core.toolspec import mirror_problem
@@ -100,7 +100,8 @@ def test_a_rule_does_not_fail_a_server_of_an_older_version() -> None:
 
 
 SERVERS = ["clean_surface", "clean_server", "buggy_lists loop", "buggy_lists dies", "buggy_definitions", "buggy_blocks",
-           "empty_server bare", "empty_server declared", "buggy_calendar", "hostile_output"]
+           "empty_server bare", "empty_server declared", "buggy_calendar", "hostile_output", "buggy_offers resources",
+           "buggy_offers unfinished", "clean_surface 2025-06-18"]
 
 
 @pytest.mark.parametrize("server", SERVERS)
@@ -113,6 +114,7 @@ def test_every_declared_item_has_exactly_one_row(server: str) -> None:
     want += Counter({("resource", r.id) for r in s.resources})
     want += Counter({("template", r.id) for r in s.templates})
     want += Counter({("prompt", r.id) for r in s.prompts})
+    want += Counter({("completion", "completion/complete")} if s.declares("completions") else ())
     rows = Counter((r.kind, r.name) for r in run.coverage)
     assert {k: v for k, v in rows.items() if k[0] != "feature"} == dict(want)
     assert set(rows.values()) == {1}
@@ -122,15 +124,20 @@ def test_every_declared_item_has_exactly_one_row(server: str) -> None:
 @pytest.mark.parametrize("server", SERVERS)
 def test_tested_means_a_call_was_made_and_judged(server: str) -> None:
     run = scan_server(server)
+    methods = {"tool": "tools/call", "resource": "resources/read", "template": "resources/read", "prompt": "prompts/get"}
+    judged = {(st.call.method, st.call.tool) for r in run.results if r.verdict in DECIDED
+              for x in r.runs if x.passed is not None for st in x.observation.steps}
     for row in run.coverage:
-        if row.kind == "tool":
-            called = any(
-                st.call.tool == row.name for r in run.results if r.verdict in DECIDED
-                for x in r.runs if x.passed is not None for st in x.observation.steps)
-            assert called == (row.status == TESTED), row
+        if row.kind in methods:
+            assert ((methods[row.kind], row.name) in judged) == (row.status == TESTED), row
+        elif row.kind == "completion":
+            assert any(m == "completion/complete" for m, _ in judged) == (row.status == TESTED), row
         elif row.kind == "list":
             verdict = next(r.verdict for r in run.results if r.case.meta.get("list") == row.name)
             assert (verdict in DECIDED) == (row.status == TESTED), row
+        elif row.name in ("roots", "elicitation"):
+            assert run.surface and (row.name in run.surface.asked_client) == (row.status == TESTED), row
+            assert row.status in (TESTED, SKIPPED), row
         else:
             assert row.status == UNSUPPORTED, row
 

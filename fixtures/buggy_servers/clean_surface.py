@@ -1,8 +1,9 @@
-"""The clean control for buggy_lists, buggy_definitions, buggy_blocks and buggy_sessions. See BUGS.md.
+"""The clean control for buggy_lists, buggy_definitions, buggy_blocks, buggy_sessions and buggy_offers. See BUGS.md.
 
 Everything here is correct and close to the edge: lists of several pages, an empty page in the middle, a
 JavaScript regex in a schema, a name of 128 characters, every kind of content block, structured results
-whose text says the same in other words. Must produce zero findings for every protocol version.
+whose text says the same in other words, a collection that returns several resources, a prompt that repeats
+its arguments, a completion that covers only some arguments. Must produce zero findings for every protocol version.
 
 usage: clean_surface.py [protocol version]
 """
@@ -11,7 +12,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
-from _raw import calls, no_args, paged, refuse, serve, text, tool, version_arg  # noqa: E402
+from _raw import RpcError, calls, no_args, paged, refuse, serve, text, tool, version_arg  # noqa: E402
 
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 LONGEST = "get_" + "x" * 124
@@ -52,20 +53,63 @@ TOOLS[3]["inputSchema"] = {**TOOLS[3]["inputSchema"], "$schema": "https://json-s
 TOOLS[4]["inputSchema"] = {**TOOLS[4]["inputSchema"], "$schema": DRAFT7["$schema"], "definitions": {"old": DRAFT7}}
 
 
+MODERN = version_arg() == "2026-07-28"
+RESOURCES = {
+    "note://1": {"mimeType": "text/plain", "text": "one"},
+    "note://2": {"mimeType": "text/plain; charset=utf-8", "text": "two"},
+    "note+v2://two%20words": {"mimeType": "application/octet-stream", "blob": "aGk=\n"},
+    "urn:isbn:0451450523": {"mimeType": "image/svg+xml", "text": "<svg/>"},  # an image that is text
+    "note://empty": {"text": ""},
+}
+NAMES = ["one", "two", "three"]
+
+
 def resources(params):
     """Three pages, the middle one empty: a filter ran after the page was cut."""
-    cursor = params.get("cursor")
-    if cursor is None:
-        return {"resources": [{"uri": "note://1", "name": "one", "mimeType": "text/plain"}], "nextCursor": "b"}
-    if cursor == "b":
-        return {"resources": [], "nextCursor": "c"}
-    return {"resources": [{"uri": "note://2", "name": "two"}]}
+    listed = [{"uri": u, "name": u, "mimeType": r.get("mimeType", "text/plain")} for u, r in RESOURCES.items()]
+    pages = {None: (listed[:2], "b"), "b": ([], "c"), "c": ([*listed[2:], {"uri": "note://all", "name": "all"}], None)}
+    if params.get("cursor") not in pages:
+        raise RpcError(-32602, "Invalid cursor")
+    items, more = pages[params.get("cursor")]
+    return {"resources": items, **({"nextCursor": more} if more else {})}
+
+
+def read(params):
+    uri = params.get("uri")
+    if uri == "note://all":  # one read may return several resources, each under its own uri
+        return {"contents": [{"uri": u, **r} for u, r in RESOURCES.items()]}
+    if uri not in RESOURCES:
+        raise RpcError(-32602 if MODERN else -32002, f"Resource not found: {uri}")
+    return {"contents": [{"uri": uri, **RESOURCES[uri]}]}
+
+
+PROMPTS = [{"name": "greet", "arguments": [{"name": "who", "required": True}, {"name": "tone"}]}, {"name": "logo"}]
+
+
+def get(params):
+    args = params.get("arguments") or {}
+    if params.get("name") == "logo":
+        return {"messages": [{"role": "user", "content": {"type": "image", "data": PNG, "mimeType": "image/png"}},
+                             {"role": "assistant", "content": {"type": "resource", "resource": {"uri": "note://1", "text": "one"}}}]}
+    if params.get("name") != "greet" or not isinstance(args.get("who"), str) or not all(isinstance(v, str) for v in args.values()):
+        raise RpcError(-32602, "Unknown prompt, or 'who' is missing or not text")
+    # the arguments come back as text: an echo is not an effect
+    return {"messages": [{"role": "user", "content": {"type": "text", "text": f"Say hello: {args}"}}]}
+
+
+def complete(params):
+    ref, argument = params["ref"], params["argument"]
+    if ref.get("name") not in ("greet", "logo") and ref.get("uri") != "note://{id}":
+        raise RpcError(-32602, "Unknown reference")
+    if argument["name"] == "tone":
+        raise RpcError(-32602, "No completion for this argument")
+    return {"completion": {"values": [n for n in NAMES if n.startswith(argument["value"])], "hasMore": False}}
 
 
 if __name__ == "__main__":
     # before 2026-07-28 an empty nextCursor was read as "no more pages"
-    end = {} if version_arg() == "2026-07-28" else {"nextCursor": ""}
+    end = {} if MODERN else {"nextCursor": ""}
     serve("clean-surface", {"tools": {}, "resources": {}, "prompts": {"listChanged": True}, "completions": {}}, {
-        "tools/list": paged("tools", TOOLS), "tools/call": calls(HANDLERS), "resources/list": resources,
+        "tools/list": paged("tools", TOOLS), "tools/call": calls(HANDLERS), "resources/list": resources, "resources/read": read,
         "resources/templates/list": paged("resourceTemplates", [{"uriTemplate": "note://{id}", "name": "note"}]),
-        "prompts/list": lambda p: {"prompts": [{"name": "greet", "arguments": [{"name": "who", "required": True}]}], **end}})
+        "prompts/list": lambda p: {"prompts": PROMPTS, **end}, "prompts/get": get, "completion/complete": complete})

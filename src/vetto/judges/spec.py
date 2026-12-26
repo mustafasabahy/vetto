@@ -1,18 +1,46 @@
-"""Oracles for what a server declares: its lists and its tool definitions, judged by the MCP specification.
+"""Oracles that judge by the MCP specification: what a server declares, and what it answers besides tool results.
 
-They read the surface of the current connection (``ctx.extra["surface"]``) instead of a call, so a fail is
-confirmed by listing everything again in a fresh server process.
+ListAnswers and SpecRule read the surface of the current connection (``ctx.extra["surface"]``) instead of a
+call, so a fail is confirmed by listing everything again in a fresh server process.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from vetto.core.models import Evidence, Observation, OracleResult, Severity, Surface, TestCase
+from vetto.core.models import (
+    Evidence,
+    Expectation,
+    Observation,
+    OracleResult,
+    Severity,
+    Surface,
+    TestCase,
+    ToolCall,
+)
+from vetto.core.offered import COMPLETE, READ, answer_problem, completion_values, scheme_problem
 from vetto.core.oracle import Oracle, OracleContext, register
 from vetto.core.surface import LISTS
 from vetto.core.toolspec import name_problem, schema_problem
 from vetto.rules import RULES, applies, cite
+
+
+def version_of(ctx: OracleContext) -> str:
+    surface: Surface | None = ctx.extra.get("surface")
+    return surface.protocol_version if surface else ""
+
+
+def subject(call: ToolCall) -> str:
+    name = "" if call.tool == call.method else f" '{call.tool}'"
+    return f"{call.method}{name}" + (f" ({call.label})" if call.label else "")
+
+
+def broken(oracle: Oracle, problem: str, rule: str | None, version: str, severity: Severity, **evidence: Any) -> OracleResult:
+    """A failure that quotes its rule. Without one for the negotiated version it is a note."""
+    if rule is None or not applies(rule, version):
+        return oracle.fail(f"{problem}.", severity, level=Evidence.NOTE, **({"rule": rule} if rule else {}), **evidence)
+    return oracle.fail(f"{problem}. {cite(rule, version)}", severity, level=RULES[rule].level, rule=rule,
+                       spec=RULES[rule].url(version), **evidence)
 
 
 @register
@@ -67,9 +95,6 @@ class SpecRule(Oracle):
     name = "spec_rule"
     description = "What the server declares follows the MCP specification it negotiated."
 
-    SEVERITY = {"names": Severity.LOW, "unique": Severity.MEDIUM, "capability": Severity.MEDIUM,
-                "input_schema": Severity.MEDIUM, "output_schema": Severity.MEDIUM}
-
     async def evaluate(self, case: TestCase, obs: Observation, params: dict[str, Any], ctx: OracleContext) -> OracleResult:
         surface: Surface | None = ctx.extra.get("surface")
         if surface is None:
@@ -77,11 +102,19 @@ class SpecRule(Oracle):
         check, rule = params["check"], params["rule"]
         tool = params.get("tool")
         defs = [t for t in surface.raw_tools if str(t.get("name", "")) == tool] if tool is not None else surface.raw_tools
-        if not defs:
+        if tool is not None and not defs:
             return self.skip(f"The server no longer lists '{tool}'.")
         problem: str | None = None
-        if check == "capability":
-            if not surface.declares("tools"):
+        if check == "uris":
+            bad = [p for i in [*surface.resources, *surface.templates] if (p := scheme_problem(i.id))]
+            problem = f"{len(bad)} listed uri(s) are not RFC 3986 URIs. {'; '.join(bad[:5])}" if bad else None
+        elif check == "cache_scope":
+            w = surface.lists.get(params["method"])
+            if w and len(w.cache_scopes) > 1:
+                problem = (f"The pages of {w.method} carry different cacheScope values ({', '.join(w.cache_scopes)}), so a shared "
+                           "cache may keep one page and not another")
+        elif check == "capability":
+            if defs and not surface.declares("tools"):
                 problem = (f"The server lists {len(defs)} tool(s) but does not declare the 'tools' capability, so a client "
                            "that reads the capabilities never asks for them")
         elif check == "unique":
@@ -96,13 +129,79 @@ class SpecRule(Oracle):
                 problem = f"Tool name {str(tool)[:80]!r}: {why}"
         else:
             key = "inputSchema" if check == "input_schema" else "outputSchema"
-            bad = next((p for d in defs if (key in d or key == "inputSchema") and (p := schema_problem(d.get(key)))), None)
-            if bad:
-                problem = f"The {key} of '{tool}' is not a valid JSON Schema: {bad}"
+            wrong = next((p for d in defs if (key in d or key == "inputSchema") and (p := schema_problem(d.get(key)))), None)
+            if wrong:
+                problem = f"The {key} of '{tool}' is not a valid JSON Schema: {wrong}"
         if problem is None:
             return self.ok("As the specification says.")
-        version = surface.protocol_version
-        level = RULES[rule].level if applies(rule, version) else Evidence.NOTE
-        quote = cite(rule, version)
-        return self.fail(f"{problem}." + (f" {quote}" if quote else ""), self.SEVERITY[check], level=level, rule=rule,
-                         **({"spec": RULES[rule].url(version)} if quote else {}))
+        return broken(self, problem, rule, surface.protocol_version, Severity.LOW if check == "names" else Severity.MEDIUM)
+
+
+@register
+class Refuses(Oracle):
+    """params: rule and codes, the error a request for something that does not exist should get.
+    With ``undeclared`` (a capability): the server should not offer it at all, and rule is what it breaks if it does."""
+
+    name = "refuses"
+    description = "A request for something the server does not have gets the error the specification names."
+
+    async def evaluate(self, case: TestCase, obs: Observation, params: dict[str, Any], ctx: OracleContext) -> OracleResult:
+        version, undeclared = version_of(ctx), params.get("undeclared")
+        for i, st in enumerate(obs.steps):
+            r, method, rule = st.record, st.call.method, params["rule"]
+            what = subject(st.call)
+            if undeclared:
+                if not st.server_alive_after:
+                    return self.fail(f"The server does not declare {undeclared}, and {method} makes it stop answering.",
+                                     Severity.LOW, level=Evidence.NOTE, step=i)
+                raw = r.raw or {}
+                items = completion_values(raw) if method == COMPLETE else raw.get(LISTS[method][0])
+                if isinstance(items, list) and items:
+                    return broken(self, f"{method} returns {len(items)} item(s), but the server does not declare the "
+                                  f"'{undeclared}' capability, so a client that reads the capabilities never asks for them",
+                                  rule, version, Severity.MEDIUM, step=i)
+                if method == COMPLETE and r.protocol_error_code not in (None, 0, -32601):
+                    return broken(self, f"The server does not declare {undeclared}, and refuses {method} with the code "
+                                  f"{r.protocol_error_code}", "CMP-ERR-001", version, Severity.LOW, step=i)
+                continue
+            if r.timed_out or not st.server_alive_after:
+                continue  # reported by no_crash
+            code = r.protocol_error_code
+            if not r.protocol_error:
+                empty = method == READ and (r.raw or {}).get("contents") == []
+                return broken(self, f"{what} got {'an empty result' if empty else 'a normal result'} instead of an error",
+                              "RES-ERR-003" if empty and applies("RES-ERR-003", version) else rule, version, Severity.MEDIUM, step=i)
+            if code == -32002 and applies("RPC-CODE-002", version):
+                return broken(self, f"{what} was refused with the code -32002", "RPC-CODE-002", version, Severity.MEDIUM, step=i)
+            # -32603 and a missing method are judged by others; the official Python SDK 1.x sends 0 for every error
+            if code not in (*params["codes"], -32601, -32603) and not (code == 0 and not applies("RPC-CODE-002", version)):
+                return broken(self, f"{what} was refused with the code {code}: {(r.protocol_error or '')[:200]}", rule, version,
+                              Severity.LOW, step=i)
+        return self.ok("Refused as it should be.")
+
+
+@register
+class OfferedAnswer(Oracle):
+    """params: mime and listed for a resource, first for the first case of a technique."""
+
+    name = "offered_answer"
+    description = "What the server lists can be used, and the answer is one a client can read."
+
+    async def evaluate(self, case: TestCase, obs: Observation, params: dict[str, Any], ctx: OracleContext) -> OracleResult:
+        for i, st in enumerate(obs.steps):
+            r, method, name = st.record, st.call.method, st.call.tool
+            if r.timed_out or not st.server_alive_after:
+                continue
+            if r.protocol_error:
+                code = r.protocol_error_code
+                if code == -32601 and params.get("first"):  # said once, not for every item
+                    return self.fail(f"The server declares the capability but does not know the method {method}.",
+                                     Severity.MEDIUM, level=Evidence.NOTE, step=i)
+                # completion may be offered for some arguments only
+                if st.call.expect == Expectation.ACCEPT and method != COMPLETE and code not in (-32601, -32603):
+                    return self.fail(f"The server offers '{name}', but {method} refuses it ({code}): {r.protocol_error[:200]}",
+                                     Severity.MEDIUM, level=Evidence.NOTE, step=i)
+                continue
+            if found := answer_problem(method, name, r.raw or {}, params.get("mime"), bool(params.get("listed"))):
+                return broken(self, f"{subject(st.call)}: {found[1]}", found[0], version_of(ctx), Severity.MEDIUM, step=i)
+        return self.ok("Every answer is well formed.")

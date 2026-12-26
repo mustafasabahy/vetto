@@ -137,7 +137,7 @@ _MD_SPECIAL = re.compile(r"([\\`*_{}\[\]()#+!|~>-])")
 
 
 def md(text: Any, limit: int = 200) -> str:
-    """Server text as inert Markdown: one line, no HTML, no links or images, no table breaks.
+    """Server text as inert Markdown: one line, no HTML, no links, images or mentions, no table breaks.
 
     Tool names, titles and results come from the server under test, and the summary is posted on the
     job page, so a hostile server must not be able to add links, images, HTML or fake headings to it."""
@@ -145,7 +145,8 @@ def md(text: Any, limit: int = 200) -> str:
     if len(s) > limit:
         s = s[: limit - 1] + "…"
     s = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    return _MD_SPECIAL.sub(r"\\\1", s)
+    # a zero-width space keeps @name from notifying someone; a backslash or an entity does not
+    return _MD_SPECIAL.sub(r"\\\1", s).replace("@", "@&#8203;")
 
 
 def coverage_markdown(run: RunResult) -> list[str]:

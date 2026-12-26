@@ -14,13 +14,15 @@ It is in the terminal, in `summary.md` (so also in the GitHub job summary) and i
 
 - **Lists**: `tools/list`, `resources/list`, `resources/templates/list` and `prompts/list`, when the server declares the capability. `tools/list` is always asked for. TESTED means that vetto followed the list to its last page, or reported why it could not.
 - **Tools**: one row each. A tool is TESTED only if a call to it was judged. If it refused every call, the row says so: only its error handling was tested, and real arguments under `examples:` change that.
-- **Resources, resource templates, prompts**: one row each. vetto lists them, and does not read or get them yet, so they are NOT SUPPORTED YET.
-- **Features**: subscriptions, elicitation, sampling, multi round-trip requests, tasks, roots and OAuth login always have a row, whether or not the server declares them, plus every other capability it declares (logging, completions, extensions).
+- **Resources, resource templates, prompts**: one row each, TESTED when at least one read or get of it was judged. As with tools, the row says so when the server refused every request. One scan tests at most 50 of each kind; the others are SKIPPED.
+- **Completion**: one row, `completion/complete`, only when the server declares the capability.
+- **Roots, elicitation, multi round-trip requests**: TESTED only when a tool really asked for a folder or for the user in this run. vetto then declines, so what the tool does with a real answer is not tested, and the row says so.
+- **Other features**: subscriptions, sampling, tasks and OAuth login always have a row, whether or not the server declares them, plus every other capability it declares (logging, extensions).
 - **Protocol versions**: a scan uses one version, the newest that both sides speak. Other versions the server names in `server/discover` get a row. If there is no version in common, that row is all there is, the verdict is NO DATA and the exit code is 4.
 
 Capabilities a server does not declare have no row. The line under the table names them.
 
-## Why a tool was skipped
+## Why something was skipped
 
 | Reason | What changes it |
 |---|---|
@@ -30,6 +32,8 @@ Capabilities a server does not declare have no row. The line under the table nam
 | listed in `safety.tool_denylist` | remove it from the list |
 | no answer in time | `--timeout <seconds>` |
 | no case for it in the selected techniques | drop `--techniques` |
+| one scan tests 50 resources, templates or prompts at most | `runs.max_listed_items: <number>` |
+| no tool that was called asked for it (roots, elicitation) | before 2026-07-28: `runs.offer_client_features: true` |
 
 ## In run.json
 

@@ -18,6 +18,21 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   2025-11-25 on), an `outputSchema` without a structured result, now also for tools without arguments. Note: tool
   names outside the naming rules, content blocks a client cannot use, structured data missing from the text, and tools
   that differ on a second connection (2026-07-28). Each finding quotes the rule.
+- **Resources**: every listed resource is read, every resource template is filled with usable, unusual and hostile values,
+  and a uri that does not exist is asked for. New technique `resources`. See `docs/techniques/resources-prompts.md`.
+- **Prompts**: every prompt is fetched with its arguments, without a required one, with unknown and wrongly typed ones, and
+  with the injection payloads. New technique `prompts`.
+- **Completion**, when the server declares it: unknown references, an empty, a short and a very long prefix. New technique
+  `completion`. The first value a server suggests is also used as a real value for its prompts and templates.
+- Checks on what is declared: resources, prompts or completions that are offered but not declared are a fail; a declared
+  capability whose methods are missing is a note.
+- Checks on pages: an invalid cursor, one `cacheScope` for all pages of a list (2026-07-28), and the same items on a second
+  walk. Resources and prompts are also compared on a second connection.
+- A tool that asks the user a question or asks for the user's folders gets one call from a client that declines
+  (2026-07-28). `runs.offer_client_features: true` and `vetto replay --offer-client-features` declare both from the start.
+  Sampling is still not supported.
+- `runs.max_listed_items` (50): how many resources, templates and prompts one scan tests, each. The rest are SKIPPED.
+- `examples:` takes prompt names and uriTemplates, and `safety.tool_denylist` takes them and resource uris.
 - `run.json` has `surface` (server, protocol version, capabilities, lists) and `coverage`.
 - The `official-servers` workflow also scans empty servers built with six releases of the Python and TypeScript SDKs.
 
@@ -26,7 +41,11 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   findings it does not list. Run `vetto lock` again to accept them.
 - The verdict reasons say how many tools were not tested.
 
+### Removed
+- `scripts/benchmark.py` and `scripts/zoo.yaml`. The script had not worked since the letter grades were removed.
+
 ### Fixed
+- A name from the server that contains `@` could mention a GitHub user or team in a job summary or comment.
 - One tool with a broken definition (`inputSchema: null`) ended the whole scan. It is a finding now, and the other
   tools are tested.
 - A result the SDK refuses to parse (an image without `mimeType`) was reported as an input error. It is now judged by

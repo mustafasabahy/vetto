@@ -33,6 +33,12 @@ def prompts_fail(params):
     raise RpcError(-32603, "'NoneType' object has no attribute 'prompts'")  # BUG 3
 
 
+def read(params):
+    if params["uri"] not in {n["uri"] for n in NOTES}:
+        raise RpcError(-32602, "No such note")
+    return {"contents": [{"uri": params["uri"], "text": "a note"}]}
+
+
 def resources_die(params):
     os._exit(1)  # BUG 4
 
@@ -43,7 +49,7 @@ def prompts_hang(params):
 
 MODES = {
     "loop": {"resources/list": resources_loop, "resources/templates/list": templates_ignore_cursor,
-             "prompts/list": prompts_fail},
+             "prompts/list": prompts_fail, "resources/read": read},
     "dies": {"resources/list": resources_die, "prompts/list": prompts_hang},
 }
 

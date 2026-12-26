@@ -22,29 +22,35 @@ jobs:
         include:
           # versions are pinned: a new release is a deliberate update here, not a surprise
           - name: everything
-            min: 160  # decided cases; a local run decides about 1.4 times this
+            min: 300  # decided cases; a local run decides about 1.2 times this
             lists: 4  # lists (tools, resources, templates, prompts) the coverage table must show as TESTED
+            offered: 18  # resources, templates, prompts and completion that must be TESTED: all it offers
             cmd: node $SERVERS/node_modules/@modelcontextprotocol/server-everything/dist/index.js stdio
           - name: filesystem
-            min: 500
+            min: 600
             lists: 3
+            offered: 1
             config: .github/official-servers/filesystem.yaml  # real paths as examples
           - name: memory
-            min: 140
+            min: 170
             lists: 3
+            offered: 1
             cmd: node $SERVERS/node_modules/@modelcontextprotocol/server-memory/dist/index.js
             extra: --allow-side-effects --allow-destructive --env MEMORY_FILE_PATH=$WORK/memory.json
           - name: sequential-thinking
-            min: 8
+            min: 11
             lists: 1
+            offered: 0
             cmd: node $SERVERS/node_modules/@modelcontextprotocol/server-sequential-thinking/dist/index.js
           - name: git
-            min: 500
+            min: 600
             lists: 4
+            offered: 2
             config: .github/official-servers/git.yaml
           - name: time
-            min: 110
+            min: 130
             lists: 4
+            offered: 0
             cmd: $PYSERVERS/bin/mcp-server-time
     steps:
       - uses: actions/checkout@v4
@@ -70,6 +76,7 @@ jobs:
           NAME: ${{ matrix.name }}
           MIN: ${{ matrix.min }}
           LISTS: ${{ matrix.lists }}
+          OFFERED: ${{ matrix.offered }}
         run: |
           export SERVERS="$RUNNER_TEMP/servers" PYSERVERS="$RUNNER_TEMP/py" WORK="$RUNNER_TEMP/work"
           set +e
@@ -90,6 +97,9 @@ jobs:
           lists=$(uv run python -c "import json,sys; d=json.load(open(sys.argv[1])); print(sum(c['kind'] == 'list' and c['status'] == 'TESTED' for c in d['coverage']))" "out/$NAME/run.json")
           echo "$NAME: $lists lists tested (need $LISTS)"
           test "$lists" -eq "$LISTS" || { echo "::error::$NAME: $lists lists tested, expected $LISTS"; exit 1; }
+          offered=$(uv run python -c "import json,sys; d=json.load(open(sys.argv[1])); print(*[sum(c['kind'] in ('resource','template','prompt','completion') and c['status'] in s for c in d['coverage']) for s in (['TESTED'], ['SKIPPED','NOT SUPPORTED YET'])])" "out/$NAME/run.json")
+          echo "$NAME: $offered resources, templates, prompts and completion tested and not tested (need $OFFERED 0)"
+          test "$offered" = "$OFFERED 0" || { echo "::error::$NAME: tested and not tested: $offered, expected $OFFERED 0"; exit 1; }
           exit $code
       - uses: actions/upload-artifact@v4
         if: always()

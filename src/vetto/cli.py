@@ -272,10 +272,12 @@ def replay(
     target: Annotated[str, typer.Argument(help="MCP server command or URL")],
     steps: Annotated[str, typer.Argument(help='JSON list of steps: [{"tool": ..., "arguments": {...}}, ...]')],
     concurrent: Annotated[bool, typer.Option("--concurrent", help="Send all steps at the same time")] = False,
+    offer_client_features: Annotated[bool, typer.Option(
+        "--offer-client-features", help="Declare roots (an empty list) and elicitation (always declined)")] = False,
     timeout: Annotated[float, typer.Option()] = 20,
     env: EnvOpt = None,
 ) -> None:
-    """Run a sequence of tool calls in one session, as a finding's 'Reproduce' line prints it.
+    """Run a sequence of requests in one session, as a finding's 'Reproduce' line prints it.
 
     A step with "capture_as" keeps the id the response returned; a later step's "use_captures" maps an
     argument to that id, so create, then read, then delete acts on the same item.
@@ -304,6 +306,7 @@ def replay(
 
     async def go() -> list[dict[str, Any]]:
         t = MCPServerTarget(cfg, timeout=timeout)
+        t.offer_client(offer_client_features)
         await t.start()
         try:
             obs = await t.execute(case)

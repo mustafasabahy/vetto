@@ -15,6 +15,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from mcp.shared.uri_template import InvalidUriTemplate, UriTemplate
+
 from vetto.core.models import ListWalk, SurfaceItem
 
 # list method -> (key of the items in the result, capability that covers it, key that identifies an item)
@@ -74,6 +76,9 @@ async def walk(page: PageFn, method: str, declared: bool, version: str) -> tuple
             break
         w.pages += 1
         w.refused = w.refused or p.refused
+        scope = p.raw.get("cacheScope")
+        if isinstance(scope, str) and scope not in w.cache_scopes:
+            w.cache_scopes.append(scope)
         items = raw_items(p, method)
         ids = {str(i.get(id_key)) for i in items}
         fresh = bool(ids - known)
@@ -105,8 +110,14 @@ def items_of(pages: list[Page], method: str) -> list[SurfaceItem]:
     out: list[SurfaceItem] = []
     for raw in (i for p in pages for i in raw_items(p, method)):
         args = raw.get("arguments")
-        out.append(SurfaceItem(
+        item = SurfaceItem(
             id=str(raw.get(LISTS[method][2], "")), name=str(raw.get("name", "")),
             mime_type=raw["mimeType"] if isinstance(raw.get("mimeType"), str) else None,
-            arguments=[a for a in args if isinstance(a, dict)] if isinstance(args, list) else []))
+            arguments=[a for a in args if isinstance(a, dict) and isinstance(a.get("name"), str)] if isinstance(args, list) else [])
+        if method == "resources/templates/list":
+            try:
+                item.arguments = [{"name": n, "required": True} for n in UriTemplate.parse(item.id).variable_names]
+            except InvalidUriTemplate as e:
+                item.unusable = str(e)
+        out.append(item)
     return out

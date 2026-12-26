@@ -66,20 +66,27 @@ MCP tools publish what these techniques need: a JSON Schema with `minimum`, `max
 | **Security** | Path traversal, command, template and SQL injection, SSRF, with harmless proof payloads |
 | **Hostile Files** | Tools that read files get XXE, billion laughs, zip slip, a zip bomb, empty, truncated and deeply nested files, built locally |
 | **Concurrency** | The same read-only call several times at once |
+| **Resources** | Every listed resource is read, every template filled in with usable, unusual and hostile values, and a uri that does not exist asked for |
+| **Prompts** | Every prompt with its arguments, without a required one, with unknown and wrongly typed ones, and with the harmless payloads |
+| **Completion** | Every prompt argument and template variable with an empty, a short and a very long prefix, when the server declares completions |
 | **Protocol** | Every list is followed to its last page; capabilities, tool names, schemas and content blocks are checked against the MCP version the server speaks (2025-06-18, 2025-11-25, 2026-07-28); a call to a tool that does not exist; stdout must carry only JSON-RPC |
 
 Each technique has a page in [docs/techniques](https://github.com/mustafasabahy/vetto/blob/main/docs/techniques/) written the way a QA engineer would explain it.
 
 ### What it does not test yet
 
-vetto tests tools in depth. It lists resources, resource templates and prompts, but does not read or get them yet, and it has no checks for subscriptions, elicitation, sampling, tasks, roots or OAuth login. Every report says so: it ends with a coverage table that has one row for each thing your server declares, marked TESTED, SKIPPED (with the flag or config line that changes it) or NOT SUPPORTED YET.
+vetto has no checks for subscriptions, change notifications, sampling, tasks or OAuth login. When a tool asks the user a question or asks for a folder, vetto only declines, so what the tool does with a real answer is not tested. Every report says so: it ends with a coverage table that has one row for each thing your server declares, marked TESTED, SKIPPED (with the flag or config line that changes it) or NOT SUPPORTED YET.
 
 ```
 Coverage: what this run tested and what it did not · MCP 2026-07-28
- lists      TESTED             4   tools/list, resources/list, resources/templates/list, prompts/list
- tools      TESTED            12   echo, get-annotated-message, get-env, …
- tools      SKIPPED            9   gzip-file-as-resource, …   may change data → --allow-side-effects (sandbox only)
- resources  NOT SUPPORTED YET  8   demo://resource/static/document/architecture.md, …
+ lists               TESTED             4   tools/list, resources/list, resources/templates/list, prompts/list
+ tools               TESTED            13   echo, get-annotated-message, get-env, …
+ tools               SKIPPED            9   gzip-file-as-resource, …   may change data → --allow-side-effects (sandbox only)
+ resources           TESTED             8   demo://resource/static/document/architecture.md, …
+ resource templates  TESTED             4   demo://resource/dynamic/text/{resourceId}, …
+ prompts             TESTED             4   simple-prompt, args-prompt, completable-prompt, resource-prompt
+ completion          TESTED             1   completion/complete
+ features            NOT SUPPORTED YET  4   subscriptions, tasks, …
 ```
 
 See [docs/coverage.md](https://github.com/mustafasabahy/vetto/blob/main/docs/coverage.md). That one is from the official `everything` server, shortened.

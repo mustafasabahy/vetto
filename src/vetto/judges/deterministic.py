@@ -6,15 +6,19 @@ import re
 from typing import Any
 
 from vetto.core.models import (
+    TOOL_CALL,
     Evidence,
     Expectation,
     Observation,
     OracleResult,
     Severity,
     TestCase,
+    ToolCall,
 )
+from vetto.core.offered import NO_PROMPT, PROMPT, READ
 from vetto.core.oracle import Oracle, OracleContext, register
-from vetto.rules import cite
+from vetto.judges.spec import broken, subject, version_of
+from vetto.rules import applies, cite
 
 _BACKPRESSURE = re.compile(r"(?i)rate.?limit|too many requests|capacity is full|server is busy|retry after|try again later|"
                           r"status code 429|\b429\b")
@@ -63,6 +67,10 @@ class NoUnhandledException(Oracle):
             r = st.record
             if r.timed_out or st.output_schema_error or not r.protocol_error:
                 continue
+            if st.call.method != TOOL_CALL:  # an error is the right way to refuse here; only -32603 is not
+                if r.protocol_error_code == -32603:
+                    return self._internal(st.call, r.protocol_error, i, ctx)
+                continue
             if r.protocol_error_code == -32602:  # invalid params: a legitimate protocol-level rejection
                 continue
             surface = ctx.extra.get("surface")
@@ -81,6 +89,29 @@ class NoUnhandledException(Oracle):
                 "Tool errors should be returned as a result with isError=true so the agent can read and react to them.",
                 sev, step=i)
         return self.ok("No unhandled exceptions.")
+
+    def _internal(self, call: ToolCall, message: str, step: int, ctx: OracleContext) -> OracleResult:
+        """-32603 for anything but a tool. The official SDKs turn every exception of a handler into it, so it proves
+        a broken rule only for a resource that cannot exist: a value vetto made up may have failed for another
+        reason (no API key), and the official Python SDK 2.0 to 2.3 refuses every wrong prompt request with it."""
+        version = version_of(ctx)
+        rule = None
+        if call.method == READ and call.expect != Expectation.ACCEPT:
+            rule = "RES-ERR-002" if applies("RES-ERR-002", version) else "RES-ERR-001"
+        elif call.method == PROMPT and call.expect == Expectation.REJECT:
+            rule = "PRM-ERR-001" if call.tool == NO_PROMPT else "PRM-ERR-002"
+        problem = f"{subject(call)} fails with a JSON-RPC internal error (-32603): {message[:200]}"
+        if call.expect == Expectation.ANY:
+            quote = cite(rule, version) if rule else ""
+            return self.fail(f"{problem}. vetto made this value up. If the server does not know it, it needs an error of its own: "
+                             "the official SDKs turn any other exception into -32603." + (f" {quote}" if quote else ""),
+                             Severity.LOW, level=Evidence.NOTE, step=step, **({"rule": rule} if quote else {}))
+        if call.method == PROMPT and rule:
+            problem += (". The official Python SDK before 2.4 does this for every server, and a newer one fixes it. With another "
+                        "SDK, look at the handler")
+        if rule:
+            return broken(self, problem, rule, version, Severity.MEDIUM, step=step)
+        return self.fail(f"{problem}.", Severity.MEDIUM if call.expect == Expectation.REJECT else Severity.HIGH, step=step)
 
 
 @register
@@ -184,7 +215,7 @@ class NoStackTraceLeak(Oracle):
             if m:
                 return self.fail(f"The error from '{st.call.tool}' carries a stack trace ({m.group(0).strip()!r}): "
                                  "the handler crashed and the exception reached the client.", Severity.MEDIUM,
-                                 step=i, excerpt=visible[:400])
+                                 step=i, excerpt=visible[:400], level=None if st.call.method == TOOL_CALL else Evidence.NOTE)
         return self.ok("No stack traces in errors.")
 
 
@@ -196,8 +227,7 @@ class SchemaConformance(Oracle):
     async def evaluate(self, case: TestCase, obs: Observation, params: dict[str, Any], ctx: OracleContext) -> OracleResult:
         for i, st in enumerate(obs.steps):
             if st.output_schema_error:
-                surface = ctx.extra.get("surface")
-                quote = cite("TOOLS-OUT-001", surface.protocol_version) if surface else ""
+                quote = cite("TOOLS-OUT-001", version_of(ctx))
                 return self.fail(f"Output of '{st.call.tool}' does not match its outputSchema: {st.output_schema_error}"
                                  + (f". {quote}" if quote else ""), Severity.MEDIUM, step=i)
         return self.ok("Output conforms to outputSchema (or none declared).")

@@ -12,7 +12,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar
 
-from vetto.core.models import TargetKind, TestCase, ToolSpec
+from vetto.core.models import Surface, TargetKind, TestCase, ToolSpec
 
 if TYPE_CHECKING:
     from vetto.config import Config
@@ -25,6 +25,16 @@ class GenerationContext:
     rng: random.Random
     target_kind: TargetKind
     notes: list[str] = field(default_factory=list)
+    surface: Surface | None = None
+
+    def offered(self, method: str) -> list[ToolSpec]:
+        """The prompts (prompts/get) or resource templates (resources/read) to test, as specs with string arguments."""
+        from vetto.core.offered import PROMPT, as_spec, chosen
+
+        if self.surface is None:
+            return []
+        items = self.surface.prompts if method == PROMPT else self.surface.templates
+        return [as_spec(i, method) for i in chosen(items, self.config) if not i.unusable]
 
     def callable_tools(self) -> list[ToolSpec]:
         """Tools the safety policy allows vetto to call directly."""
