@@ -22,6 +22,7 @@ from vetto.core.oracle import Oracle, OracleContext, register
 from vetto.core.toolspec import wants_key
 from vetto.judges.spec import broken, subject, version_of
 from vetto.rules import applies, cite
+from vetto.schema.analysis import EXTRA_FIELD
 
 _BACKPRESSURE = re.compile(r"(?i)rate.?limit|too many requests|capacity is full|server is busy|retry after|try again later|"
                           r"status code 429|\b429\b")
@@ -177,6 +178,9 @@ class AcceptsValid(Oracle):
         return self.ok("Valid input accepted.")
 
 
+_IGNORED = re.compile(r"(?i)\b(not supported|unsupported|ignor(ed|ing)|unknown|unrecogni[sz]ed|unexpected|(not|n't) (allow(ed)?|kn(own|ow)|a valid|accepted))\b")
+
+
 @register
 class RejectsInvalid(Oracle):
     name = "rejects_invalid"
@@ -195,6 +199,8 @@ class RejectsInvalid(Oracle):
                 continue
             if wants_key(r):
                 return self.skip(f"'{st.call.tool}' wants a key or a login before it looks at the input: {(r.result_text or '')[:120]}")
+            if EXTRA_FIELD in st.call.arguments and _IGNORED.search((r.result_text or "").replace(EXTRA_FIELD, "")) and EXTRA_FIELD in r.result_text:
+                continue  # it says that it does not know this field, which is all a caller needs
             if params.get("lenient"):
                 return self.fail(
                     f"'{st.call.tool}' accepts input its own schema forbids (lenient: {st.call.label}). "

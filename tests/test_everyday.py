@@ -22,7 +22,8 @@ from vetto.targets.startup import diagnose
 from vetto.techniques.security import opens_any_file
 
 F, N = Evidence.FAIL, Evidence.NOTE
-KINDS = ("workbooks", "no_key", "any_file", "wrong_code", "no_list", "writes_only", "one_folder", "joined", "workbooks with a value")
+KINDS = ("workbooks", "no_key", "any_file", "wrong_code", "no_list", "writes_only", "one_folder", "joined", "no_browser", "unclear", "says_so",
+         "workbooks with a value")
 
 
 @functools.cache
@@ -72,7 +73,8 @@ def test_the_wrong_code_for_an_unknown_tool_is_a_note() -> None:
 
 def test_nothing_seen_at_work_is_never_called_fine() -> None:
     for kind, says in (("workbooks", "Every call was refused (2 of 2 tried)"), ("no_list", "lists no tool, no resource and no prompt"),
-                       ("no_key", "Every call was refused (1 of 1 tried)"), ("writes_only", "every tool may change data")):
+                       ("no_key", "Every call was refused (1 of 1 tried)"), ("writes_only", "every tool may change data"),
+                       ("no_browser", "Install one with: npx install-browser"), ("unclear", "cannot tell whether a tool here only reads")):
         run = scans()[kind]
         assert run.verdict == "NO DATA" and exit_code(run) == 0, (kind, run.verdict, run.verdict_reasons)
         assert f"vetto could not really test this server. {run.verdict_reasons[0][:40]}" in screen(kind) and says in screen(kind), screen(kind)
@@ -85,6 +87,9 @@ def test_nothing_seen_at_work_is_never_called_fine() -> None:
 def test_the_next_step_is_one_real_value_or_a_key() -> None:
     assert "2 tools may work with a real 'path': vetto scan 'x' --example path=<a real one>" in screen("workbooks")
     assert "It wants a key. Pass one on from your shell: vetto scan 'x' --env NAME_OF_THE_KEY" in screen("no_key")
+    assert "--example" not in screen("no_browser"), "a path is not what is missing"
+    assert "If convert_to_markdown only reads: vetto scan 'x' --allow-tool convert_to_markdown" in screen("unclear")
+    assert "--allow-side-effects" in screen("writes_only") and "--allow-tool" not in screen("writes_only")
     assert "--example" not in screen("any_file") and "--env" not in screen("any_file")
 
 
@@ -102,6 +107,12 @@ def test_a_value_gets_the_type_the_tool_wants() -> None:
              for n, t in (("a", "integer"), ("b", "integer"), ("c", "string"))]
     fill_values(cfg, tools)
     assert cfg.examples == {"a": {"id": 7, "path": "7"}, "b": {"id": 9, "path": "7"}, "c": {"id": "7", "path": "7"}}
+
+
+def test_a_field_that_is_ignored_out_loud_is_no_finding() -> None:
+    assert scans()["says_so"].findings() == []
+    silent = [r.case.title for r in scans()["wrong_code"].results if "unknown extra field" in r.case.title]
+    assert silent, "the check is there"
 
 
 def test_a_missing_key_is_not_silent_acceptance() -> None:
@@ -125,6 +136,8 @@ def test_which_answers_want_a_key(text: str, wants: bool) -> None:
     ("Traceback (most recent call last):\n  File \"x.py\", line 6, in main\nValueError: Error: No database URL provided. Please specify via 'DATABASE_URI' environment variable.\n",
      "DATABASE_URI is not set", "No database URL"),
     ("ERROR: A connection string is required.\nPlease give it in one of these ways:\n" + "\n".join(f"  - kind{i}: x://{i}" for i in range(20)),
+     "vetto cannot tell why", "ERROR: A connection string is required."),
+    ("ERROR: A connection string is required.\n\n1. As a flag\n5. In a file\n\nExample formats:\n" + "\n".join(f"  - kind{i}: x://{i}" for i in range(20)),
      "vetto cannot tell why", "ERROR: A connection string is required."),
     ("ERROR ACME_KEY not set, using the default\nINFO server stopped\n", "vetto cannot tell why", "INFO server stopped"),
 ])

@@ -74,6 +74,14 @@ def last_error(stderr: str) -> str:
     return "\n".join(reversed(block))
 
 
+def _start(lines: list[str]) -> str:
+    """An error with a long explanation below it: its first lines say what is wrong, the last ones do not."""
+    at = next((i for i in range(len(lines) - 1, -1, -1) if re.match(r"\s*(ERROR|FATAL|Error|Fatal)\b", lines[i])), None)
+    if at is None or len(lines) - at <= 15 or any(_NOT_THE_END.search(x) for x in lines[at + 1:]):
+        return ""
+    return "\n".join([*lines[at:at + 14], "…"])
+
+
 def _named(stderr: str) -> str:
     """For a server whose very last lines are advice or a farewell of its logger: the last line it logged as an error."""
     for line in reversed(stderr.splitlines()[-6:]):
@@ -126,8 +134,8 @@ def diagnose(e: BaseException, cfg: MCPTargetConfig, *, stderr: str = "", printe
     argv, said = cfg.argv(), last_error(stderr)
     if code and not said:
         said = _named(stderr)
-    if len(said.splitlines()) > 15:  # an error with a long explanation below it: the start says what is wrong
-        stderr = "\n".join([*said.splitlines()[:14], "…"])
+    if len(said.splitlines()) > 5 and (start := _start(stderr.splitlines())):
+        stderr = start
     program = Path(argv[0]).name.removesuffix(".exe").removesuffix(".cmd")
     if gone := _os_error(e):
         if cfg.cwd and not Path(cfg.cwd).is_dir():

@@ -210,6 +210,7 @@ def _calls(results: list[CaseResult], method: str = TOOL_CALL) -> tuple[set[str]
     """(names with a judged request of this kind, those among them that never accepted one)."""
     decided: set[str] = set()
     accepted: set[str] = set()
+    keyless = Counter[str]()  # answers that want a key, minus the others: a web API checks a few things before the key
     for r in results:
         if r.verdict not in DECIDED:
             continue
@@ -222,9 +223,10 @@ def _calls(results: list[CaseResult], method: str = TOOL_CALL) -> tuple[set[str]
                 continue
             for st in (st for st in x.observation.steps if st.call.method == method):
                 decided.add(st.call.tool)
-                if not (st.record.is_error or st.record.protocol_error or st.record.timed_out or wants_key(st.record)):
+                keyless[st.call.tool] += 1 if (keyed := wants_key(st.record)) else -1
+                if not (st.record.is_error or st.record.protocol_error or st.record.timed_out or keyed):
                     accepted.add(st.call.tool)
-    return decided, decided - accepted
+    return decided, {x for x in decided if x not in accepted or keyless[x] > 0}
 
 
 def _capability_errors(results: list[CaseResult]) -> dict[str, str]:
@@ -246,6 +248,8 @@ def _policy(tool: ToolSpec, cfg: Config) -> tuple[str, str, str]:
         return "slow by design: it says that it waits on purpose", allow, ""
     if tool.risk == Risk.DESTRUCTIVE:
         return "may delete data", "--allow-destructive (sandbox only)", tool.risk_reason
+    if tool.risk == Risk.UNKNOWN:
+        return "vetto cannot tell whether it only reads", f"--allow-tool {tool.name}, if it does", ""
     return "may change data", "--allow-side-effects (sandbox only), or --allow-tool <name> if it only reads", tool.risk_reason
 
 
@@ -374,7 +378,9 @@ def barely(run: RunResult) -> str:
         return "The server lists no tool, no resource and no prompt. Some servers list them only when they have a key."
     called, refused = [r for r in rows if r.status == TESTED], Counter[str]()
     if not called:
-        return "vetto called nothing, because every tool may change data." if all(r.unlock.startswith("--allow-") for r in rows) else \
+        unclear = all(r.unlock.startswith("--allow-tool") for r in rows)
+        return "vetto called nothing, because it cannot tell whether a tool here only reads." if unclear else \
+            "vetto called nothing, because every tool may change data." if all(r.unlock.startswith("--allow-") for r in rows) else \
             "vetto called nothing. The full table says why."
     for r in run.results:
         for x in r.runs:

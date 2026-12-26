@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import textwrap
 from collections import Counter
 
@@ -183,11 +184,13 @@ def checked(run: RunResult, again: str, width: int) -> list[str]:
     """The coverage table in a few lines; the full one names every item."""
     out = [f"What was checked{f' (MCP {run.surface.protocol_version})' if run.surface and run.surface.protocol_version else ''}"]
     flags: list[str] = []
+    unclear: list[str] = []
     listed = {r.kind for r in run.coverage}
     for kind in ("tool", "resource", "template", "prompt", "completion", "list"):
         if rows := [r for r in run.coverage if r.kind == kind]:
             why = Counter(re.sub(r"^error handling only: the \w+ ", "", r.reason) for r in rows if r.reason)
-            flags += [r.unlock.split()[0] for r in rows if r.unlock.startswith("--allow-") and r.status == SKIPPED]
+            flags += [r.unlock.split()[0] for r in rows if r.unlock.startswith("--allow-") and "tool " not in r.unlock.split(",")[0] and r.status == SKIPPED]
+            unclear += [r.name for r in rows if r.unlock.startswith("--allow-tool ") and r.status == SKIPPED]
             out.append(f"  {PLURAL[kind]:<19}{sum(r.status == TESTED for r in rows):>3} of {len(rows):<4}"
                        + "; ".join(f"{reason} ({n})" for reason, n in why.most_common(3)))
     if missing := [m for m in not_declared(run.surface) if m.removesuffix("s") not in listed]:
@@ -198,6 +201,10 @@ def checked(run: RunResult, again: str, width: int) -> list[str]:
         out.append(f"  {'not possible yet':<21}" + textwrap.shorten(later, width - 23, placeholder=" …"))
     if again and (value := missing_value(run)):
         out.append(f"{value[0]}: {again} {value[1]}")
+    if unclear and again:
+        some = unclear if len(unclear) <= 3 else unclear[:1]
+        out.append(f"If {', '.join(some) if len(unclear) <= 3 else 'one of them'} only read{'s' if len(some) == 1 else ''}: {again} "
+                   + " ".join(f"--allow-tool {shlex.quote(name)}" for name in some))
     if flags and again:
         out.append(f"To test the tools that write too, on test data only: {again} {' '.join(dict.fromkeys(flags))}")
     return out
@@ -215,6 +222,13 @@ def missing_value(run: RunResult) -> tuple[str, str] | None:
     if not asked:
         return None
     name, n = asked.most_common(1)[0]
+    takes = {t.name for t in run.tools if t.name in refused and name in (t.input_schema.get("required") or [])}
+    said: dict[bool, set[str]] = {True: set(), False: set()}
+    for st in (st for r in run.results for x in r.runs for st in x.observation.steps if st.call.tool in refused):
+        if st.call.expect != Expectation.REJECT:
+            said[st.call.tool in takes].add((st.record.result_text or st.record.protocol_error or "").replace(st.call.tool, "")[:60])
+    if said[True] & said[False]:
+        return None  # tools without that parameter fail in the same words: something else is missing, such as a program
     return f"{_some(n, 'tool')} may work with a real '{name}'", f"--example {name}=<a real one>"
 
 

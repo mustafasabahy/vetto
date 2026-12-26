@@ -95,6 +95,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A tool that reads any file and names no folder it is limited to gets a note for `/etc/passwd`, not a fail. It stays a fail
   when the tool refuses the plain path and `../` gets around that.
 - An answer that only says that a key is missing is no longer reported as "accepted" for every wrong input.
+- An unknown field that a tool ignores and names in its answer is no longer reported.
+- A tool whose name and annotations do not say whether it only reads is called that in the coverage table, not "may change data".
 - A server that does not start because of a missing key is recognized in more cases, such as colored log lines.
 - `vetto lock` also writes a hash of every definition into `vetto.lock.json`, and starts the server once more for it. Older lock
   files still load, and vetto 0.2 can read the new ones.

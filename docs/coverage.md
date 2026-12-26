@@ -31,6 +31,7 @@ Capabilities a server does not declare have no row. The line under the table nam
 
 | Reason | What changes it |
 |---|---|
+| vetto cannot tell whether it only reads (no annotation, and a name such as `convert`) | `--allow-tool <name>` if it does |
 | may change data | `--allow-side-effects`, against a sandbox, or `--allow-tool <name>` if it only reads |
 | may delete data | `--allow-destructive`, against a sandbox |
 | slow by design | `safety.tool_allowlist: ["name"]` |
