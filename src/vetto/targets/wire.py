@@ -174,7 +174,9 @@ def _kill(process: Any) -> None:
         sdk_stdio.close_process_job(process)
         return
     with contextlib.suppress(ProcessLookupError, PermissionError):
-        os.killpg(process.pid, signal.SIGKILL)  # the server leads a group of its own
+        for wait in (0.02, 0):  # a second time for a child that was just being started, which the first one can miss
+            os.killpg(process.pid, signal.SIGKILL)  # the server leads a group of its own
+            time.sleep(wait)
 
 
 async def play(cfg: MCPTargetConfig, version: str, scripts: list[list[Any]], *, greet: bool = True, limit: float = 10.0,

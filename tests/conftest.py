@@ -9,6 +9,7 @@ import os
 import shlex
 import sys
 import tempfile
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import pytest
@@ -56,14 +57,17 @@ def run(cfg: Config) -> RunResult:
     return asyncio.run(Runner(cfg).run())
 
 
-def run_all(configs: list[Config]) -> list[RunResult]:
-    """Nearly all of the time is waiting, so many scans run at once."""
+def run_all(configs: list[Config], start: Callable[[Runner], Awaitable[RunResult]] = Runner.run) -> list[RunResult]:
+    """Nearly all of the time is waiting, so many scans run at once: four for each processor, shared by the workers of
+    pytest -n. With more, a correct server answers too late and gets a note."""
+    at_once = 4 * (os.cpu_count() or 1) // int(os.environ.get("PYTEST_XDIST_WORKER_COUNT", "1"))
+
     async def go() -> list[RunResult]:
-        gate = asyncio.Semaphore(min(16, 4 * (os.cpu_count() or 1)))
+        gate = asyncio.Semaphore(max(2, min(16, at_once)))
 
         async def one(cfg: Config) -> RunResult:
             async with gate:
-                return await Runner(cfg).run()
+                return await start(Runner(cfg))
         return await asyncio.gather(*map(one, configs))
     return asyncio.run(go())
 

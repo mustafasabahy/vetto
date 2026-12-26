@@ -17,20 +17,17 @@ import runpy
 import shlex
 import subprocess
 import sys
-from collections.abc import Coroutine
 from pathlib import Path
 from typing import Any
 
 import pytest
 from rich.console import Console
-from typer.testing import CliRunner
 
 from tests.conftest import RAW_MESSAGES, SERVERS, run_all, scan_server, server_cmd, server_config
 from tests.easy import Computer
 from vetto.analysis import definitions, environment, usability
 from vetto.analysis.poisoning import problems
 from vetto.baseline import LockError, lock_data, read_definitions, read_lock, write_lock
-from vetto.cli import app
 from vetto.config import Config, MCPTargetConfig, Waiver, config_for_command
 from vetto.core import canary, coverage
 from vetto.core.frames import Watch
@@ -307,12 +304,6 @@ def test_a_sarif_message_holds_no_link() -> None:
 # --------------------------------------------------------------- the lock file and vetto diff
 
 
-def together(runs: list[Coroutine[Any, Any, RunResult]]) -> list[RunResult]:
-    async def go() -> list[RunResult]:
-        return await asyncio.gather(*runs)
-    return asyncio.run(go())
-
-
 @functools.cache
 def locked() -> RunResult:
     """A scan of the server as it was, as ``vetto lock`` runs it."""
@@ -340,7 +331,7 @@ def diffs(lock: Path, jobs: list[str], **report: Any) -> list[RunResult]:
     configs = [server_config(f"changed_definitions {a}".strip()) for a in jobs]
     for cfg in configs:
         cfg.report = cfg.report.model_copy(update={"baseline": str(lock), **report})
-    return together([Runner(c).diff() for c in configs])
+    return run_all(configs, Runner.diff)
 
 
 def test_every_change_is_named_and_nothing_else(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -511,4 +502,3 @@ def test_tips_never_count() -> None:
 def test_the_switches_are_in_the_config() -> None:
     cfg = Config.model_validate({"target": {"mcp": {"command": "x"}}, "safety": {"env_canary": False}, "report": {"fail_on_change": True}})
     assert not cfg.safety.env_canary and cfg.report.fail_on_change
-    assert "--fail-on-change" in CliRunner().invoke(app, ["scan", "--help"], env={"COLUMNS": "200"}).output

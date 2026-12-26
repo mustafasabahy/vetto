@@ -119,9 +119,10 @@ def said(run_: RunResult) -> dict[str, tuple[Evidence | None, str]]:
     return out
 
 
-def test_every_planted_bug_is_found_and_nothing_else() -> None:
-    wrong = []
-    for (bug, version, expected), result in zip(PLANTED, scan_all([(f"{b} {v}", {}) for b, v, _ in PLANTED]), strict=True):
+@pytest.mark.parametrize("part", range(4))  # so that the workers of pytest -n share the work
+def test_every_planted_bug_is_found_and_nothing_else(part: int) -> None:
+    wrong, planted = [], PLANTED[part::4]
+    for (bug, version, expected), result in zip(planted, scan_all([(f"{b} {v}", {}) for b, v, _ in planted]), strict=True):
         found = said(result)
         left = dict(found)
         for what, level in expected.items():
