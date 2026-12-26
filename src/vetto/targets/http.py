@@ -5,6 +5,7 @@ One JSON body is one message, and so is the data of one event in a stream. The b
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import AsyncGenerator
 from typing import Any
@@ -13,6 +14,18 @@ from vetto.core.frames import MAX_LINE, Watch, as_message
 
 _EVENT_END = re.compile(rb"\r\n\r\n|\n\n|\r\r")
 _LINE_END = re.compile(rb"\r\n|\n|\r")
+HTTP_ERROR = -1_000_000  # no code of JSON-RPC: this one minus the status is an HTTP error that holds no MCP message
+PATIENCE = 10.0  # seconds: the longest wait a server can ask for with Retry-After
+
+
+def http_status(code: int | None) -> int | None:
+    return HTTP_ERROR - code if code is not None and HTTP_ERROR - 600 < code < HTTP_ERROR else None
+
+
+def pause(headers: Any) -> float:
+    """How long to wait after HTTP 429. A date, or nothing, counts as one second."""
+    asked = headers.get("retry-after", "").strip()
+    return min(float(asked), PATIENCE) if asked.isdecimal() else 1.0
 
 
 class Events:
@@ -59,6 +72,14 @@ def tap(client: Any, watch: Watch) -> None:
         request = response.request
         message = as_message(request.content) if request.method == "POST" else None
         watch.answer(request.method, message, response.status_code, response.headers)
+        if response.status_code >= 400 and message and "id" in message and message.get("method") not in ("initialize", "server/discover") \
+                and "error" not in (as_message(await response.aread()) or {}):
+            # The SDK would call it -32603, as if the server had broken: a proxy that is busy for a moment is no finding
+            response.headers["content-type"] = "application/json"
+            response._content = json.dumps({"jsonrpc": "2.0", "id": message["id"], "error": {
+                "code": HTTP_ERROR - response.status_code, "message": f"HTTP {response.status_code} instead of an MCP answer",
+                "data": pause(response.headers)}}).encode()
+            return
         kind = response.headers.get("content-type", "").partition(";")[0].strip().lower()
         if kind not in ("application/json", "text/event-stream") or (message is not None and "id" not in message):
             return  # what comes back for a notification is judged above, by its status alone

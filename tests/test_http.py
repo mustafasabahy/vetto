@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import http.server
 import json
+import threading
 from typing import Any
 
 import pytest
 
+from tests.conftest import OUT, run
 from tests.easy import HttpServer
 from vetto.config import config_for_command
 from vetto.core.frames import Watch
+from vetto.core.models import Verdict
 from vetto.targets.http import Events
 from vetto.targets.mcp_conn import MCPConnection
 
@@ -80,3 +84,87 @@ def test_messages_of_http_are_judged_whole() -> None:
     assert watch.broken == {} and watch.noise == [] and watch.seen["RPC-RESP-001"] == 1
     watch.whole(b'{"jsonrpc": "2.0", "id": 9, "method": "ping"}', False)
     assert "HTTP-NOREQ-001" in watch.broken and "STDIO-003" not in watch.broken
+
+
+class Raw(http.server.BaseHTTPRequestHandler):
+    """A correct stateless server of MCP 2025-11-25, and what its subclasses do to one tool call."""
+
+    protocol_version = "HTTP/1.1"
+    calls = 0
+
+    def log_message(self, *a: object) -> None:
+        pass
+
+    def out(self, status: int, body: bytes = b"", kind: str = "application/json", **headers: str) -> None:
+        self.send_response(status)
+        for name, value in {"Content-Type": kind, "Content-Length": str(len(body)), **{k.replace("_", "-"): v for k, v in headers.items()}}.items():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        self.out(405)
+
+    def tool(self, ident: Any) -> None:
+        self.answer(ident, {"content": [{"type": "text", "text": "noon"}]})
+
+    def answer(self, ident: Any, result: Any = None, error: Any = None) -> None:
+        self.out(200, json.dumps({"jsonrpc": "2.0", "id": ident, **({"error": error} if error else {"result": result})}).encode())
+
+    def do_POST(self) -> None:
+        m = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if "id" not in m:
+            return self.out(202)
+        if m["method"] == "tools/call":
+            type(self).calls += 1
+            return self.tool(m["id"])
+        schema = {"type": "object", "properties": {"q": {"type": "string"}}}
+        known = {"initialize": {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}}, "serverInfo": {"name": "raw", "version": "1"}},
+                 "tools/list": {"tools": [{"name": "get_time", "inputSchema": schema, "annotations": {"readOnlyHint": True}}]}, "ping": {}}
+        if m["method"] in known:
+            return self.answer(m["id"], known[m["method"]])
+        self.answer(m["id"], error={"code": -32601, "message": "Method not found"})
+
+
+def scanned(kind: type[Raw], **runs: Any) -> Any:
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), type("Fresh", (kind,), {"calls": 0}))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    cfg = config_for_command(f"http://127.0.0.1:{server.server_port}/mcp")
+    cfg.runs.timeout_seconds, cfg.report.output_dir = 3, str(OUT)
+    cfg.techniques = ["equivalence"]
+    try:
+        return run(cfg)
+    finally:
+        server.shutdown()
+
+
+class Gateway(Raw):
+    """A proxy in front of a healthy server answers in its place."""
+
+    def tool(self, ident: Any) -> None:
+        self.out(502, b"<html>Bad Gateway</html>", "text/html") if self.calls % 2 else super().tool(ident)
+
+
+class Busy(Raw):
+    """Every other call has to come back later."""
+
+    def tool(self, ident: Any) -> None:
+        self.out(429, b"slow down", "text/plain", Retry_After="0") if self.calls % 2 else super().tool(ident)
+
+
+class Broken(Raw):
+    def tool(self, ident: Any) -> None:
+        self.answer(ident, error={"code": -32603, "message": "Internal error"})
+
+
+def test_an_http_error_is_no_answer_of_the_server_and_no_finding() -> None:
+    clean, gateway, busy = scanned(Raw), scanned(Gateway), scanned(Busy)
+    for result in (clean, gateway, busy):
+        assert [f.case.title for f in result.findings() if f.verdict in (Verdict.FAIL, Verdict.FLAKY)] == []
+    assert any("HTTP 502 came back" in (r.skip_reason or "") for r in gateway.results), "what vetto could not test is said"
+    decided = [sum(r.verdict == Verdict.PASS for r in x.results) for x in (clean, busy)]
+    assert decided[0] == decided[1] > 0, "after 429 vetto asks again, so nothing is lost"
+
+
+def test_an_internal_error_of_the_server_is_still_found() -> None:
+    assert any(f.verdict == Verdict.FAIL and "-32603" in f.actual for f in scanned(Broken).findings())

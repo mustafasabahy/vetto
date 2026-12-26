@@ -26,7 +26,7 @@ from typing import Any, Literal
 
 import anyio
 import mcp_types as types
-from mcp import Client, StdioServerParameters
+from mcp import Client, MCPError, StdioServerParameters
 from mcp.client import stdio as sdk_stdio
 from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
@@ -41,7 +41,7 @@ from vetto.core.offered import params_of, text_of
 from vetto.core.surface import ListFailure, Page
 from vetto.rules import RULES, cite
 from vetto.safety import classify
-from vetto.targets.http import tap
+from vetto.targets.http import http_status, tap
 from vetto.targets.startup import TargetUnreachable, describe, diagnose
 from vetto.targets.wire import kill
 
@@ -413,11 +413,17 @@ class MCPConnection:
     async def _submit(self, op: str, *args: Any, timeout: float) -> Any:
         if self._worker is None or self._worker.done():
             await self.connect()
-        assert self._queue is not None
-        req = _Req(op, args)
-        req.fut.add_done_callback(_looked_at)
-        await self._queue.put(req)
-        return await asyncio.wait_for(asyncio.shield(req.fut), timeout)
+        for tries_left in (2, 1, 0):
+            assert self._queue is not None
+            req = _Req(op, args)
+            req.fut.add_done_callback(_looked_at)
+            await self._queue.put(req)
+            try:
+                return await asyncio.wait_for(asyncio.shield(req.fut), timeout)
+            except MCPError as e:  # 429: the server did nothing yet, and says when to come back
+                if http_status(e.error.code) != 429 or not tries_left:
+                    raise
+                await asyncio.sleep(e.error.data)
 
     # ------------------------------------------------------------------ lifecycle
 

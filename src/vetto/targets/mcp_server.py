@@ -32,6 +32,7 @@ from vetto.core.probes import raw_command
 from vetto.core.surface import LISTS, Page, items_of, raw_items, walk
 from vetto.core.toolspec import Seen, usable_schema
 from vetto.targets.base import CaseSkipped, Target
+from vetto.targets.http import http_status
 from vetto.targets.mcp_conn import (
     Answer,
     MCPConnection,
@@ -165,6 +166,8 @@ class MCPServerTarget(Target):
         self.crashed = None
         if before and (rec.is_error or rec.protocol_error or rec.timed_out):
             rec.refused = inside.cause(before, f"{rec.result_text}\n{rec.protocol_error}\n{self.conn.log_since(start)}", args)
+        if status := http_status(rec.protocol_error_code):
+            rec.refused = (f"HTTP {status} came back instead of an MCP answer, from the server or from a proxy in front of it", "")
         if method == TOOL_CALL:
             self._check_output_schema(tool, rec, answer)
             (seen := self._seen.setdefault(tool, Seen())).add(args, rec, answer)
