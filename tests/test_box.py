@@ -297,7 +297,9 @@ def test_a_script_without_a_project_gets_the_versions_of_this_computer(pc: Compu
     assert f"uv pip install -q mcp=={version('mcp')} pydantic=={version('pydantic')}" in lines and "offline" in lines[-1]
 
 
-def test_a_project_is_installed_the_way_it_says(tmp_path: Path) -> None:
+def test_a_project_is_installed_the_way_it_says(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(Path(sys.executable).parent), prepend=os.pathsep)  # the "python" of the command is one that has mcp
+
     def lines(command: str, *files: str) -> str:
         shutil.rmtree(tmp_path)
         for name, _, text in (f.partition("|") for f in files):
