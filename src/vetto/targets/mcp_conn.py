@@ -35,9 +35,11 @@ from mcp_types.version import KNOWN_PROTOCOL_VERSIONS
 from pydantic import ValidationError
 
 from vetto.config import MCPTargetConfig
+from vetto.core.frames import Watch
 from vetto.core.models import TOOL_CALL, ToolCallRecord, ToolSpec
 from vetto.core.offered import params_of, text_of
 from vetto.core.surface import ListFailure, Page
+from vetto.rules import RULES, cite
 from vetto.safety import classify
 from vetto.targets.startup import TargetUnreachable, describe, diagnose
 
@@ -50,38 +52,37 @@ class UnsupportedProtocol(TargetUnreachable):
         self.versions = versions
 
 
-class _StdoutNoise(logging.Handler):
-    """Collects non-JSON-RPC lines the server printed on stdout (the SDK logs and skips them).
-
-    On stdio, stdout belongs to the protocol. A server that prints logs there can corrupt messages
-    for clients that are less forgiving, so this is reported as a protocol finding.
-    """
-
-    def __init__(self) -> None:
-        super().__init__(logging.ERROR)
-        self.lines: list[str] = []
-
-    def emit(self, record: logging.LogRecord) -> None:
-        if "Failed to parse JSONRPC message" not in record.getMessage() or len(self.lines) >= 5:
-            return
-        exc = record.exc_info[1] if record.exc_info else None
-        m = re.search(r"input_value='((?:[^'\\]|\\.)*)'", str(exc or ""))
-        self.lines.append((m.group(1) if m else str(exc or "?"))[:120])
+logging.getLogger("mcp").addHandler(logging.NullHandler())  # keep what the SDK logs about a broken server out of the
+logging.getLogger("mcp").propagate = False  # user's terminal
 
 
-_NOISE = _StdoutNoise()
-_stdio_logger = logging.getLogger("mcp.client.stdio")
-_stdio_logger.addHandler(_NOISE)
-_stdio_logger.propagate = False  # keep tracebacks for skipped lines out of the user's terminal
-logging.getLogger("mcp").addHandler(logging.NullHandler())  # the same for what the SDK logs about a broken server
-logging.getLogger("mcp").propagate = False
+class _Tee:
+    """A pipe of the server process that shows a Watch everything that goes through it, before the SDK reads it."""
+
+    def __init__(self, pipe: Any, watch: Watch) -> None:
+        self._pipe, self._watch = pipe, watch
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._pipe, name)
+
+    async def receive(self, max_bytes: int = 65536) -> bytes:
+        data: bytes = await self._pipe.receive(max_bytes)
+        self._watch.feed(data, False)
+        return data
+
+    async def send(self, item: bytes) -> None:
+        self._watch.feed(item, True)
+        await self._pipe.send(item)
 
 
 # (method, result) pairs as the server sent them, for the request made in the current task
 _RAW: ContextVar[list[tuple[str, dict[str, Any]]] | None] = ContextVar("vetto_raw_results", default=None)
 
 # the server process started in the current task: the SDK does not say how a server ended
+LIST_PATIENCE = 30.0  # seconds a list gets at least: without it there is nothing to test
+HEALTH = 5.0  # seconds for the answer to a health check, at least
 _PROCESS: ContextVar[list[Any] | None] = ContextVar("vetto_process", default=None)
+_WATCH: ContextVar[Watch | None] = ContextVar("vetto_watch", default=None)
 _spawn = getattr(sdk_stdio, "_create_platform_compatible_process", None)
 
 
@@ -90,6 +91,8 @@ async def _spawn_and_keep(*args: Any, **kwargs: Any) -> Any:
     process = await _spawn(*args, **kwargs)
     if (kept := _PROCESS.get()) is not None:
         kept.append(process)
+    if (watch := _WATCH.get()) is not None and hasattr(process, "_stdin"):
+        process._stdin, process._stdout = _Tee(process.stdin, watch), _Tee(process.stdout, watch)
     return process
 
 
@@ -111,6 +114,8 @@ class _TapClient(Client):
         async def tapped(method: str, params: Any, opts: Any = None) -> dict[str, Any]:
             box = _RAW.get()
             raw = None
+            if method == TOOL_CALL:  # ask for progress: a server that can send it does so only then
+                opts = {**(opts or {}), "on_progress": _ignore}
             try:
                 raw = await send(method, params, opts)
             finally:  # an error leaves an empty result, so that it hides the round before it
@@ -136,6 +141,7 @@ class Handshake:
     server_name: str
     server_version: str
     capabilities: dict[str, Any]
+    instructions: str = ""
 
 
 class _Request(types.Request[dict[str, Any], str]):
@@ -226,6 +232,7 @@ class MCPConnection:
     def __init__(self, cfg: MCPTargetConfig, timeout: float = 20.0) -> None:
         self.cfg = cfg
         self.timeout = timeout
+        self.watch = Watch(canary=cfg._canary)  # sees every raw message of every connection (stdio)
         fd, self.stderr_path = tempfile.mkstemp(prefix="vetto-stderr-", suffix=".log")
         os.close(fd)
         self._worker: asyncio.Task[None] | None = None
@@ -262,8 +269,8 @@ class MCPConnection:
             # Only the declared variables. The SDK merges them over its small safe default set
             # (PATH, HOME, ...). Never pass os.environ: the server under test is untrusted and the
             # parent environment holds API keys and CI tokens.
-            params = StdioServerParameters(command=argv[0], args=argv[1:], env=dict(self.cfg.env) or None,
-                                           cwd=self.cfg.cwd)
+            params = StdioServerParameters(command=argv[0], args=argv[1:], env=self.cfg._canary | self.cfg.env or None,
+                                           cwd=self.cfg.cwd, encoding_error_handler="replace")  # one bad byte must not end the scan
             errlog = open(self.stderr_path, "a", encoding="utf-8")  # noqa: SIM115
             self._stderr_from = os.path.getsize(self.stderr_path)
             return stdio_client(params, errlog=errlog), errlog
@@ -282,6 +289,8 @@ class MCPConnection:
         process: list[Any] = []
         self._http = {}
         _PROCESS.set(process)
+        _WATCH.set(self.watch)
+        self.watch.opened()
         t0 = time.monotonic()
         try:
             transport, resource = self._transport()
@@ -292,7 +301,9 @@ class MCPConnection:
                 self.handshake = _handshake(client, box)
                 # vetto validates outputSchema itself, so a violation becomes a finding with the
                 # raw response attached instead of an exception that hides the response.
-                client.session.validate_tool_result = _skip_validation  # type: ignore[method-assign]
+                client.session.validate_tool_result = _ignore  # type: ignore[method-assign]
+                # for the lists: a call and a raw request bring their own limit
+                client.session._session_read_timeout_seconds = max(self.timeout, LIST_PATIENCE)
                 if not ready.done():
                     ready.set_result(None)
                 async with anyio.create_task_group() as tg:
@@ -310,9 +321,9 @@ class MCPConnection:
                     "yet.", versions))
             elif not ready.done():
                 ready.set_exception(diagnose(
-                    e, self.cfg, stderr=self.stderr_tail(200), printed=self.stdout_noise(),
+                    e, self.cfg, stderr=self.stderr_tail(200), printed=self.watch.noise,
                     code=process[0].returncode if process else None,
-                    refused=describe(e) if isinstance(e, Exception) and _answered(e) else "", **self._http,
+                    refused=describe(e) if isinstance(e, Exception) and _answered(e) else "", broke=self._broke(), **self._http,
                     waited=time.monotonic() - t0 if _is_timeout(e) else None))
         finally:
             # fail anything still waiting
@@ -419,7 +430,7 @@ class MCPConnection:
             self._ready.add_done_callback(_looked_at)
             said = self.stderr_tail(200)
             await self.close()
-            raise diagnose(e, self.cfg, stderr=said, printed=self.stdout_noise(), waited=limit) from e
+            raise diagnose(e, self.cfg, stderr=said, printed=self.watch.noise, waited=limit) from e
         except TargetUnreachable:
             await self.close()
             raise
@@ -462,7 +473,7 @@ class MCPConnection:
 
     async def page(self, method: str, cursor: str | None = None) -> Page:
         """One page of a list. Raises ListFailure when there is no usable answer, never anything else."""
-        limit = max(self.timeout, 30)
+        limit = max(self.timeout, LIST_PATIENCE)
         try:
             page: Page = await self._submit("list", method, cursor, timeout=limit)
             return page
@@ -470,17 +481,17 @@ class MCPConnection:
             if _answered(e):
                 raise ListFailure(describe(e), error_code(e)) from e
             timed_out = _is_timeout(e)
-            said = f"no answer to {method} within {limit if isinstance(e, TimeoutError) else self.timeout:g}s"
+            said = f"no answer to {method} within {limit:g}s"
             raise ListFailure(said if timed_out else describe(e), None, timed_out=timed_out,
-                              # as for a call: a server that is busy, not dead, gets as long as the request had
-                              died=not await self.responds(max(5.0, self.timeout) if timed_out else 5.0)) from e
+                              # as for a call: a server that is busy, not dead, gets as long as a call has
+                              died=not await self.responds(self.timeout if timed_out else 0)) from e
 
-    async def alive(self, grace: float = 5) -> bool:
-        """Health check: the worker is running and the server still answers tools/list within ``grace``. An
+    async def alive(self, grace: float = 0) -> bool:
+        """Health check: the worker is running and the server still answers tools/list in time. An
         error is an answer too: a server without tools says -32601 and is alive."""
         return await self._answers("list", "tools/list", None, grace=grace)
 
-    async def responds(self, grace: float = 5) -> bool:
+    async def responds(self, grace: float = 0) -> bool:
         """Health check that does not depend on any list: ping, or server/discover from 2026-07-28 on."""
         return await self._answers("ping", grace=grace)
 
@@ -488,7 +499,7 @@ class MCPConnection:
         if self._worker is None or self._worker.done():
             return False
         try:
-            await self._submit(op, *args, timeout=grace)
+            await self._submit(op, *args, timeout=max(grace, HEALTH))
             return True
         except BaseException as e:  # noqa: BLE001
             return isinstance(e, Exception) and _answered(e)
@@ -528,13 +539,11 @@ class MCPConnection:
         rec.latency_ms = (time.perf_counter() - t0) * 1000
         return rec, answer
 
-    @staticmethod
-    def stdout_noise() -> list[str]:
-        return list(_NOISE.lines)
-
-    @staticmethod
-    def reset_stdout_noise() -> None:
-        _NOISE.lines.clear()
+    def _broke(self) -> str:
+        """What is wrong with the server's first answer, by the rules it has to follow."""
+        w, rules = self.watch, ("LC-INIT-001", "DISC-001", "RPC-RESP-001", "RPC-RESP-002")
+        rule = next((r for r in rules if r in w.broken), None) if self.handshake is None else None
+        return f"{w.broken[rule].what}. {cite(rule, w.version) or cite(rule, RULES[rule].versions[-1])}" if rule else ""
 
     def stderr_tail(self, n: int = 40) -> str:
         try:
@@ -545,7 +554,7 @@ class MCPConnection:
             return ""
 
 
-async def _skip_validation(*_a: Any, **_k: Any) -> None:
+async def _ignore(*_a: Any, **_k: Any) -> None:
     return None
 
 
@@ -565,7 +574,8 @@ def _handshake(client: Client, box: list[tuple[str, dict[str, Any]]]) -> Handsha
         server_name=info.name if info else "", server_version=info.version if info else "",
         # as sent: the SDK's model drops capabilities it does not know
         capabilities=caps if isinstance(caps, dict) else client.server_capabilities.model_dump(
-            by_alias=True, mode="json", exclude_none=True))
+            by_alias=True, mode="json", exclude_none=True),
+        instructions=said if isinstance(said := raw.get("instructions"), str) else "")
 
 
 def error_code(e: BaseException) -> int | None:

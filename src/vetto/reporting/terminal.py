@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from typing import Any
 
 from rich.console import Console, Group
 from rich.panel import Panel
@@ -10,6 +11,7 @@ from rich.table import Table
 from rich.text import Text
 
 from vetto.core.models import CaseResult, Evidence, RunResult, Severity, Verdict
+from vetto.start import printable
 
 SEV_STYLE = {
     Severity.CRITICAL: "bold white on red",
@@ -73,12 +75,21 @@ def coverage_table(run: RunResult) -> Table:
     return t
 
 
+def shown(run: RunResult) -> RunResult:
+    """The run with every text safe to print: what a server wrote must not move the cursor or hide a part of itself."""
+    def safe(value: Any) -> Any:
+        if isinstance(value, str):
+            return printable(value, "\n")
+        return [safe(v) for v in value] if isinstance(value, list) else {k: safe(v) for k, v in value.items()} if isinstance(value, dict) else value
+    return RunResult.model_validate(safe(run.model_dump(mode="json")))
+
+
 def print_report(run: RunResult, console: Console | None = None, max_findings: int = 12, *, details: bool = True,
                  again: str = "") -> None:
     """The first screen, and with details everything else below it. ``again``: the command that ran this scan."""
     from vetto.reporting.first_screen import WIDTH, first_screen
 
-    console = console or Console()
+    console, run = console or Console(), shown(run)
     for line, style in first_screen(run, again, console.width if console.is_terminal else WIDTH):
         console.print(Text(line, style=style), soft_wrap=True)
     if not details:
@@ -110,6 +121,11 @@ def print_report(run: RunResult, console: Console | None = None, max_findings: i
             console.print(finding_block(f, i))
         if len(findings) > max_findings:
             console.print(Text(f"... {len(findings) - max_findings} more in run.json and summary.md.", style="dim"))
+    if advice := [*run.usability, *filter(None, [run.list_size])]:
+        console.print(Text("\nTips for AI models (suggestions, they change no result)", style="bold"))
+        for tip in advice:
+            console.print(Text(f"- {tip}"))
+        console.print()
     if run.coverage:
         from vetto.core.coverage import not_declared
 

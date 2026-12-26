@@ -203,6 +203,7 @@ def _resolve_config(target: str | None, config: Path | None, *, source: str | No
     for section, key, value in ((cfg.runs, "timeout_seconds", flags.get("timeout")), (cfg.runs, "seed", flags.get("seed")),
                                 (cfg.report, "output_dir", flags.get("output") and str(flags["output"])),
                                 (cfg.report, "fail_on", flags.get("fail_on")), (cfg.report, "strict", flags.get("strict") or None),
+                                (cfg.report, "fail_on_change", flags.get("fail_on_change") or None),
                                 (cfg.report, "baseline", flags.get("baseline") and str(flags["baseline"])),
                                 (cfg.report, "formats", flags.get("formats") and [f.strip() for f in flags["formats"].split(",")])):
         if value is not None:
@@ -248,8 +249,9 @@ def _ask_and_retry(e: StartFailure, mcp: MCPTargetConfig, asked: set[str]) -> bo
     return bool(got)
 
 
-def _scan(cfg: Config) -> RunResult:
-    """Run a scan with live progress. A server that does not start ends vetto here, with exit code 4."""
+def _scan(cfg: Config, lock: bool = False, diff: bool = False) -> RunResult:
+    """Run a scan with live progress, or only compare what the server lists. A server that does not start ends vetto here,
+    with exit code 4."""
     from vetto.core.runner import Runner
 
     assert cfg.target.mcp
@@ -264,12 +266,28 @@ def _scan(cfg: Config) -> RunResult:
 
             runner = Runner(cfg, progress)
             runner.say = lambda text, prog=prog: prog.console.print(Text(text, style="dim"))  # type: ignore[misc]
+            runner.locks = lock
             try:
-                return asyncio.run(runner.run())
+                return asyncio.run(runner.diff() if diff else runner.run())
             except TargetUnreachable as e:
                 failure = e
         if not (isinstance(failure, StartFailure) and _ask_and_retry(failure, cfg.target.mcp, asked)):
             _not_started(failure, cfg.target.mcp)
+
+
+def _check_lock(cfg: Config) -> None:
+    """Stop before anything runs when the lock file cannot be read, or does not hold what the user wants to compare."""
+    from vetto.baseline import LockError, read_definitions
+
+    path, wanted = cfg.report.baseline, cfg.report.fail_on_change
+    try:
+        kept = read_definitions(path)[0] if path else None
+    except LockError as e:
+        _stop(str(e))
+    if wanted and not path:
+        _stop("There is no lock file to compare with. Write one with: vetto lock. Then add --baseline vetto.lock.json")
+    if wanted and kept is None:
+        _stop(f"{path} is from a version of vetto that kept no definitions. Write it again with: vetto lock")
 
 
 def _execute(cfg: Config, details: bool = False, last_words: str = "") -> int:
@@ -278,13 +296,7 @@ def _execute(cfg: Config, details: bool = False, last_words: str = "") -> int:
     from vetto.reporting.first_screen import first_screen, rows, verdict
     from vetto.reporting.terminal import print_report
 
-    if cfg.report.baseline:
-        from vetto.baseline import LockError, read_lock
-
-        try:
-            read_lock(cfg.report.baseline)
-        except LockError as e:
-            _stop(str(e))
+    _check_lock(cfg)
     run = _scan(cfg)
     paths = write_reports(run, cfg)
     assert cfg.target.mcp
@@ -304,9 +316,9 @@ def _execute(cfg: Config, details: bool = False, last_words: str = "") -> int:
     if "terminal" in cfg.report.formats and console.is_terminal:
         screen = [line for line, _ in first_screen(run, again, console.width)]
         if details or rows([*screen, *end, last_words], console.width) > console.height - 2:  # the prompt needs a row too
-            console.print(Text(verdict(run), style="bold"), soft_wrap=True)  # the one at the top has scrolled away
+            _out(verdict(run), "bold")  # the one at the top has scrolled away
     if run.surface is not None and run.surface.unsupported:
-        err.print(f"[red]Nothing was tested:[/] {escape(run.surface.unsupported)}")
+        err.print(f"[red]Nothing was tested:[/] {escape(printable(run.surface.unsupported))}")
         return EXIT_UNREACHABLE  # a green run would claim something about a server vetto could not talk to
     return exit_code(run, cfg.report.fail_on)
 
@@ -326,6 +338,8 @@ EnvOpt = Annotated[list[str] | None, typer.Option(
                         "A stdio server gets nothing else from your shell.")]
 BaselineOpt = Annotated[Path | None, typer.Option(
     "--baseline", help="vetto.lock.json from 'vetto lock': findings listed there do not fail the run")]
+ChangeOpt = Annotated[bool, typer.Option(
+    "--fail-on-change", help="A tool, resource or prompt that is not as it was in the lock file is a fail, not a note")]
 TechOpt = Annotated[str | None, typer.Option("--techniques", "-t", help=f"Comma list. Default: all ({','.join(ALL_TECHNIQUES)})")]
 
 
@@ -346,6 +360,7 @@ def scan(
         "--strict", help="Input the schema clearly forbids that was accepted is a fail, not a note")] = False,
     env: EnvOpt = None,
     baseline: BaselineOpt = None,
+    fail_on_change: ChangeOpt = False,
     server: ServerOpt = None,
     source: FromOpt = None,
     yes: YesOpt = False,
@@ -360,7 +375,7 @@ def scan(
     cfg = _resolve_config(target, config, source=source, server=server, yes=yes, env=env, header=header, techniques=techniques,
                           allow_side_effects=allow_side_effects, allow_destructive=allow_destructive, allow_tool=allow_tool,
                           timeout=timeout, seed=seed, output=output, formats=formats, fail_on=fail_on, strict=strict,
-                          baseline=baseline)
+                          baseline=baseline, fail_on_change=fail_on_change)
     if quick and full:
         _stop("--quick and --full exclude each other.")
     if quick or full:
@@ -431,21 +446,71 @@ def lock(
     header: HeaderOpt = None,
     allow_tool: AllowToolOpt = None,
 ) -> None:
-    """Scan, then save today's findings as the baseline. Later runs with --baseline fail only on new ones."""
+    """Scan, then save today's findings and definitions. Later runs with --baseline fail only on new findings."""
+    from vetto.analysis.definitions import counted
     from vetto.baseline import write_lock
 
     cfg = _resolve_config(target, config, source=source, server=server, yes=yes, env=env, header=header, allow_tool=allow_tool,
                           allow_side_effects=allow_side_effects, allow_destructive=allow_destructive)
     # a lock records everything found now, whatever the old baseline said and however long it takes
     cfg.report.baseline = cfg.runs.max_seconds = None
-    result = _scan(cfg)
+    result = _scan(cfg, lock=True)
     if result.surface is not None and result.surface.unsupported:
-        err.print(f"[red]Nothing was tested, so no baseline was written:[/] {escape(result.surface.unsupported)}")
+        err.print(f"[red]Nothing was tested, so no baseline was written:[/] {escape(printable(result.surface.unsupported))}")
         raise typer.Exit(EXIT_UNREACHABLE)
     n = write_lock(result, out)
     waived = len(result.suppressed_findings())
+    kept = counted(result.surface.definitions) if result.surface else "nothing"
     console.print(f"[green]Wrote {n} finding(s)[/] to {out}" + (f" ({waived} of them waived)" if waived else "")
-                  + f". Commit it, then run: vetto scan --baseline {out}")
+                  + f", and what the server says about itself now: {kept}. Commit it, then run: vetto scan --baseline {out}")
+
+
+@app.command()
+def diff(
+    target: Target = None,
+    config: ConfigOpt = None,
+    baseline: Annotated[Path | None, typer.Option("--baseline", help="The lock file to compare with (vetto.lock.json)")] = None,
+    fail_on_change: ChangeOpt = False,
+    env: EnvOpt = None,
+    server: ServerOpt = None,
+    source: FromOpt = None,
+    yes: YesOpt = False,
+    header: HeaderOpt = None,
+    timeout: Annotated[float | None, typer.Option(help="Timeout for each request in seconds")] = None,
+) -> None:
+    """Show what a server says about itself now and did not say when you ran vetto lock. Calls no tool."""
+    from vetto.analysis.definitions import counted
+    from vetto.core.scoring import exit_code
+
+    cfg = _resolve_config(target, config, source=source, server=server, yes=yes, env=env, header=header, timeout=timeout,
+                          baseline=baseline, fail_on_change=fail_on_change)
+    cfg.report.baseline = path = cfg.report.baseline or "vetto.lock.json"
+    _check_lock(cfg)
+    run = _scan(cfg, diff=True)
+    assert cfg.target.mcp and run.surface
+    if run.surface.unsupported:
+        err.print(f"[red]Nothing was compared:[/] {escape(printable(run.surface.unsupported))}")
+        raise typer.Exit(EXIT_UNREACHABLE)
+    changed = run.findings()
+    for i, f in enumerate(changed, 1):
+        _out(f"{i}. {f.actual}", "bold red" if fail_on_change else "yellow")
+    for r in run.results:
+        if not changed and r.skip_reason:
+            _stop(f"{path}: {r.skip_reason}. Write it again with: vetto lock")
+    for note in run.notes:
+        _out(f"note: {note}", "dim")
+    if waived := len(run.suppressed_findings()):
+        _out(f"{waived} more accepted by a waiver.", "dim")
+    if changed:
+        out = "" if path == "vetto.lock.json" else f" --out {shlex.quote(path)}"
+        _out(f"Read what is new. If you trust it, write the file again: vetto lock {cfg.target.mcp.cli()}{out}", "bold")
+    else:
+        _out(f"No definition changed since {path} was written. The server lists {counted(run.surface.definitions)}.", "green")
+    raise typer.Exit(exit_code(run, cfg.report.fail_on))
+
+
+def _out(text: str, style: str = "") -> None:
+    console.print(Text(printable(text), style=style), soft_wrap=True)
 
 
 def _one_server(target: str, env: list[str] | None, header: list[str] | None, server: str | None, yes: bool) -> MCPTargetConfig:
@@ -507,6 +572,9 @@ def call(
 def replay(
     target: OneServer,
     steps: Annotated[str, typer.Argument(help='JSON list of steps: [{"tool": ..., "arguments": {...}}, ...]')],
+    raw_steps: Annotated[bool, typer.Option("--raw", help="The steps are raw messages: an object is one message, a string goes out "
+                                            "as it is, a number waits that many seconds, null closes stdin")] = False,
+    no_handshake: Annotated[bool, typer.Option("--no-handshake", help="With --raw: send nothing before the first step")] = False,
     concurrent: Annotated[bool, typer.Option("--concurrent", help="Send all steps at the same time")] = False,
     offer_client_features: Annotated[bool, typer.Option(
         "--offer-client-features", help="Declare roots (an empty list) and elicitation (always declined)")] = False,
@@ -528,16 +596,20 @@ def replay(
         raw = json.loads(steps)
         if not isinstance(raw, list) or not raw:
             raise ValueError("steps must be a non-empty JSON list")
-        calls = [ToolCall.model_validate(s) for s in raw]
+        if raw_steps and not all(s is None or isinstance(s, (dict, str, int, float)) for s in raw):
+            raise ValueError("a raw step is an object, a string, a number or null")
+        calls = [] if raw_steps else [ToolCall.model_validate(s) for s in raw]
     except (ValueError, ValidationError) as e:
         _stop(f"Invalid steps: {e}")
     if "<harvested:" in steps:
         err.print("[yellow]Some arguments are masked as <harvested:...>. Put the real ids back first.[/]")
     mcp = _one_server(target, env, header, server, yes)
+    if raw_steps and mcp.transport != "stdio":
+        _stop("--raw needs a server that is started with a command. It cannot send raw messages over HTTP yet.")
     case = TestCase(technique="replay", title="replay", rationale="", target_kind=TargetKind.MCP_SERVER,
-                    calls=calls, meta={"concurrent": concurrent})
+                    calls=calls, meta={"wire": raw, "greet": not no_handshake, "grace": 3.0} if raw_steps else {"concurrent": concurrent})
 
-    async def go() -> list[dict[str, Any]]:
+    async def go() -> Any:
         t = MCPServerTarget(mcp, timeout=timeout)
         t.offer_client(offer_client_features)
         await t.start()
@@ -545,6 +617,8 @@ def replay(
             obs = await t.execute(case)
         finally:
             await t.stop()
+        if raw_steps:
+            return obs.exchange
         return [{"step": i + 1, "tool": st.call.tool, "arguments": st.call.arguments,
                  **st.record.model_dump(mode="json", exclude={"tool", "arguments"}),
                  "server_alive_after": st.server_alive_after}
@@ -554,7 +628,15 @@ def replay(
         out = asyncio.run(go())
     except TargetUnreachable as e:
         _not_started(e, mcp)
-    console.print_json(Redactor(secrets_in(mcp)).known(json.dumps(out, ensure_ascii=False, default=str)))
+    known = Redactor(secrets_in(mcp)).known
+    if raw_steps:
+        ends = f"The server process ended by itself ({out.ended}). {out.stderr}" if out.ended else \
+            "vetto had to end the server: it was still running 3 s after its stdin was closed." if out.closing is None else \
+            f"The server ended {out.closing:.1f} s after its stdin was closed."
+        for line in [*out.shown(20_000), *(f"No answer to the request {i!r}." for i in out.silent), ends]:
+            console.print(printable(known(line)), markup=False, highlight=False, soft_wrap=True)
+        return
+    console.print_json(known(json.dumps(out, ensure_ascii=False, default=str)))
     if any(not s["server_alive_after"] for s in out):
         console.print("[red]The server died during the sequence.[/]")
 

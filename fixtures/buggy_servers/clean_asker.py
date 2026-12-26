@@ -1,4 +1,5 @@
-"""A correct 2026-07-28 server whose tool needs the user. vetto cannot answer, so it must not judge. See BUGS.md."""
+"""A 2026-07-28 server whose tool needs the user. vetto cannot answer, so it must not judge the tool. Its one mistake: it
+asks without looking at what the client can do. See BUGS.md."""
 
 import os
 import sys

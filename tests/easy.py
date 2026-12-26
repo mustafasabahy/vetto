@@ -36,8 +36,17 @@ class Done:
     seconds: float = 0.0
 
 
+# vetto as "python -m vetto" runs it, but without the raw messages of tests/test_protocol.py, which cost seconds in every scan
+WITHOUT_RAW = """import runpy, vetto.core.runner as r
+async def nothing(*a): pass
+r.Runner._raw_messages = nothing
+runpy.run_module("vetto", run_name="__main__", alter_sys=True)"""
+
+
 class Computer:
     """A clean computer: an empty home, an empty project folder, and only the programs a test puts on PATH."""
+
+    raw = False
 
     def __init__(self, tmp: Path) -> None:
         self.home, self.folder, self.bin = tmp / "home", tmp / "project", tmp / "bin"
@@ -63,7 +72,7 @@ class Computer:
         return file
 
     def _argv(self, args: tuple[str, ...]) -> list[str]:
-        return [sys.executable, "-m", "vetto", *args]
+        return [sys.executable, *(["-m", "vetto"] if self.raw else ["-c", WITHOUT_RAW]), *args]
 
     def vetto(self, *args: str, **env: str) -> Done:
         """Without a terminal, as in CI."""

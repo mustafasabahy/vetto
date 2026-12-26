@@ -73,7 +73,11 @@ vetto never calls a model. Every verdict is a rule applied to what the server re
 
 <!-- demo GIF: record with `vhs demo/demo.tape` -->
 
-A finding that needs several steps gets one `vetto replay` line instead. It runs every step in a single session, so the server keeps its state, which separate `vetto call` lines would lose. Concurrent findings replay with `--concurrent`.
+A finding that needs several steps gets one `vetto replay` line instead. It runs every step in a single session, so the server keeps its state, which separate `vetto call` lines would lose. Concurrent findings replay with `--concurrent`, and raw messages with `--raw`:
+
+```bash
+vetto replay "python server.py" '[{"id": 1, "method": "vetto/unknown"}, "not json", {"id": 2, "method": "ping"}]' --raw
+```
 
 ## What it tests
 
@@ -84,19 +88,19 @@ MCP tools publish what these techniques need: a JSON Schema with `minimum`, `max
 | **Boundary Value Analysis** | min-1, min, min+1, max-1, max, max+1 of every numeric range, string length, array size and date |
 | **Equivalence Partitioning** | One value per valid and invalid class: each enum value, formats, empty, whitespace, RTL text, emoji |
 | **Negative & Robustness** | Wrong types, nulls, missing fields, unknown fields, 10,000-char input |
-| **Security** | Path traversal, command, template and SQL injection, SSRF, with harmless proof payloads |
+| **Security** | Path traversal, command, template and SQL injection, SSRF, with harmless proof payloads; a random value in the server's environment that must never come back; hidden text and orders for the model in descriptions |
 | **Hostile Files** | Tools that read files get XXE, billion laughs, zip slip, a zip bomb, empty, truncated and deeply nested files, built locally |
 | **Concurrency** | The same read-only call several times at once |
 | **Resources** | Every listed resource is read, every template filled in with usable, unusual and hostile values, and a uri that does not exist asked for |
 | **Prompts** | Every prompt with its arguments, without a required one, with unknown and wrongly typed ones, and with the harmless payloads |
 | **Completion** | Every prompt argument and template variable with an empty, a short and a very long prefix, when the server declares completions |
-| **Protocol** | Every list is followed to its last page; capabilities, tool names, schemas and content blocks are checked against the MCP version the server speaks (2025-06-18, 2025-11-25, 2026-07-28); a call to a tool that does not exist; stdout must carry only JSON-RPC |
+| **Protocol** | Every list is followed to its last page; capabilities, tool names, schemas and content blocks are checked against the MCP version the server speaks (2025-06-18, 2025-11-25, 2026-07-28); a call to a tool that does not exist; every raw message is checked against JSON-RPC and that version, stdout must carry nothing else, and a raw client sends what an SDK refuses to send: broken JSON, unknown versions and methods, a cancellation, a 3 MB message (stdio only) |
 
 Each technique has a page in [docs/techniques](https://github.com/mustafasabahy/vetto/blob/main/docs/techniques/) written the way a QA engineer would explain it.
 
 ### What it does not test yet
 
-vetto has no checks for subscriptions, change notifications, sampling, tasks or OAuth login. When a tool asks the user a question or asks for a folder, vetto only declines, so what the tool does with a real answer is not tested. Every report says so: it ends with a coverage table that has one row for each thing your server declares, marked TESTED, SKIPPED (with the flag or config line that changes it) or NOT SUPPORTED YET. The first screen shows it in a few lines, `vetto show` in full:
+vetto has no checks for change notifications, sampling, tasks or OAuth login, and it reads and sends raw messages only when it starts the server itself, not over HTTP. When a tool asks the user a question or asks for a folder, vetto only declines, so what the tool does with a real answer is not tested. Every report says so: it ends with a coverage table that has one row for each thing your server declares, marked TESTED, SKIPPED (with the flag or config line that changes it) or NOT SUPPORTED YET. The first screen shows it in a few lines, `vetto show` in full:
 
 ```
 Coverage: what this run tested and what it did not · MCP 2026-07-28
@@ -107,7 +111,9 @@ Coverage: what this run tested and what it did not · MCP 2026-07-28
  resource templates  TESTED             4   demo://resource/dynamic/text/{resourceId}, …
  prompts             TESTED             4   simple-prompt, args-prompt, completable-prompt, resource-prompt
  completion          TESTED             1   completion/complete
- features            NOT SUPPORTED YET  4   subscriptions, tasks, …
+ features            TESTED             7   raw messages, cancellation, logging, subscriptions, …
+ features            SKIPPED            2   progress, elicitation   no tool that was called sent progress, …
+ features            NOT SUPPORTED YET  4   sampling, tasks, …
 ```
 
 See [docs/coverage.md](https://github.com/mustafasabahy/vetto/blob/main/docs/coverage.md). That one is from the official `everything` server, shortened.
@@ -121,6 +127,7 @@ A test without a trustworthy oracle is noise, so every check is a rule about som
 - structured output broke the tool's own `outputSchema`;
 - the server broke a MUST of the MCP version it negotiated, and the finding quotes the sentence;
 - a payload ran: the product of two random numbers, `/etc/passwd` or `uid=` came back;
+- the random value that vetto put into the server's environment came back;
 - input the tool's own schema forbids was accepted (the JSON Schema itself, via `jsonschema` with format checking, decides what is valid).
 
 A tool that answers bad input with `isError: true` is doing its job, and that is a pass. Slowness on its own is never a finding, and tools whose name says they wait on purpose (`sleep`, `long_running_*`) are skipped.
@@ -174,6 +181,8 @@ waivers:
 
 A waiver that no longer matches anything is reported, so stale ones get cleaned up.
 
+**What changed since you looked.** The lock file also keeps a hash of everything the server says about itself. `vetto diff .mcp.json` calls no tool and shows which tools, resources and prompts are new, gone or described in another way. That is a note; with `--fail-on-change` it fails the job. See [what a server says about itself](https://github.com/mustafasabahy/vetto/blob/main/docs/techniques/definitions.md).
+
 Badge: the `badge` format writes a [shields.io endpoint](https://shields.io/badges/endpoint-badge) file that reads `contract: passing`, or how many fails there are.
 
 Exit codes: `0` passed, `1` a fail at or above `fail-on` (default `low`), `2` internal error, `3` config error, `4` the server did not start or answer (vetto prints one cause and one fix), or it speaks no protocol version vetto supports.
@@ -187,7 +196,8 @@ vetto is built to be pointed at real systems, so it is careful by default:
 - A package, or a command from a config file, is shown and confirmed before it runs. Without a terminal it needs `--yes`.
 - The configs in your home folder are read only when you name the app with `--from`.
 - Secrets in `env`, headers, arguments and URLs are kept out of every report, repro line and error message.
-- A stdio server gets only the environment variables from its config and those you pass with `--env`, not your whole shell.
+- A stdio server gets only the environment variables from its config and those you pass with `--env`, not your whole shell, and two random values from vetto to see whether they come back (`safety.env_canary: false` leaves them out).
+- Hidden and control characters in a server's texts are shown as codes such as `\u202e`, in the terminal and in every report.
 
 Found a security issue in someone else's server with vetto? Please read [responsible disclosure](https://github.com/mustafasabahy/vetto/blob/main/docs/responsible-disclosure.md) first.
 Found a security issue in vetto itself? See [SECURITY.md](https://github.com/mustafasabahy/vetto/blob/main/SECURITY.md).
@@ -196,7 +206,7 @@ Found a security issue in vetto itself? See [SECURITY.md](https://github.com/mus
 
 - **MCP Inspector** is the official interactive debugger: great for clicking through a server by hand. vetto is the automated, repeatable test suite you run in CI.
 - **Eval frameworks** (DeepEval, promptfoo) score model outputs against test cases you write. vetto generates the test cases from the contract and never asks a model for a verdict.
-- **MCP security scanners** mostly analyze tool descriptions for poisoning and risky configuration. vetto executes the tools and observes behavior. The two are complementary.
+- **MCP security scanners** mostly analyze tool descriptions for poisoning and risky configuration. vetto executes the tools and observes behavior. It also reads the descriptions, but only for hidden characters and known phrases, and only as notes. The two are complementary.
 
 ## The bug zoo
 

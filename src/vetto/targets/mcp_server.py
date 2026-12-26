@@ -12,6 +12,7 @@ from typing import Any
 from mcp_types import MISSING_REQUIRED_CLIENT_CAPABILITY
 
 from vetto.config import MCPTargetConfig
+from vetto.core.frames import Watch
 from vetto.core.models import (
     TOOL_CALL,
     Observation,
@@ -23,9 +24,10 @@ from vetto.core.models import (
     ToolCallRecord,
     ToolSpec,
 )
+from vetto.core.probes import raw_command
 from vetto.core.surface import LISTS, Page, items_of, raw_items, walk
 from vetto.core.toolspec import Seen, usable_schema
-from vetto.targets.base import Target
+from vetto.targets.base import CaseSkipped, Target
 from vetto.targets.mcp_conn import (
     Answer,
     MCPConnection,
@@ -33,6 +35,7 @@ from vetto.targets.mcp_conn import (
     raw_tool_to_spec,
     tool_to_spec,
 )
+from vetto.targets.wire import GRACE, Exchange, play
 
 _ID_RE = re.compile(r'(?i)"?\b(?:[a-z_]*id)\b"?\s*[:=]\s*"?([A-Za-z0-9_\-]+)"?')
 
@@ -71,6 +74,12 @@ class MCPServerTarget(Target):
         self._surface: Surface | None = None
         self._seen: dict[str, Seen] = {}
         self.needs_client: set[str] = set()
+        self._limit = min(timeout, 10.0)  # for each answer to the raw client
+        self._rehearsed: dict[str, Exchange] = {}
+
+    @property
+    def watch(self) -> Watch:
+        return self.conn.watch
 
     async def start(self) -> None:
         await self.conn.connect()
@@ -105,13 +114,14 @@ class MCPServerTarget(Target):
             assert hs is not None
             self._surface = Surface(protocol_version=hs.version, handshake=hs.method, supported_versions=hs.supported,
                                     server_name=hs.server_name, server_version=hs.server_version,
-                                    capabilities=hs.capabilities)
+                                    capabilities=hs.capabilities, instructions=hs.instructions)
         s = self._surface
         declared = s.declares(LISTS[method][1])
         if method in s.lists or (not declared and method != "tools/list"):
             return  # done, or nothing is promised and so there is nothing to ask for
         found, pages = await walk(self.conn.page, method, declared, s.protocol_version)
         s.lists[method] = found
+        s.raw[method] = [i for p in pages for i in raw_items(p, method)]
         if found.died:
             await self.conn.reconnect()
         if method == "resources/list":
@@ -165,7 +175,7 @@ class MCPServerTarget(Target):
         if rec.protocol_error or rec.timed_out:
             # after a timeout the server may still be busy with calls queued behind this one (a handler that
             # blocks its event loop for a while): give the health check as long as a call gets
-            alive = await self.conn.alive(grace=max(5.0, self.timeout) if rec.timed_out else 5.0)
+            alive = await self.conn.alive(self.timeout if rec.timed_out else 0)
             if not alive:
                 tail = self.conn.stderr_tail(15)
                 if tail:
@@ -192,6 +202,9 @@ class MCPServerTarget(Target):
         obs = Observation()
         t0 = time.perf_counter()
         captures: dict[str, Any] = {}
+        if "wire" in case.meta:
+            await self._raw(case, obs)
+            return obs
         if case.meta.get("concurrent"):
             await self._execute_concurrent(case, obs)
             obs.duration_ms = (time.perf_counter() - t0) * 1000
@@ -210,6 +223,35 @@ class MCPServerTarget(Target):
         obs.duration_ms = (time.perf_counter() - t0) * 1000
         obs.meta["captures"] = captures
         return obs
+
+    async def _raw(self, case: TestCase, obs: Observation) -> None:
+        """A script for the raw client. The connection of the scan is closed first: a server may not run twice at once."""
+        if why := case.meta.get("why_not"):
+            raise CaseSkipped(why)
+        ex = self._rehearsed.pop(case.id, None)
+        if ex is None:
+            script, greet = case.meta["wire"], case.meta.get("greet", True)
+            [ex] = await self._play([script], greet, case.meta.get("grace", GRACE))
+            # what a server answers to a broken message is no sample of how it speaks, but a secret in it is a secret
+            self.watch.add(ex.watch, script, greet, only_leaks=bool(case.meta.get("breaks")))
+        obs.exchange, obs.meta = ex, {"limit": self._limit, "messages": ex.shown()}
+
+    async def _play(self, scripts: list[list[Any]], greet: bool, grace: float) -> list[Exchange]:
+        await self.conn.close()
+        hs = self.conn.handshake
+        assert hs is not None
+        return await play(self.cfg, hs.version, scripts, greet=greet, limit=self._limit, capabilities=hs.capabilities, grace=grace)
+
+    async def rehearse(self, cases: list[TestCase]) -> list[TestCase]:
+        """One server process for all of them, which is much faster. ``execute`` takes the exchange of those that went well
+        from here, once, and gives every other case a process of its own."""
+        played = await self._play([c.meta["wire"] for c in cases], True, max(c.meta.get("grace", GRACE) for c in cases))
+        if not cases[0].meta["breaks"]:
+            self.watch.add(played[0].watch)
+        elif played[0].watch.leaks:  # which message was it? Each case alone tells
+            return []
+        self._rehearsed = {c.id: ex for c, ex in zip(cases, played, strict=False) if ex.hello and not (ex.ended or ex.silent)}
+        return [c for c in cases if c.id in self._rehearsed]
 
     async def _execute_concurrent(self, case: TestCase, obs: Observation) -> None:
         import anyio
@@ -232,6 +274,10 @@ class MCPServerTarget(Target):
         """One command that repeats the case. Sequences and concurrent calls need one session, so they use
         ``vetto replay``: separate ``vetto call`` lines would each start a fresh server and lose its state."""
         target = self.cfg.cli()
+        if show := case.meta.get("show"):
+            return str(show)
+        if "wire" in case.meta:
+            return raw_command(target, case.meta["wire"], case.meta.get("greet", True))
         if case.meta.get("inspect"):  # no call to repeat: list everything again
             return f"vetto scan {target} -t protocol"
         calls = case.calls or []

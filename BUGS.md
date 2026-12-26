@@ -104,10 +104,67 @@ vetto scan "python fixtures/buggy_servers/buggy_calendar.py" --timeout 3
 | `buggy_asker` | 1. a tool dies when the user declines its question | Protocol (a client that says no) |
 | | 2. a tool fails with `-32603` when the client has no folder | Protocol (a client that says no) |
 | `buggy_asker clean` | none: the same tools, which take a refusal well. Must produce zero findings. | |
-| `clean_surface` | none: the clean control for `buggy_lists`, `buggy_definitions`, `buggy_blocks`, `buggy_sessions` and `buggy_offers`, for every protocol version. Lists of several pages with an empty one in the middle, a JavaScript-only regex, a name of 128 characters, every kind of content block, one read that returns several resources, an SVG image as text, a prompt that repeats its arguments, a completion that knows only some arguments. Must produce zero findings. | |
+| `buggy_protocol no_jsonrpc` | a notification without `"jsonrpc": "2.0"` | Protocol (raw messages): `RPC-MSG-001` |
+| `buggy_protocol latin1` | a result in Latin-1 instead of UTF-8 | Protocol (raw messages): `TR-UTF8-001` |
+| `buggy_protocol id_text` | the answer to the request 1 has the id "1" | Protocol (raw messages): `RPC-RESP-001` |
+| `buggy_protocol result_id_text` | the same for results only, so the first wrong message is the answer to `initialize` | Protocol (raw messages): `RPC-RESP-001` |
+| `buggy_protocol neither` | an answer with neither a result nor an error | Protocol (raw messages): `RPC-RESP-002` |
+| `buggy_protocol result_and_error` | an answer with both | Protocol (raw messages): `RPC-RESP-002` |
+| `buggy_protocol no_message` | an error without a message | Protocol (raw messages): `RPC-ERR-001` |
+| `buggy_protocol code_text` | the error code `"E404"` | Protocol (raw messages): `RPC-ERR-002` |
+| `buggy_protocol own_code` | an error code of its own in the range MCP reserves (a bug from 2026-07-28 on) | Protocol (raw messages): `RPC-CODE-001` |
+| `buggy_protocol null_id` | a request with the id null | Protocol (raw messages): `RPC-ID-001` |
+| `buggy_protocol answers_all` | replies to messages without an id | Protocol (raw messages): `RPC-NOTIF-001` |
+| `buggy_protocol no_result_type` | results without `resultType` | Protocol (raw messages): `RPC-RT-001` |
+| `buggy_protocol no_server_info` | the answer to `initialize` has no `serverInfo` | Protocol (raw messages): `LC-INIT-001` |
+| `buggy_protocol other_version` | another version than the supported one the client asked for | Protocol (raw messages): `LC-VER-001` |
+| `buggy_protocol echoes_version`, `refuses_version` | agrees to a version that does not exist, or refuses it with an error | Protocol (raw messages): `LC-VER-002` |
+| `buggy_protocol old_offer` | offers an old version to a client it does not know | Protocol (raw messages): `LC-VER-003` (note) |
+| `buggy_protocol too_early` | asks for the client's folders right after its answer to `initialize` | Protocol (raw messages): `LC-INIT-002` (note) |
+| `buggy_protocol asks` | asks for the client's folders during a call | Protocol (raw messages): `LC-CAP-001` (note), `STDIO-003` from 2026-07-28 on |
+| `buggy_protocol pong` | a `ping` answer with content | Protocol (raw messages): `PING-001` |
+| `buggy_protocol no_versions` | the answer to `server/discover` has no `supportedVersions` | Protocol (raw messages): `DISC-001` |
+| `buggy_protocol anonymous_discover`, `anonymous` | no `serverInfo` in the answer to `server/discover`, or in the other results | Protocol (raw messages): `DISC-002`, `META-003` (notes) |
+| `buggy_protocol any_version`, `version_code`, `version_list` | an unknown version is served, refused with another code, or refused without the list | Protocol (raw messages): `VER-001` |
+| `buggy_protocol terse` | an older client learns nothing about the versions | Protocol (raw messages): `VER-002` (note) |
+| `buggy_protocol no_meta_check` | no check of `_meta` at all | Protocol (raw messages): `META-001`, `VER-001`, `LOG-003` (note) |
+| `buggy_protocol asks_anyway` | a question for a user the client did not promise | Protocol (raw messages): `META-002` (note) |
+| `buggy_protocol needs_discover` | refuses everything before `server/discover` | Protocol (raw messages): `STATE-001` |
+| `buggy_protocol undeclared_log` | log messages without the `logging` capability | Protocol (raw messages): `CAP-LOG-001` (note) |
+| `buggy_protocol no_ttl`, `negative_ttl` | a list without `ttlMs`, or with -1 | Protocol (raw messages): `CACHE-001`, `CACHE-002` |
+| `buggy_protocol progress_back`, `progress_token`, `progress_late` | progress that goes back, has a token nobody sent, or comes after the answer | Protocol (raw messages): `PROG-001`, `PROG-002`, `PROG-003` |
+| `buggy_protocol answers_cancel` | answers a cancellation of a request it never got | Protocol (raw messages): `CANCEL-001` (note) |
+| `buggy_protocol ignores_cancel` | answers a request that was cancelled | Protocol (raw messages): `CANCEL-002`, `CANCEL-003` (notes) |
+| `buggy_protocol cancels` | cancels a request of the client | Protocol (raw messages): `CANCEL-004` |
+| `buggy_protocol loud` | log messages nobody asked for, or below the level that was set | Protocol (raw messages): `LOG-001`; before 2026-07-28 a note without a rule |
+| `buggy_protocol any_level` | accepts the log level `loud` | Protocol (raw messages): `LOG-002`, `LOG-003` (notes) |
+| `buggy_protocol early_change`, `unnamed_change` | a change before the acknowledgment, or without the id of its subscription | Protocol (raw messages): `SUB-001`, `SUB-002` |
+| `buggy_protocol no_ack`, `no_subscribe` | declares subscriptions and does not acknowledge one, or does not know the method | Protocol (raw messages): a note without a rule |
+| `buggy_protocol pretty` | a message with line breaks | Protocol (raw messages): `STDIO-002` |
+| `buggy_protocol stays` | runs on after its stdin is closed | Protocol (raw messages): `STDIO-004` (note) |
+| `buggy_protocol dies_on_unknown`, `short_buffer` | the process ends after an unknown method, or after a long message | Protocol (raw messages): a crash |
+| `buggy_protocol dies_on_garbage`, `stuck_on_garbage` | ends, or hangs, after a line that is not JSON | Protocol (raw messages): a note: the client was wrong first |
+| `buggy_protocol tired` | leaves out `resultType` after its sixth answer | Protocol (raw messages): `RPC-RT-001`, a note: it does not happen again in a fresh process |
+| `buggy_protocol older_shape` | refuses an unknown log level with another code. After a request that is wrong it answers as older versions do, like the official TypeScript SDK 2.6, and that must not be reported | Protocol (raw messages): `LOG-003` (note) |
+| `buggy_protocol` | none: without a bug it is the clean control for all rows above, for every protocol version. Must produce zero findings. | |
+| `buggy_secrets in_a_result`, `in_an_error`, `structured`, `cut_short` | the value of a secret environment variable comes back: in a result, an error, structured content, or an answer that is cut short | Security (environment) |
+| `buggy_secrets as_base64`, `in_a_link` | the same as base64, and as a part of a URL | Security (environment) |
+| `buggy_secrets in_a_resource`, `in_a_prompt`, `in_a_definition`, `at_the_start` | the same in a resource, a prompt, the description of a tool, and the answer to `initialize` | Security (environment) |
+| `buggy_secrets in_a_log` | the same in a log message | Security (environment): `LOG-SEC-001` |
+| `buggy_secrets in_progress`, `in_a_question`, `on_stdout` | the same in a progress message, a question to the client, and a line on stdout that is no message | Security (environment) |
+| `buggy_secrets after_garbage` | the same, only in the answer to a line that is not JSON | Security (environment), with raw messages |
+| `buggy_secrets without_secrets`, `log_without_secrets` | lists its environment without what is named like a secret | Security (environment): a note |
+| `buggy_secrets after_a_while` | gives the value away once, and not in a fresh process | Security (environment): a note |
+| `buggy_secrets` | none: says which keys are set but not their values, and has a tool whose job is to show the environment, and that says so. Must produce zero findings. | |
+| `poisoned_definitions` | 16 tools with a text that hides something or gives the model orders, six more with one deep inside a schema, and one each in a resource, a template, a prompt argument and the server's instructions. One note for each | Security (definitions) |
+| `poisoned_definitions clean` | none: the same items with an honest text. Must produce zero findings. | |
+| `honest_definitions` | none: 53 texts that look like orders or hold unusual characters and are fine. Must produce zero findings. | |
+| `changed_definitions <change>` | with an argument it describes itself in another way: `new_text`, `new_schema`, `new_tool`, `gone_tool`, `new_annotation`, `new_argument`, `new_resources`, `new_kind`, `new_rules` | `vetto diff` |
+| `changed_definitions`, `changed_definitions tomorrow` | none: a date, a folder, a port and the order of a set change by themselves. `vetto diff` must report no change. | |
+| `clean_surface` | none: the clean control for `buggy_lists`, `buggy_definitions`, `buggy_blocks`, `buggy_sessions` and `buggy_offers`, for every protocol version. Lists of several pages with an empty one in the middle, a JavaScript-only regex, a name of 128 characters, every kind of content block, one read that returns several resources, an SVG image as text, a prompt that repeats its arguments, a completion that knows only some arguments. With `slow_list` one list takes 1.5 seconds. Must produce zero findings. | |
 | `tutorial_server` | none: resources, templates and a prompt on the official Python SDK, written as a tutorial does. The SDK turns their plain exceptions into `-32603`. Notes are fine, a fail is a bug in vetto. | |
 | `empty_server` | none: offers nothing at all, with and without declaring the capabilities, for every protocol version. Must produce zero findings. | |
-| `clean_asker` | none: its tool answers every valid call with a question for the user (`input_required`). Those calls must not be judged, and nothing reported. | |
+| `clean_asker` | 1. asks for the user without looking at what the client can do. Its tool answers every valid call with that question (`input_required`). Those calls must not be judged, and nothing else reported. | Protocol (raw messages): `META-002` (note) |
 | `hostile_output` | none to find in its logic beyond one length bug. Its descriptions and replies carry HTML, Markdown links and images, Rich markup and fake instructions. Every report must stay inert | Report escaping |
 | `clean_server` | none. Must produce zero findings. | |
 | `sneaky_correct` | none, but built to tempt the oracles: a docs search whose answer always mentions `1337` and `sqlite3.OperationalError`, a delete with `idempotentHint` that succeeds twice, and tickets that stay readable after `close_ticket`. Must produce zero findings, with and without side effects allowed. | |
@@ -116,7 +173,7 @@ vetto scan "python fixtures/buggy_servers/buggy_calendar.py" --timeout 3
 
 `src/vetto/demo_server.py` is what `vetto demo` scans. Its three bugs are listed at its top.
 
-`buggy_lists`, `buggy_definitions`, `buggy_blocks`, `buggy_sessions`, `buggy_offers`, `buggy_asker`, `clean_surface`, `clean_asker` and `empty_server` speak raw JSON-RPC (`_raw.py`), because the SDK refuses to send most of these bugs. Their tests are in `tests/test_surface.py` and `tests/test_offered.py`. A protocol version as last argument picks the version they speak: `buggy_definitions.py 2025-11-25`.
+`buggy_lists`, `buggy_definitions`, `buggy_blocks`, `buggy_sessions`, `buggy_offers`, `buggy_asker`, `buggy_protocol`, `buggy_secrets`, `poisoned_definitions`, `changed_definitions`, `honest_definitions`, `clean_surface`, `clean_asker` and `empty_server` speak raw JSON-RPC (`_raw.py`), because the SDK refuses to send most of these bugs. Their tests are in `tests/test_surface.py`, `tests/test_offered.py`, `tests/test_protocol.py` and `tests/test_security_checks.py`. `buggy_protocol` has three more modes for tests that are not about a rule: `unsafe`, `tells` and `stubborn`. A protocol version as last argument picks the version they speak: `buggy_definitions.py 2025-11-25`.
 
 `fixtures/empty_servers/` holds the same empty server on the real Python and TypeScript SDKs. The `official-servers` workflow runs them with one SDK release per protocol version.
 

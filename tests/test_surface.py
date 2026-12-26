@@ -15,7 +15,7 @@ from tests.conftest import run as run_cfg
 from tests.conftest import scan_server, server_cmd, server_config
 from vetto.cli import app
 from vetto.config import config_for_command
-from vetto.core.coverage import DECIDED, FEATURES, SKIPPED, TESTED, UNSUPPORTED
+from vetto.core.coverage import CHANGES, DECIDED, FEATURES, PROTOCOL, SECURITY, SKIPPED, TESTED, UNSUPPORTED
 from vetto.core.models import CaseResult, Evidence, RunResult, Surface, Verdict
 from vetto.core.surface import MAX_STALE_PAGES, ListFailure, Page, walk
 from vetto.core.toolspec import mirror_problem
@@ -81,6 +81,11 @@ def test_clean_controls_have_no_findings(server: str, version: str) -> None:
     assert run.surface.handshake == ("server/discover" if version == "2026-07-28" else "initialize")
 
 
+def test_a_list_gets_more_time_than_a_call() -> None:
+    run = run_cfg(server_config("clean_surface slow_list", timeout_seconds=1))
+    assert run.findings() == [] and not [r for r in run.coverage if r.kind == "list" and r.status != TESTED]
+
+
 def test_a_tool_that_asks_the_user_is_not_judged() -> None:
     run = scan_server("clean_asker")
     assert run.findings() == [], [f"{f.case.title}: {f.actual}" for f in run.findings()]
@@ -138,6 +143,10 @@ def test_tested_means_a_call_was_made_and_judged(server: str) -> None:
         elif row.name in ("roots", "elicitation"):
             assert run.surface and (row.name in run.surface.asked_client) == (row.status == TESTED), row
             assert row.status in (TESTED, SKIPPED), row
+        elif row.name in PROTOCOL:  # tests/test_protocol.py
+            assert row.status == SKIPPED or row.name == "subscriptions", row
+        elif row.name in SECURITY:  # tests/test_security_checks.py
+            assert row.status == (SKIPPED if row.name == CHANGES else TESTED), row
         else:
             assert row.status == UNSUPPORTED, row
 

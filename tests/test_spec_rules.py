@@ -27,9 +27,10 @@ def test_rule_matches_the_catalog(rule_id: str) -> None:
     rule = RULES[rule_id]
     _, level, versions, quote, source, _, outcome, phase = catalog()[rule_id]
     assert (level, versions) == (rule.keyword, ", ".join(rule.versions))
-    assert quote.strip("“”").replace("`", "") == rule.quote.replace("`", "")
+    older = f"<br>2025-06-18: “{rule.old}”" if rule.old else ""
+    assert quote.replace("`", "") == f"“{rule.quote}”{older}".replace("`", "")
     assert all(f"]({rule.url(v)})" in source for v in rule.versions), source
-    assert phase[:2] in ("1a", "1b")
+    assert phase[:2] in ("1a", "1b", "2a", "2b")
     assert outcome == ("FAIL candidate" if rule.level == Evidence.FAIL else "NOTE")
 
 

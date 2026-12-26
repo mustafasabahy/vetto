@@ -18,7 +18,8 @@ jobs:
       - run: uv python install ${{ matrix.python }}
       - run: uv sync --python ${{ matrix.python }}
       - run: uv run ruff check .
-      - run: uv run pytest -q --cov --cov-report=term
+      # most of the time is waiting for servers that hang on purpose
+      - run: uv run pytest -q -n 4 --cov --cov-report=term
 
   typecheck:
     # Non-blocking for now: a type error shows up as a failed job but does not fail the workflow.

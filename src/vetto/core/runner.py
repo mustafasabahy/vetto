@@ -13,8 +13,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 from vetto import __version__
+from vetto.analysis import definitions, environment, poisoning, usability
 from vetto.config import Config, Redactor
-from vetto.core import coverage
+from vetto.core import canary, coverage
 from vetto.core.conformance import (
     declined_cases,
     definition_cases,
@@ -26,6 +27,7 @@ from vetto.core.conformance import (
     stability_checks,
 )
 from vetto.core.evidence import case_level, level_of, stamp
+from vetto.core.frames import as_message
 from vetto.core.models import (
     TOOL_CALL,
     CaseResult,
@@ -43,9 +45,10 @@ from vetto.core.models import (
     Verdict,
 )
 from vetto.core.oracle import OracleContext, get_oracle
+from vetto.core.probes import MESSAGES, message_result, wire_cases
 from vetto.core.scoring import score_run
 from vetto.core.technique import GenerationContext, all_techniques
-from vetto.rules import applies
+from vetto.rules import RULES, applies, cite
 from vetto.safety import is_allowed
 from vetto.targets.base import CaseSkipped, Target
 
@@ -74,6 +77,16 @@ def by_value(cases: list[TestCase]) -> list[TestCase]:
 def _cut(case: TestCase, cfg: Config, why: str = "it was not reached") -> CaseResult:
     return CaseResult(case=case, verdict=Verdict.SKIPPED, severity=case.severity,
                       skip_reason=f"{coverage.TIME_LIMIT}{why} after {cfg.runs.max_seconds:g} s. --full runs everything")
+
+
+def one_message(noise: list[str]) -> int:
+    """How many of the lines on stdout make up one JSON-RPC message, when a server prints it with line breaks. 0: none do."""
+    for i, line in enumerate(noise):
+        if line.startswith("{"):
+            for n in range(2, len(noise) - i + 1):
+                if as_message(" ".join(noise[i:i + n]).encode()):
+                    return n
+    return 0
 
 
 def build_target(cfg: Config) -> Target:
@@ -173,6 +186,8 @@ class Runner:
         self.say: Callable[[str], None] = lambda text: None  # one line for the user before the checks start
         self._deadline: float | None = None
         self._took: list[float] = []  # seconds each baseline call took
+        self.locks = False  # the run is for `vetto lock`: it keeps what the server lists
+        self._slow: tuple[str, dict[str, Any], float] | None = None  # the read-only tool that took longest, for a cancellation
 
     def _left(self, share: float = 1.0) -> float | None:
         """Seconds left of runs.max_seconds, or of a share of it. None: no limit."""
@@ -196,9 +211,12 @@ class Runner:
         self.say(f"{len(cases)} checks, about " + (f"{seconds / 60:.0f} min" if seconds > 90 else f"{max(5, round(seconds, -1)):.0f} s")
                  + (" (the time limit; --full runs everything)" if limited else ", longer if a tool hangs"))
 
-    async def run(self, cases: list[TestCase] | None = None) -> RunResult:
-        cfg = self.cfg
-        launch_notes: list[str] = []
+    def _prepared(self, plant: bool = True) -> tuple[Target, RunResult]:
+        cfg, launch_notes = self.cfg, list[str]()
+        if plant and cfg.target.mcp is not None and "security" in cfg.techniques and canary.why_not(cfg) == ("", ""):
+            cfg.target.mcp._canary = canary.plant()
+            for value in cfg.target.mcp._canary.values():
+                self.redactor.add_literal(value, "<vetto:canary>")
         if cfg.target.mcp is not None and cfg.target.mcp.transport == "stdio" and cfg.target.mcp.command:
             from vetto.targets.mcp_conn import resolve_interpreter
 
@@ -206,13 +224,16 @@ class Runner:
             launch_notes += [why] if why else []
         target = build_target(cfg)
         target.offer_client(cfg.runs.offer_client_features)
-        from vetto.schema.analysis import set_examples
-        from vetto.targets.mcp_conn import MCPConnection, UnsupportedProtocol
+        return target, RunResult(vetto_version=__version__, target=self.redactor.tree(target.describe()),
+                                 target_kind=cfg.target.kind, seed=cfg.runs.seed, notes=launch_notes)
 
-        MCPConnection.reset_stdout_noise()
+    async def run(self, cases: list[TestCase] | None = None) -> RunResult:
+        cfg = self.cfg
+        from vetto.schema.analysis import set_examples
+        from vetto.targets.mcp_conn import UnsupportedProtocol
+
         set_examples({})  # an earlier scan in this process may have left its own
-        run = RunResult(vetto_version=__version__, target=self.redactor.tree(target.describe()),
-                        target_kind=cfg.target.kind, seed=cfg.runs.seed, notes=launch_notes)
+        target, run = self._prepared(cases is None)
         try:
             self.progress("connecting", 0, 0)
             await target.start()
@@ -242,19 +263,18 @@ class Runner:
             self._announce(cases)
             silent: Counter[str] = Counter()  # requests in a row that got no answer, by method
             todo, total = by_value(cases) if self._deadline else list(cases), len(cases)
+            raw = planned and "protocol" in cfg.techniques and cfg.target.mcp is not None and cfg.target.mcp.transport == "stdio"
+            untouched = {c.calls[0].tool for c in todo if c.calls}
             while todo:
                 case = todo.pop(0)
-                if self._left() == 0:
+                if self._left(0.8 if raw and not untouched else 1.0) == 0:  # every tool was tried: the raw messages get their share
                     run.results += [_cut(c, cfg) for c in (case, *todo)]
                     break
                 self.progress(case.title, total - len(todo), total)
                 method = case.calls[0].method if case.calls else TOOL_CALL
+                untouched -= {c.tool for c in case.calls or []}
                 if method == TOOL_CALL or silent[method] < MAX_SILENT:
-                    try:
-                        async with asyncio.timeout(self._left()):
-                            res = await self.run_case(target, case)
-                    except TimeoutError:  # not judged: an answer that was cut off proves nothing
-                        res = _cut(case, cfg, "it was still running")
+                    res = await self._in_time(target, case)
                     late = any(st.record.timed_out for x in res.runs for st in x.observation.steps)
                     silent[method] = silent[method] + 1 if late else 0
                     if late and self._deadline:  # each case of a tool that hangs costs a minute: the others go first
@@ -272,7 +292,15 @@ class Runner:
                 except TimeoutError:
                     run.results.append(_cut(TestCase(technique="protocol", title="lists on a second connection", rationale="",
                                                      target_kind=cfg.target.kind), cfg))
-            run.results.append(self._stdout_check(target))
+                if raw:
+                    await self._raw_messages(target, surface, run)
+            if planned and surface is not None:
+                run.usability, run.list_size = usability.tips(surface), usability.size(surface)
+                if "security" in cfg.techniques:
+                    run.results += poisoning.scan(surface, cfg.target.mcp.cli() if cfg.target.mcp else "")
+                    await self._environment(target, surface, run)
+                await self._definitions(target, surface, run)
+            run.results.append(self._stdout_check(target, run))
             if surface is not None:
                 surface.asked_client = target.asked_client()
                 run.coverage = coverage.build(run, surface, cfg)
@@ -288,6 +316,117 @@ class Runner:
         apply(run, cfg.waivers, read_lock(cfg.report.baseline) if cfg.report.baseline else None)
         score_run(run)
         return self._redact(run)
+
+    async def _in_time(self, target: Target, case: TestCase) -> CaseResult:
+        try:
+            async with asyncio.timeout(self._left()):
+                return await self.run_case(target, case)
+        except TimeoutError:  # not judged: an answer that was cut off proves nothing
+            return _cut(case, self.cfg, "it was still running")
+
+    async def _raw_messages(self, target: Target, surface: Surface, run: RunResult) -> None:
+        """Messages the SDK cannot send, each in a server process of its own, and then the rules that every message of the
+        scan had to follow."""
+        watch, cli = target.watch, self.cfg.target.mcp.cli() if self.cfg.target.mcp else ""
+        assert watch is not None
+        safe = {t.name for t in run.tools if t.risk == Risk.SAFE}
+        logs = (watch.logged or {}).get("params", {})
+        done: dict[str, CaseResult] = {}
+        cases = wire_cases(surface, self._slow, {k: logs.get(k) or {} for k in ("name", "arguments")} if logs.get("name") in safe else None)
+        for breaks in (False, True):  # messages that follow the protocol, then the others: most servers take each lot well
+            lot = [c for c in cases if c.meta["wire"] and c.meta.get("greet", True) and c.meta["breaks"] == breaks]
+            self.progress("raw messages", 0, len(cases))
+            with contextlib.suppress(Exception):
+                async with asyncio.timeout(self._left(0.95)):
+                    for case in await target.rehearse(lot):
+                        if (res := await self.run_case(target, case)).verdict == Verdict.PASS:
+                            done[case.id] = res
+        for i, case in enumerate(cases):  # what did not go well there gets a server process of its own
+            self.progress(case.title, i + 1, len(cases))
+            run.results.append(done.get(case.id) or (
+                _cut(case, self.cfg) if self._left(0.95) == 0 else await self._in_time(target, case)))
+        for rule in MESSAGES:
+            entry, broken = message_result(rule, watch, surface, run.tools, cli), rule in watch.broken
+            if isinstance(entry, TestCase):
+                entry, doubt = await self._again(target, entry)
+                if broken and doubt:
+                    entry = message_result(rule, watch, surface, run.tools, cli, doubt)
+            if isinstance(entry, CaseResult):
+                run.results.append(entry)
+
+    async def _again(self, target: Target, case: TestCase) -> tuple[CaseResult, str]:
+        """A case that should show again what was seen once. The text says why it did not: what was seen must not get lost."""
+        self.progress(case.title, 0, 0)
+        res = await self._in_time(target, case)
+        return res, "" if res.verdict == Verdict.FAIL else "the time limit ended before vetto could repeat it" \
+            if res.verdict == Verdict.SKIPPED else "it did not happen again in a fresh server process"
+
+    async def _definitions(self, target: Target, surface: Surface, run: RunResult) -> None:
+        """What the server lists, for the lock file or compared with it. What is not as it was is listed again by a fresh
+        server process: a field that differs there too changes by itself."""
+        from vetto.baseline import read_definitions
+
+        old, version = read_definitions(self.cfg.report.baseline) if self.cfg.report.baseline else (None, "")
+        if old is None and not self.locks:
+            if self.cfg.report.baseline:
+                case = TestCase(technique="security", title=definitions.TITLE, rationale=definitions.WHY, target_kind=self.cfg.target.kind,
+                                meta={"feature": coverage.CHANGES, "unlock": "vetto lock writes it again"})
+                run.results.append(CaseResult(case=case, verdict=Verdict.SKIPPED, skip_reason="the lock file is from a version of vetto "
+                                              "that kept no definitions", severity=case.severity))
+            return
+        new = definitions.hashes(surface, self.cfg)
+        if old is None or definitions.compare(old, new):
+            self.progress("listing again in a fresh process", 0, 0)
+            with contextlib.suppress(Exception):  # it does not start again: the first list stands
+                await target.fresh()
+                if (again := await target.surface()) is not None:
+                    new = definitions.both(new, definitions.hashes(again, self.cfg))
+        surface.definitions = new
+        if old is not None:
+            changes = definitions.compare(old, new)
+            run.notes += [f"The list of {kind}s did not come to its end, so vetto did not compare it." for kind in old if kind not in new]
+            run.results += definitions.results(changes, new, surface, self.cfg)
+            if changes and version != surface.protocol_version:
+                run.notes.append(f"The lock file was written with MCP {version}, and this run used {surface.protocol_version}. "
+                                 "A server may describe the same tool in another way in each version.")
+
+    async def diff(self) -> RunResult:
+        """Only what the server says about itself, compared with the lock file. No tool is called."""
+        from vetto.baseline import apply
+        from vetto.targets.mcp_conn import UnsupportedProtocol
+
+        target, run = self._prepared()
+        try:
+            self.progress("connecting", 0, 0)
+            await target.start()
+            run.tools, run.surface = await target.tools(), await target.surface()
+            if run.surface is not None:
+                await self._definitions(target, run.surface, run)
+        except UnsupportedProtocol as e:
+            run.surface = Surface(supported_versions=e.versions, unsupported=str(e))
+        finally:
+            await target.stop()
+        ids = {r.fingerprint for r in run.results}  # the others are for findings of a scan
+        apply(run, [w for w in self.cfg.waivers if w.id in ids], None)
+        score_run(run)
+        return self._redact(run)
+
+    async def _environment(self, target: Target, surface: Surface, run: RunResult) -> None:
+        """Did a value from the server's environment come back in anything the server sent during this scan?"""
+        reason, unlock = canary.why_not(self.cfg)
+        if reason or target.watch is None:
+            case = TestCase(technique="security", title=environment.TITLE, rationale=environment.WHY, target_kind=self.cfg.target.kind,
+                            meta={"feature": canary.FEATURE, "unlock": unlock})
+            run.results.append(CaseResult(case=case, verdict=Verdict.SKIPPED, skip_reason=reason, severity=case.severity))
+            return
+        for entry in environment.checks(target.watch, surface, self.cfg, {}):
+            if isinstance(entry, TestCase):
+                case = entry
+                entry, doubt = await self._again(target, case)
+                if doubt:
+                    entry = next(r for r in environment.checks(target.watch, surface, self.cfg, {case.title: doubt})
+                                 if isinstance(r, CaseResult) and r.case.title == case.title)
+            run.results.append(entry)
 
     async def _declined(self, target: Target, run: RunResult) -> None:
         """A tool that asked for a folder or for the user gets one valid call from a client that declares both and
@@ -321,10 +460,8 @@ class Runner:
             pass
         return out
 
-    def _stdout_check(self, target: Target) -> CaseResult:
-        from vetto.targets.mcp_conn import MCPConnection
-
-        noise = MCPConnection.stdout_noise()
+    def _stdout_check(self, target: Target, run: RunResult) -> CaseResult:
+        noise = target.watch.noise if target.watch else []
         case = TestCase(technique="protocol", title="stdout carries only JSON-RPC messages",
                         rationale="On the stdio transport, stdout belongs to the protocol. Logs must go to stderr, "
                                   "or stricter clients can fail to parse messages.",
@@ -335,10 +472,13 @@ class Runner:
         res = CaseResult(case=case, verdict=Verdict.FAIL if noise else Verdict.PASS, severity=case.severity,
                          passes=0 if noise else 1, total=1, expected="Only JSON-RPC messages on stdout.")
         if noise:
-            res.actual = f"The server printed {len(noise)}+ non-protocol line(s) on stdout, e.g. {noise[0]!r}."
+            broken, version = one_message(noise), run.surface.protocol_version if run.surface else ""
+            rule = "STDIO-002" if broken else "STDIO-001"
+            res.actual = f"The server spreads a message over {broken} lines. {cite(rule, version)}" if broken else \
+                f"The server printed {min(len(noise), 5)}+ non-protocol line(s) on stdout, e.g. {noise[0][:120]!r}."
             res.runs = [CaseRun(passed=False, observation=Observation(), oracle_results=[
-                OracleResult(oracle="stdout_clean", passed=False, reason=res.actual, severity=Severity.MEDIUM,
-                    level=Evidence.FAIL)])]
+                OracleResult(oracle="stdout_clean", passed=False, reason=res.actual, severity=Severity.MEDIUM, level=Evidence.FAIL,
+                             evidence={"rule": rule, "spec": RULES[rule].url(version)} if applies(rule, version) else {})])]
             res.evidence = Evidence.FAIL
         return res
 
@@ -364,6 +504,8 @@ class Runner:
             self._took += [] if rec.timed_out else [rec.latency_ms / 1000]
             accepted = not (rec.is_error or rec.protocol_error or rec.timed_out)
             out[t.name] = (accepted, (rec.result_text or "")[:160])
+            if accepted and t.risk == Risk.SAFE and rec.latency_ms / 1000 > (self._slow[2] if self._slow else 0):
+                self._slow = (t.name, tp.base_args, rec.latency_ms / 1000)
             if not accepted and not rec.protocol_error:
                 run.notes.append(
                     f"Baseline input for '{t.name}' was rejected ({(rec.result_text or '')[:100]!r}). "
@@ -427,11 +569,13 @@ class Runner:
 
         A crash left behind by an earlier case, or state that earlier cases built up, can make a call fail
         that is fine on its own. Only what a clean server does again counts as a fail."""
-        if self._confirmations >= self.cfg.runs.max_confirmations:
+        raw = "wire" in case.meta  # those are few, and the raw client starts a process for each
+        if not raw and self._confirmations >= self.cfg.runs.max_confirmations:
             return
-        self._confirmations += 1
+        self._confirmations += not raw
         try:
-            await target.fresh()
+            if not raw:
+                await target.fresh()
             before = self.octx.extra.get("surface")
             if case.meta.get("inspect"):  # judged from the surface: list everything again
                 self.octx.extra["surface"] = await target.surface()
@@ -448,8 +592,10 @@ class Runner:
         if again:
             return
         first = next((o for r in res.runs[:-1] for o in r.oracle_results if o.passed is False), None)
-        if first is not None and first.oracle == "no_crash":
-            # a dead or hung process is a fact even when it needs the calls before it: it stays a fail
+        slow = any(st.record.timed_out for r in res.runs[:-1] for st in r.observation.steps)
+        if first is not None and first.oracle == "no_crash" and not slow:
+            # a dead process is a fact even when it needs the calls before it: it stays a fail. An answer that did not
+            # come in time is none: a busy computer looks the same
             res.actual = (f"{res.actual} It did not happen again with this call alone in a fresh server process, "
                           "so it may depend on earlier calls.")
             return
@@ -511,5 +657,7 @@ class Runner:
         return res
 
     def _redact(self, run: RunResult) -> RunResult:
-        data = self.redactor.tree(run.model_dump(mode="json"))
-        return RunResult.model_validate(data)
+        out = RunResult.model_validate(self.redactor.tree(run.model_dump(mode="json")))
+        if out.surface and run.surface:  # hashes, which the name of a field such as "token" must not hide
+            out.surface.definitions = run.surface.definitions
+        return out

@@ -5,11 +5,12 @@ JavaScript regex in a schema, a name of 128 characters, every kind of content bl
 whose text says the same in other words, a collection that returns several resources, a prompt that repeats
 its arguments, a completion that covers only some arguments. Must produce zero findings for every protocol version.
 
-usage: clean_surface.py [protocol version]
+usage: clean_surface.py [protocol version] [slow_list]
 """
 
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(__file__))
 from _raw import RpcError, calls, no_args, paged, refuse, serve, text, tool, version_arg  # noqa: E402
@@ -109,7 +110,8 @@ def complete(params):
 if __name__ == "__main__":
     # before 2026-07-28 an empty nextCursor was read as "no more pages"
     end = {} if MODERN else {"nextCursor": ""}
+    wait = 1.5 if "slow_list" in sys.argv else 0
     serve("clean-surface", {"tools": {}, "resources": {}, "prompts": {"listChanged": True}, "completions": {}}, {
         "tools/list": paged("tools", TOOLS), "tools/call": calls(HANDLERS), "resources/list": resources, "resources/read": read,
         "resources/templates/list": paged("resourceTemplates", [{"uriTemplate": "note://{id}", "name": "note"}]),
-        "prompts/list": lambda p: {"prompts": PROMPTS, **end}, "prompts/get": get, "completion/complete": complete})
+        "prompts/list": lambda p: time.sleep(wait) or {"prompts": PROMPTS, **end}, "prompts/get": get, "completion/complete": complete})

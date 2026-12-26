@@ -31,6 +31,8 @@ Client configs are `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json` and `clau
 | an http server answers 401 or 403 | your token, hidden | stops, and names `--header` |
 | `vetto ci` finds a workflow file | replace it? | needs `--yes` |
 
+`vetto diff`, `vetto lock` and `vetto call` ask the same questions as `vetto scan`.
+
 A command you typed yourself is never questioned, and neither is a `vetto.yaml` you name (`vetto scan vetto.yaml`, `-c`).
 
 The command is shown in full, because a config can come from anyone. A word that may decide which code runs is never hidden: the package or script, and variables such as `NODE_OPTIONS` or `PATH`. Other secrets show as `***`, with a line that says how many and which file they are in. A value that comes from your shell is shown by its name, such as `${API_TOKEN}`.

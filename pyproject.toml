@@ -58,6 +58,7 @@ dev = [
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+addopts = "--dist worksteal"  # with -n: a worker that is done takes tests from one that is not
 asyncio_default_fixture_loop_scope = "function"
 
 [tool.coverage.run]

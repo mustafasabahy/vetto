@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from vetto.config import Config
+from vetto.core.canary import FEATURE as ENVIRONMENT
 from vetto.core.models import (
     TOOL_CALL,
     CaseResult,
@@ -38,12 +39,12 @@ UNSUPPORTED: Status = "NOT SUPPORTED YET"
 DECIDED = (Verdict.PASS, Verdict.FAIL, Verdict.FLAKY)
 TIME_LIMIT = "time limit: "  # how the reason of a case starts that runs.max_seconds left out
 DECLARED = "declared by the server"
+TEXTS, CHANGES = "hidden text and orders in definitions", "definitions compared with the lock file"
 TASKS_EXTENSION = "io.modelcontextprotocol/tasks"
 
 MRTR = "multi round-trip requests (MRTR)"
 # Parts of MCP that no scan covers, or only in part. They always have a row, so that a report never looks complete by omission.
 FEATURES = {
-    "subscriptions": "vetto does not subscribe to changes or listen for change notifications",
     "elicitation": "vetto declines every question; what a tool does with a real answer is not tested",
     "sampling": "vetto does not answer model requests from a server",
     MRTR: "vetto continues a call only to decline; a call that needs real input is not tested",
@@ -53,10 +54,27 @@ FEATURES = {
 }
 
 
+# Parts of the protocol that cases with a "feature" test on raw messages: (what limits a TESTED row, why there was nothing to test)
+RAW = "raw messages"
+PROTOCOL = {
+    RAW: ("", "the selected techniques leave it out"),
+    "progress": ("", "no tool that was called sent progress"),
+    "logging": ("of what the messages say, vetto checks only for its own random value", "the server declares no logging, and sent no log message"),
+    "cancellation": ("", "the selected techniques leave it out"),
+    "subscriptions": ("opened and closed; vetto causes no change, so no change notification is tested",
+                      "the server declares nothing to subscribe to"),
+}
+
+# Checks of what a server gives away and says about itself: why there is no result, and what changes that
+SECURITY = {ENVIRONMENT: ("the selected techniques leave it out", "drop --techniques / techniques:"),
+            TEXTS: ("the selected techniques leave it out", "drop --techniques / techniques:"),
+            CHANGES: ("there is no lock file to compare with", "vetto lock, and from then on --baseline vetto.lock.json")}
+
+
 def build(run: RunResult, surface: Surface, cfg: Config) -> list[CoverageRow]:
     if surface.unsupported:
         return [*(_row("protocol version", v, UNSUPPORTED, "vetto does not speak this version, so nothing else was tested")
-                  for v in surface.supported_versions or ["unknown"]), *_features(surface, cfg)]
+                  for v in surface.supported_versions or ["unknown"]), *_protocol(run, surface, cfg), *_features(surface, cfg)]
     rows = [_list_row(m, run.results) for m in LISTS if m in surface.lists]
     needs_client = _capability_errors(run.results)
     rows += _tool_rows(run, surface, cfg, needs_client)
@@ -64,7 +82,7 @@ def build(run: RunResult, surface: Surface, cfg: Config) -> list[CoverageRow]:
                                 ("prompt", PROMPT, surface.prompts),
                                 ("completion", COMPLETE, [SurfaceItem(id=COMPLETE)] if surface.declares("completions") else [])):
         rows += _item_rows(kind, method, items, run, cfg, needs_client)
-    rows += _features(surface, cfg)
+    rows += _protocol(run, surface, cfg) + _security(run) + _features(surface, cfg)
     rows += _other_capabilities(surface)
     rows += [_row("protocol version", v, UNSUPPORTED, f"a scan tests one version; this one used {surface.protocol_version}")
              for v in dict.fromkeys(surface.supported_versions) if v != surface.protocol_version]
@@ -231,14 +249,44 @@ def _policy(tool: ToolSpec, cfg: Config) -> tuple[str, str, str]:
 # ----------------------------------------------------------------------------- the rest
 
 
+def _protocol(run: RunResult, surface: Surface, cfg: Config) -> list[CoverageRow]:
+    """What was tested on raw messages. ping has no row: every raw case ends with it, in the versions that have it."""
+    caps, rows = surface.capabilities, []
+    declared = {"logging": ["logging"] if "logging" in caps else [], "subscriptions": [
+        f"{k}.{x}" for k, v in caps.items() if isinstance(v, dict) for x in ("subscribe", "listChanged") if v.get(x)]}
+    for name, (limits, nothing) in PROTOCOL.items():
+        detail = f"{DECLARED}: {', '.join(declared[name])}" if declared.get(name) else ""
+        mine = [r for r in run.results if r.case.meta.get("feature") == name or (name == RAW and "wire" in r.case.meta)]
+        why = next((r.skip_reason for r in mine if r.skip_reason), None)
+        status, reason, unlock = SKIPPED, why or nothing, ""
+        if surface.unsupported or (cfg.target.mcp and cfg.target.mcp.transport != "stdio"):
+            status, reason = UNSUPPORTED, "vetto reads and sends raw messages on stdio only"
+        elif any(r.verdict in DECIDED for r in mine):
+            status, reason = TESTED, limits
+        elif why and why.startswith(TIME_LIMIT):
+            reason, unlock = "the time limit ended first", "--full"
+        elif name == "subscriptions" and declared[name] and surface.protocol_version != MODERN:
+            status, reason = UNSUPPORTED, "vetto does not wait for change notifications"
+        rows.append(_row("feature", name, status, reason, unlock=unlock, detail=detail))
+    return rows
+
+
+def _security(run: RunResult) -> list[CoverageRow]:
+    rows = []
+    for name, (nothing, unlock) in SECURITY.items():
+        mine = [r for r in run.results if r.case.meta.get("feature") == name]
+        done, limits = [r for r in mine if r.verdict in DECIDED], next((str(m) for r in mine if (m := r.case.meta.get("limits"))), "")
+        left = next((r for r in mine if r.skip_reason), None)
+        rows.append(_row("feature", name, TESTED, limits) if done else
+                    _row("feature", name, SKIPPED, left.skip_reason or "", unlock=str(left.case.meta.get("unlock", ""))) if left else
+                    _row("feature", name, SKIPPED, nothing, unlock=unlock))
+    return rows
+
+
 def _features(surface: Surface, cfg: Config) -> list[CoverageRow]:
     caps = surface.capabilities
-    resources = caps.get("resources")
     extensions = caps.get("extensions")
-    changes = [k for k, v in caps.items() if isinstance(v, dict) and v.get("listChanged")]
     declared = {
-        "subscriptions": (["resources.subscribe"] if isinstance(resources, dict) and resources.get("subscribe") else [])
-        + [f"{k}.listChanged" for k in changes],
         "tasks": (["tasks"] if "tasks" in caps else [])
         + ([TASKS_EXTENSION] if isinstance(extensions, dict) and TASKS_EXTENSION in extensions else []),
     }
@@ -260,7 +308,7 @@ def _features(surface: Surface, cfg: Config) -> list[CoverageRow]:
 def _other_capabilities(surface: Surface) -> list[CoverageRow]:
     out = []
     for cap, value in surface.capabilities.items():
-        if cap in ("tools", "resources", "prompts", "completions", "tasks"):
+        if cap in ("tools", "resources", "prompts", "completions", "tasks", "logging"):
             continue
         if cap in ("extensions", "experimental") and isinstance(value, dict):
             out += [f"{cap}: {k}" for k in value if k != TASKS_EXTENSION]
