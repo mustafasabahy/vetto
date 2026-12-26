@@ -56,11 +56,11 @@ Use an account made for testing. vetto takes care, but it cannot know what a ser
 - `delete_note(id, folder_id)` or `move_note(id, to)`, because the folder is not vetto's;
 - a delete without an id, or with a filter, a pattern or `recursive: true`.
 
-**What stays SKIPPED, whatever you set up:**
+**What stays SKIPPED:**
 
 - tools that act on more than one item (`delete_all_notes`, `purge`, `bulk_update`);
 - tools that reach people, cost money or start something (`send_email`, `invite`, `pay`, `publish`, `deploy`, `run_command`);
-- tools whose name does not say that they create, update or delete one item. If you know better, name the tool in a scenario (below).
+- tools whose name does not say that they create, update or delete one item, and tools whose description says that they send, charge, publish or delete everything. If you know better, name the tool in a scenario (below). For the first two groups that changes nothing.
 
 **At the end** vetto deletes its items with the server's own delete tool and looks whether they are gone. It does this also after Ctrl+C, after a time limit and after a crash of the server. Then it says what it saw:
 
@@ -70,7 +70,7 @@ Please look for these, and delete what is still there:
   task 7, named vetto-test-5ac6c1-02: still there. delete_task refused: not allowed
 ```
 
-If the server returns no id, vetto does not guess one. The item stays, and vetto names it. If vetto itself is killed (`kill -9`, a power cut), nothing is cleaned: search for `vetto-test` in the account.
+If the server returns no id, vetto does not guess one. The item stays, and vetto names it. If vetto itself is killed (`kill`, a closed terminal, a power cut), nothing is cleaned: search for `vetto-test` in the account.
 
 If a create tool needs something that must exist, such as a folder, give it under `examples:`. vetto uses it only for creating:
 
