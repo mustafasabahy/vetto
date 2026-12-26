@@ -12,7 +12,7 @@ import pytest
 from tests.conftest import SERVERS, run_all, server_cmd, server_config
 from tests.easy import Computer
 from vetto.config import config_for_command
-from vetto.core.models import Evidence, RunResult, ToolCallRecord, ToolSpec
+from vetto.core.models import Evidence, Risk, RunResult, ToolCallRecord, ToolSpec
 from vetto.core.runner import fill_values
 from vetto.core.scoring import exit_code
 from vetto.core.toolspec import wants_key
@@ -103,7 +103,7 @@ def test_one_value_serves_every_tool_that_takes_it() -> None:
 def test_a_value_gets_the_type_the_tool_wants() -> None:
     cfg = config_for_command("python server.py")
     cfg.values, cfg.examples = {"id": "7", "path": "7"}, {"b": {"id": 9}}
-    tools = [ToolSpec(name=n, input_schema={"type": "object", "properties": {"id": {"type": t}, "path": {"type": "string"}}})
+    tools = [ToolSpec(name=n, risk=Risk.SAFE, input_schema={"type": "object", "properties": {"id": {"type": t}, "path": {"type": "string"}}})
              for n, t in (("a", "integer"), ("b", "integer"), ("c", "string"))]
     fill_values(cfg, tools)
     assert cfg.examples == {"a": {"id": 7, "path": "7"}, "b": {"id": 9, "path": "7"}, "c": {"id": "7", "path": "7"}}
@@ -113,6 +113,19 @@ def test_a_field_that_is_ignored_out_loud_is_no_finding() -> None:
     assert scans()["says_so"].findings() == []
     silent = [r.case.title for r in scans()["wrong_code"].results if "unknown extra field" in r.case.title]
     assert silent, "the check is there"
+
+
+def test_a_value_never_reaches_a_tool_that_may_write() -> None:
+    """--example path=my-real-file.xlsx with --allow-side-effects must not let save_file write over it."""
+    fields = {"type": "object", "properties": {"path": {"type": "string"}}}
+    tools = [ToolSpec(name=n, input_schema=fields, risk=r) for n, r in (
+        ("read_file", Risk.SAFE), ("save_file", Risk.SIDE_EFFECT), ("delete_file", Risk.DESTRUCTIVE), ("convert", Risk.UNKNOWN), ("allowed", Risk.UNKNOWN))]
+    cfg = config_for_command("python server.py")
+    cfg.values, cfg.safety.allow_side_effects, cfg.safety.allow_destructive, cfg.safety.tool_allowlist = {"path": "real.xlsx"}, True, True, ["allowed"]
+    assert fill_values(cfg, tools) == ["The example for 'path' is used by read_file, allowed."]
+    assert set(cfg.examples) == {"read_file", "allowed"}
+    cfg.examples = {}
+    assert "Only tools that may write" in fill_values(cfg, tools[1:3])[0] and not cfg.examples
 
 
 def test_a_missing_key_is_not_silent_acceptance() -> None:

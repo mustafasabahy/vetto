@@ -85,7 +85,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `run.json` has `surface` (server, protocol version, capabilities, lists) and `coverage`.
 - The `official-servers` workflow also scans empty servers built with six releases of the Python and TypeScript SDKs.
 
-- `--example NAME=VALUE` (or `values:` in `vetto.yaml`) gives one real value to every parameter of that name. When a server
+- `--example NAME=VALUE` (or `values:` in `vetto.yaml`) gives one real value to every parameter of that name, in
+  tools that only read. When a server
   refused every call, the first screen says which value or key would change that.
 
 ### Changed

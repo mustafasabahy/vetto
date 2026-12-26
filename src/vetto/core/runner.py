@@ -177,15 +177,20 @@ def example_problems(examples: dict[str, dict[str, Any]], tools: list[ToolSpec],
 
 
 def fill_values(cfg: Config, tools: list[ToolSpec], surface: Surface | None = None) -> list[str]:
-    """Put each of cfg.values into the examples of everything that has a parameter of that name. Says where it went."""
+    """Put each of cfg.values into the examples of everything that has a parameter of that name. Says where it went.
+    A tool that may write is left out, also when it may be called: it could write over the file somebody named for reading."""
     from vetto.schema.analysis import resolve, types_of
 
     takes: dict[str, dict[str, Any]] = {t.name: resolve(t.input_schema or {}, t.input_schema or {}).get("properties") or {} for t in tools}
     for i in [*surface.prompts, *surface.templates] if surface else []:
         takes.setdefault(i.id, {a["name"]: {"type": "string"} for a in i.arguments})
     said = []
+    writes = {t.name for t in tools if t.risk != Risk.SAFE and t.name not in cfg.safety.tool_allowlist}
     for name, value in cfg.values.items():
-        where = [n for n, fields in takes.items() if name in fields]
+        where = [n for n, fields in takes.items() if name in fields and n not in writes]
+        if not where and any(name in takes[n] for n in writes):
+            said.append(f"Only tools that may write have a parameter called '{name}', so that example is not used. Use examples: in vetto.yaml.")
+            continue
         for n in where:
             field = resolve(takes[n][name], next((t.input_schema or {} for t in tools if t.name == n), {}))
             typed = value
