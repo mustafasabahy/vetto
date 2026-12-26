@@ -15,8 +15,9 @@ from tests.easy import HttpServer
 from vetto.config import config_for_command
 from vetto.core.frames import Watch
 from vetto.core.models import Verdict
-from vetto.targets.http import Events
+from vetto.targets.http import Events, is_local
 from vetto.targets.mcp_conn import MCPConnection
+from vetto.targets.startup import StartFailure
 
 STREAM = (b'event: message\r\ndata: {"a": 1}\r\n\r\n: ping\n\nid: 1\ndata:\n\nevent: endpoint\ndata: /x\n\n'
           b'data: {\ndata:  "b": 2}\n\n')
@@ -168,3 +169,76 @@ def test_an_http_error_is_no_answer_of_the_server_and_no_finding() -> None:
 
 def test_an_internal_error_of_the_server_is_still_found() -> None:
     assert any(f.verdict == Verdict.FAIL and "-32603" in f.actual for f in scanned(Broken).findings())
+
+
+# ------------------------------------------------------------------ addresses that cannot be tested
+
+
+class Refuses(Raw):
+    """Every POST gets the status that stands in the path."""
+
+    asked: list[str] = []
+    to = ""
+
+    def do_POST(self) -> None:
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.asked.append(self.headers.get("Authorization", ""))
+        self.out(int(self.path.strip("/")), b"no", "text/plain", **({"Location": self.to} if self.to else {}))
+
+
+class OldTransport(Refuses):
+    def do_GET(self) -> None:
+        self.out(200, b"event: endpoint\r\ndata: /messages?session=1\r\n\r\n", "text/event-stream")
+
+
+class NewStream(Refuses):
+    def do_GET(self) -> None:
+        self.out(200, b": hello\n\nevent: message\ndata: {}\n\n", "text/event-stream")
+
+
+def why_not(kind: type[Raw], path: str, **more: Any) -> StartFailure:
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), type("Fresh", (kind,), more))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    cfg = config_for_command(f"http://127.0.0.1:{server.server_port}{path}").target.mcp
+    assert cfg is not None
+    cfg.headers = {"Authorization": "Bearer not-a-real-one"}
+    try:
+        with pytest.raises(StartFailure) as e:
+            asyncio.run(MCPConnection(cfg, timeout=3).connect())
+        return e.value
+    finally:
+        server.shutdown()
+
+
+@pytest.mark.parametrize(("kind", "path", "cause", "fix"), [
+    (OldTransport, "/405", "speaks HTTP+SSE, the transport of MCP 2024-11-05", "Streamable HTTP"),
+    (OldTransport, "/404", "speaks HTTP+SSE", "Streamable HTTP"),
+    (NewStream, "/405", "no MCP server at this address (HTTP 405)", "check the path"),
+    (OldTransport, "/401", "log in (HTTP 401)", "--header"),
+    (Refuses, "/429", "too many requests", "wait a minute"),
+    (Refuses, "/502", "A proxy answered", "server is running"),
+    (Refuses, "/500", "answered with an error (HTTP 500)", "own log"),
+])
+def test_an_address_that_cannot_be_tested_gets_one_cause_and_one_fix(kind: type[Raw], path: str, cause: str, fix: str) -> None:
+    failure = why_not(kind, path)
+    assert cause in failure.cause and fix in failure.fix
+
+
+@pytest.mark.parametrize("status", [301, 302, 307, 308])
+def test_a_token_never_follows_a_redirect_to_another_host(status: int) -> None:
+    asked: list[str] = []
+    other = http.server.ThreadingHTTPServer(("127.0.0.1", 0), type("Other", (Refuses,), {"asked": asked, "do_GET": lambda self: (
+        asked.append(self.headers.get("Authorization", "")), self.out(405))[1]}))
+    threading.Thread(target=other.serve_forever, daemon=True).start()
+    try:
+        failure = why_not(Refuses, f"/{status}", to=f"http://127.0.0.1:{other.server_port}/404?key=SECRET-in-the-address")
+    finally:
+        other.shutdown()
+    assert asked == [], "the other host got nothing, not even a request without the token"
+    assert f"(HTTP {status})" in failure.cause and f"http://127.0.0.1:{other.server_port}/404 " in failure.cause and "SECRET" not in f"{failure.cause}{failure.fix}"
+
+
+@pytest.mark.parametrize(("url", "local"), [("http://localhost:8000/mcp", True), ("http://127.0.0.1:1", True), ("http://[::1]:8000/mcp", True),
+                                            ("https://mcp.example.com/mcp", False), ("http://localhost.example.com/mcp", False)])
+def test_which_server_is_on_this_computer(url: str, local: bool) -> None:
+    assert is_local(url) == local

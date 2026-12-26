@@ -5,10 +5,15 @@ One JSON body is one message, and so is the data of one event in a stream. The b
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import re
 from collections.abc import AsyncGenerator
 from typing import Any
+from urllib.parse import urlsplit
+
+from mcp.shared._httpx_utils import create_mcp_http_client
 
 from vetto.core.frames import MAX_LINE, Watch, as_message
 
@@ -26,6 +31,27 @@ def pause(headers: Any) -> float:
     """How long to wait after HTTP 429. A date, or nothing, counts as one second."""
     asked = headers.get("retry-after", "").strip()
     return min(float(asked), PATIENCE) if asked.isdecimal() else 1.0
+
+
+def is_local(url: str | None) -> bool:
+    return (urlsplit(url or "").hostname or "") in ("localhost", "127.0.0.1", "::1")
+
+
+async def old_transport(url: str, headers: dict[str, str]) -> bool:
+    """Is this the HTTP+SSE of MCP 2024-11-05? Its stream begins with an event that is called endpoint. No redirect is
+    followed: the headers can hold a token."""
+    with contextlib.suppress(Exception):
+        async with asyncio.timeout(5), create_mcp_http_client(headers=headers or None) as client, \
+                client.stream("GET", url, headers={"Accept": "text/event-stream"}) as response:
+            seen = b""
+            if "text/event-stream" in response.headers.get("content-type", ""):
+                async for chunk in response.aiter_bytes():
+                    seen += chunk
+                    if re.search(rb"^event: ?endpoint\b", seen):
+                        return True
+                    if len(seen) > 1000:
+                        break
+    return False
 
 
 class Events:

@@ -120,6 +120,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `--example NAME=VALUE` (or `values:` in `vetto.yaml`) gives one real value to every parameter of that name, in
   tools that only read. When a server
   refused every call, the first screen says which value or key would change that.
+- An address that cannot be tested gets a cause and a fix also for: the old HTTP+SSE transport of MCP 2024-11-05, a redirect to
+  another address (vetto does not follow it, so your token stays with your server), too many requests (429), and a proxy
+  whose server does not answer. For a server that is not on this computer vetto says to test only what you may test.
 
 ### Changed
 - Output that breaks only a `format` of its `outputSchema` is a fail when the official TypeScript client refuses it, and says
@@ -162,6 +165,11 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `scripts/benchmark.py` and `scripts/zoo.yaml`. The script had not worked since the letter grades were removed.
 
 ### Fixed
+- An HTTP error from a proxy, such as one 502 or 429, was reported as an internal error of the server (`-32603`), a fail. Now the
+  case is not decided, and the report says which HTTP status came back. After a 429 vetto waits as long as `Retry-After` asks,
+  10 seconds at most, and asks again, twice.
+- Rarely a scan did not end after Ctrl+C until it was pressed again. Ctrl+C while the report was written, or while Python
+  closed its event loop, showed a traceback. Both end with exit code 130 now.
 - Secrets in the arguments or the URL of a server could reach reports and repro commands. Everything in `env`, headers,
   arguments and URLs is masked now, also in `vetto call` and in error messages. `vetto init` wrote a secret typed as part of
   the command into `vetto.yaml`.

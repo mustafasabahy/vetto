@@ -254,7 +254,11 @@ def _resolve_config(target: str | None, config: Path | None, *, source: str | No
 
 def _warn(cfg: Config) -> None:
     """What this scan may change, before it starts."""
+    from vetto.targets.http import is_local
+
     safety = cfg.safety
+    if cfg.target.mcp and cfg.target.mcp.transport == "http" and not is_local(cfg.target.mcp.url):
+        _say("This server is not on your computer. Test only a server that is yours, or that you are allowed to test.", "yellow")
     if (deletes := safety.allows("allow_destructive")) or safety.allows("allow_side_effects"):
         _say("Warning: vetto will call tools that write" + (" and delete" if deletes else "")
              + ", for real. Use a server with test data only.", "bold yellow")

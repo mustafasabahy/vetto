@@ -41,8 +41,8 @@ from vetto.core.offered import params_of, text_of
 from vetto.core.surface import ListFailure, Page
 from vetto.rules import RULES, cite
 from vetto.safety import classify
-from vetto.targets.http import http_status, tap
-from vetto.targets.startup import TargetUnreachable, describe, diagnose
+from vetto.targets.http import http_status, old_transport, tap
+from vetto.targets.startup import StartFailure, TargetUnreachable, describe, diagnose
 from vetto.targets.wire import kill
 
 
@@ -280,7 +280,8 @@ class MCPConnection:
         http = create_mcp_http_client(headers=self.cfg.headers or None)
 
         async def seen(response: Any) -> None:
-            self._http = {"status": response.status_code, "web_page": "text/html" in response.headers.get("content-type", "")}
+            self._http = {"status": response.status_code, "web_page": "text/html" in response.headers.get("content-type", ""),
+                          "moved": response.headers.get("location", "")}
 
         http.event_hooks["response"].append(seen)
         tap(http, self.watch)
@@ -437,6 +438,9 @@ class MCPConnection:
             try:
                 await self._connect_once()
             except TargetUnreachable as second:
+                if self._http.get("status") in (400, 404, 405) and await old_transport(self.cfg.url or "", self.cfg.headers):
+                    raise StartFailure("This server speaks HTTP+SSE, the transport of MCP 2024-11-05, which vetto cannot test.",
+                                       "serve it over Streamable HTTP, which replaced it, and give vetto that address.") from None
                 # "speaks only 2099-01-01" says more than whatever the second handshake ran into
                 if isinstance(first, UnsupportedProtocol) and not isinstance(second, UnsupportedProtocol):
                     raise first from None

@@ -39,6 +39,21 @@ The command is shown in full, because a config can come from anyone. A word that
 
 What you type into a hidden question stays in memory: it is in no file, no report and no repro line.
 
+## A server at an address
+
+Test only a server that is yours, or that you are allowed to test. vetto calls only tools that read, unless you say otherwise.
+
+| What vetto finds | What to do |
+|---|---|
+| the server wants you to log in (401, 403) | `--header "Authorization: Bearer <token>"`. vetto cannot open a login page |
+| no MCP server there (404, 405) | check the path. Many servers use `/mcp` |
+| the old HTTP+SSE transport | serve it over Streamable HTTP. vetto cannot test the old one |
+| a redirect to another address | give vetto that address, if it is your server. vetto does not follow it, because it would take your token along |
+| too many requests (429) | wait a minute. In the middle of a scan vetto waits by itself, 10 seconds at most, and asks again twice |
+| a proxy whose server does not answer (502, 503, 504) | check that the server is running |
+
+An HTTP error in the middle of a scan is never a finding: a proxy can send it in the server's place. The case is skipped, and the report names the status.
+
 ## One tool by hand: `vetto call`
 
 Without a tool name, it lists the tools, says whether each one only reads, and gives a line that calls it with arguments its schema allows:
