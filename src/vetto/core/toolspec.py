@@ -1,0 +1,226 @@
+"""Facts about tool definitions and tool results, compared with what the MCP specification says of them.
+
+The functions here find a problem and describe it in words; which outcome it gets (a broken MUST is a
+fail, everything else a note) depends on the rule and the negotiated version, see vetto.rules.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import copy
+import json
+import re
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+import jsonschema
+from jsonschema.validators import validator_for
+
+from vetto.core.models import ToolCallRecord
+
+if TYPE_CHECKING:
+    from vetto.targets.mcp_conn import Answer
+
+NAME_CHARS = re.compile(r"[A-Za-z0-9_.-]*")
+NAME_MAX = 128
+_MIME = re.compile(r"[A-Za-z0-9][\w.+-]*/[A-Za-z0-9][\w.+-]*\s*(;.*)?", re.S)
+_URI = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:.+", re.S)
+
+
+# --------------------------------------------------------------------------- definitions
+
+
+def schema_problem(schema: Any) -> str | None:
+    """Why this is not a valid JSON Schema object, or None. Undecidable (an unknown dialect) counts as None.
+
+    Checked against the dialect the schema names, 2020-12 when it names none. ``format`` is not asserted:
+    a ``pattern`` may be a JavaScript regex that Python cannot compile.
+    """
+    if not isinstance(schema, dict):
+        return f"it is {_kind(schema)}, not a JSON Schema object"
+    named = schema.get("$schema")
+    if named is None:
+        cls = jsonschema.Draft202012Validator
+    else:
+        cls = validator_for({"$schema": named}, default=None) if isinstance(named, str) else None
+        if cls is None:
+            return None if isinstance(named, str) else f"$schema is {_kind(named)}, not a string"
+    try:
+        err = jsonschema.exceptions.best_match(cls(cls.META_SCHEMA).iter_errors(schema))
+    except Exception:  # noqa: BLE001 - e.g. nested deeper than Python recurses: not decided
+        return None
+    if err is None:
+        return None
+    where = ".".join(str(p) for p in err.absolute_path)
+    if err.validator == "anyOf" and where.rsplit(".", 1)[-1] == "type":
+        return f"at '{where}': {err.instance!r} is not a JSON Schema type"
+    return (f"at '{where}': " if where else "") + err.message[:200]
+
+
+def usable_schema(schema: dict[str, Any], name: str = "") -> dict[str, Any]:
+    """The schema to generate cases from: itself, or without its broken keywords when they stop generation.
+
+    One tool with ``"properties": "string"`` must not end the scan of all the others. The broken schema is
+    reported by its own check.
+    """
+    from vetto.schema.analysis import tool_probes
+
+    if schema_problem(schema) is None:
+        return schema
+    try:
+        tool_probes(schema, name)
+        return schema
+    except Exception:  # noqa: BLE001 - whatever a broken schema breaks
+        pass
+    fixed = copy.deepcopy(schema)
+    check = jsonschema.Draft202012Validator(jsonschema.Draft202012Validator.META_SCHEMA)
+    for _ in range(200):
+        err = next(iter(check.iter_errors(fixed)), None)
+        if err is None:
+            return fixed
+        if not err.absolute_path:
+            break
+        *parents, last = err.absolute_path
+        node: Any = fixed
+        for part in parents:
+            node = node[part]
+        del node[last]
+    return {}
+
+
+def name_problem(name: str) -> tuple[str, str] | None:
+    """(rule id, problem) for a tool name outside the naming rules."""
+    if not 1 <= len(name) <= NAME_MAX:
+        return "TOOLS-NAME-001", f"the name is {len(name)} characters long"
+    if not NAME_CHARS.fullmatch(name):
+        bad = sorted({c for c in name if not NAME_CHARS.fullmatch(c)})
+        return "TOOLS-NAME-002", f"the name contains {', '.join(repr(c) for c in bad[:5])}"
+    return None
+
+
+# ------------------------------------------------------------------------------- results
+
+
+def _kind(v: Any) -> str:
+    return {type(None): "null", bool: "a boolean", str: "a string", list: "a list", dict: "an object"}.get(type(v), "a number")
+
+
+def _base64_problem(data: Any) -> str | None:
+    if not isinstance(data, str):
+        return "is missing" if data is None else f"is {_kind(data)}, not base64 text"
+    if data.startswith("data:"):
+        return "is a data: URL, not the base64 text alone"
+    try:
+        base64.b64decode("".join(data.split()), validate=True)  # line breaks are common and harmless
+    except (binascii.Error, ValueError) as e:
+        return f"is not valid base64 ({e})"
+    return None
+
+
+def _block_problem(b: Any) -> str | None:
+    if not isinstance(b, dict):
+        return f"is {_kind(b)}, not an object"
+    kind = b.get("type")
+    if kind == "text":
+        return None if isinstance(b.get("text"), str) else "(text) has no 'text' string"
+    if kind in ("image", "audio"):
+        if p := _base64_problem(b.get("data")):
+            return f"({kind}) 'data' {p}"
+        mime = b.get("mimeType")
+        if not isinstance(mime, str) or not _MIME.fullmatch(mime):
+            return f"({kind}) has no 'mimeType'" if mime is None else f"({kind}) 'mimeType' is {mime!r}, not a MIME type"
+        return None
+    if kind == "resource_link":
+        uri = b.get("uri")
+        if not isinstance(uri, str) or not _URI.fullmatch(uri):
+            return "(resource_link) has no 'uri'" if uri is None else f"(resource_link) 'uri' is {uri!r}, not a URI"
+        return None
+    if kind == "resource":
+        res = b.get("resource")
+        if not isinstance(res, dict) or not isinstance(res.get("uri"), str):
+            return "(resource) has no 'resource.uri'"
+        if "blob" in res:
+            p = _base64_problem(res["blob"])
+            return f"(resource) 'blob' {p}" if p else None
+        return None if isinstance(res.get("text"), str) else "(resource) has neither 'text' nor 'blob'"
+    return f"has the unknown type {kind!r}"
+
+
+def content_problem(answer: Answer) -> str | None:
+    """The first content block of a tool result that a client could not use."""
+    blocks = answer.raw.get("content")
+    if not isinstance(blocks, list):
+        return "the result has no 'content' list"
+    for i, b in enumerate(blocks):
+        if p := _block_problem(b):
+            return f"content block {i + 1} {p}"
+    return f"the result does not match the MCP schema ({answer.refused})" if answer.refused else None
+
+
+def mirror_problem(raw: dict[str, Any]) -> str | None:
+    """A value in structuredContent that no content block carries: a client that reads only content loses it.
+
+    The specification asks for the serialized JSON as text. Text that says the same in other words ("Deleted
+    3 files" next to {"message": "Deleted 3 files", "success": true}) loses nothing, so it is not reported.
+    """
+    data = raw.get("structuredContent")
+    if data is None:
+        return None
+    said = "\n".join(str(v) for v in _leaves(raw.get("content")))
+    for v in _leaves(data):
+        if isinstance(v, bool) or v == "":
+            continue
+        if not any(form in said for form in _spellings(v)):
+            return f"structuredContent holds {str(v)[:60]!r}, which no content block carries"
+    return None
+
+
+def _leaves(v: Any) -> list[Any]:
+    """Every string, number and boolean in a JSON value."""
+    out, todo = [], [v]
+    while todo:
+        x = todo.pop()
+        if isinstance(x, dict):
+            todo += reversed(x.values())
+        elif isinstance(x, list):
+            todo += reversed(x)
+        elif x is not None:
+            out.append(x)
+    return out
+
+
+def _spellings(v: Any) -> set[str]:
+    if isinstance(v, str):  # as is, or inside JSON text
+        return {v, json.dumps(v)[1:-1], json.dumps(v, ensure_ascii=False)[1:-1]}
+    if isinstance(v, float):  # rounded or whole in prose: 21.50 as "21.5", 3.0 as "3"
+        return {str(v), f"{v:g}", *([str(int(v))] if v.is_integer() else [])}
+    return {str(v), f"{v:,}"}
+
+
+@dataclass
+class Seen:
+    """What the answers of one tool looked like over the whole scan, generated and baseline calls together."""
+
+    answers: int = 0  # any result, isError included
+    accepted: int = 0  # results without isError
+    structured: int = 0  # accepted results with structuredContent
+    content: tuple[str, dict[str, Any], str] | None = None  # first problem: (problem, arguments, response text)
+    mirror: tuple[str, dict[str, Any], str] | None = None
+    errors: list[str] = field(default_factory=list)  # protocol errors, the first few
+
+    def add(self, args: dict[str, Any], rec: ToolCallRecord, answer: Answer | None) -> None:
+        if answer is None:
+            if rec.protocol_error and len(self.errors) < 3:
+                self.errors.append(rec.protocol_error)
+            return
+        self.answers += 1
+        if self.content is None and (p := content_problem(answer)):
+            self.content = (p, args, rec.result_text[:200])
+        if rec.is_error:
+            return
+        self.accepted += 1
+        if answer.raw.get("structuredContent") is not None:
+            self.structured += 1
+            if self.mirror is None and (p := mirror_problem(answer.raw)):
+                self.mirror = (p, args, rec.result_text[:200])

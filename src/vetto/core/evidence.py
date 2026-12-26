@@ -23,6 +23,9 @@ DEFAULT_LEVEL: dict[str, Evidence] = {
     "hostile_file_handled": F,      # entity content, entity expansion, a file outside the folder
     "stdout_clean": F,              # non-protocol bytes on a stdio server's stdout
     "no_stack_trace_leak": F,       # an exact stack trace signature in an error
+    "list_answers": F,              # a declared list crashes, hangs or answers -32603 (its other failures are notes)
+    "spec_rule": N,                 # a fail only for a MUST in the negotiated version, see vetto.rules
+    "result_shape": N,              # a content block a client cannot use, structured output without text
     "rejects_invalid": N,           # input its own schema forbids was accepted (a fail with --strict)
     "accepts_valid": N,             # valid input was rejected: the tool is not covered
 }

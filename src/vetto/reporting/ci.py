@@ -148,6 +148,23 @@ def md(text: Any, limit: int = 200) -> str:
     return _MD_SPECIAL.sub(r"\\\1", s)
 
 
+def coverage_markdown(run: RunResult) -> list[str]:
+    """The coverage table. One line per kind and reason; run.json has one row per item."""
+    from vetto.core.coverage import PLURAL, groups, not_declared
+
+    if not run.coverage:
+        return []
+    s = run.surface
+    version = f" (MCP {md(s.protocol_version, 30)})" if s and s.protocol_version else ""
+    lines = ["", f"### Coverage{version}", "", "Everything the server declares, and what this run did with it.", "",
+             "| What | Status | Count | Names | Why, and what changes it |", "|---|---|---|---|---|"]
+    for g in groups(run.coverage):
+        lines.append(f"| {PLURAL.get(g.kind, g.kind)} | {g.status} | {len(g.names)} | {md(g.shown(20), 600)} | {md(g.why, 300)} |")
+    if missing := not_declared(s):
+        lines += ["", f"Not declared by the server: {', '.join(missing)}."]
+    return lines
+
+
 def markdown_summary(run: RunResult) -> str:
     from vetto.core.scoring import evidence_counts
 
@@ -179,4 +196,5 @@ def markdown_summary(run: RunResult) -> str:
             level = f" {f.evidence.value}" if f.evidence else ""
             fp = f" `{f.fingerprint}`" if f.fingerprint else ""
             lines.append(f"- **[{f.severity.value}{level}]**{fp} {md(f.case.title, 120)}: {md(f.actual, 200)}")
+    lines += coverage_markdown(run)
     return "\n".join(lines) + "\n"

@@ -19,21 +19,34 @@ import shutil
 import sys
 import tempfile
 import time
+from contextlib import AsyncExitStack
+from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 import anyio
 import mcp_types as types
 from mcp import Client, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from mcp_types.version import KNOWN_PROTOCOL_VERSIONS
+from pydantic import ValidationError
 
 from vetto.config import MCPTargetConfig
 from vetto.core.models import ToolCallRecord, ToolSpec
+from vetto.core.surface import ListFailure, Page
 from vetto.safety import classify
 
 
 class TargetUnreachable(Exception):
     pass
+
+
+class UnsupportedProtocol(TargetUnreachable):
+    """The server answered, but speaks no protocol version the SDK inside vetto knows."""
+
+    def __init__(self, message: str, versions: list[str]) -> None:
+        super().__init__(message)
+        self.versions = versions
 
 
 class _StdoutNoise(logging.Handler):
@@ -61,12 +74,97 @@ _stdio_logger.addHandler(_NOISE)
 _stdio_logger.propagate = False  # keep tracebacks for skipped lines out of the user's terminal
 
 
+# (method, result) pairs as the server sent them, for the request made in the current task
+_RAW: ContextVar[list[tuple[str, dict[str, Any]]] | None] = ContextVar("vetto_raw_results", default=None)
+
+
+class _TapClient(Client):
+    """Keeps each raw result. The SDK drops unknown fields and refuses a result that breaks its schema, and
+    those are exactly the results a tester has to look at."""
+
+    async def _build_session(self, exit_stack: AsyncExitStack) -> Any:
+        session = await super()._build_session(exit_stack)
+        dispatcher = getattr(session, "_dispatcher", None)
+        send = getattr(dispatcher, "send_raw_request", None)
+        if send is None:  # another SDK version: vetto still works, from what the SDK parsed
+            return session
+
+        async def tapped(method: str, params: Any, opts: Any = None) -> dict[str, Any]:
+            raw = await send(method, params, opts)
+            box = _RAW.get()
+            if box is not None and isinstance(raw, dict):
+                box.append((method, dict(raw)))
+            return raw
+
+        dispatcher.send_raw_request = tapped  # type: ignore[union-attr, method-assign, assignment]
+        return session
+
+
+def _last(box: list[tuple[str, dict[str, Any]]], method: str) -> dict[str, Any] | None:
+    return next((raw for m, raw in reversed(box) if m == method), None)
+
+
+@dataclass
+class Handshake:
+    """What the server said about itself when the connection opened."""
+
+    version: str
+    method: Literal["initialize", "server/discover"]
+    supported: list[str]
+    server_name: str
+    server_version: str
+    capabilities: dict[str, Any]
+
+
+@dataclass
+class Answer:
+    """A tools/call result: as sent, and the SDK's objection when it does not match the MCP schema."""
+
+    raw: dict[str, Any]
+    refused: str | None = None
+
+
+def refusal(e: ValidationError) -> str:
+    """The first problem in a result the SDK refused, as 'path: message'."""
+    first = e.errors(include_url=False, include_input=False)[0]
+    return f"{'.'.join(str(p) for p in first['loc'])}: {first['msg']}"
+
+
 def content_text(result: types.CallToolResult) -> str:
     parts: list[str] = []
     for block in result.content or []:
         text = getattr(block, "text", None)
         parts.append(text if text is not None else f"[{getattr(block, 'type', 'content')}]")
     return "\n".join(parts)
+
+
+def raw_content_text(raw: dict[str, Any]) -> str:
+    """content_text for a result the SDK refused to parse."""
+    blocks = raw.get("content")
+    parts = []
+    for b in blocks if isinstance(blocks, list) else []:
+        text = b.get("text") if isinstance(b, dict) else None
+        parts.append(text if isinstance(text, str) else f"[{b.get('type', 'content') if isinstance(b, dict) else 'content'}]")
+    return "\n".join(parts)
+
+
+def raw_tool_to_spec(t: dict[str, Any]) -> ToolSpec:
+    """tool_to_spec for a tools/list answer the SDK refused as a whole because of one bad tool."""
+    raw_ann = t.get("annotations")
+    ann = raw_ann if isinstance(raw_ann, dict) else {}
+
+    def hint(key: str) -> bool | None:
+        return ann[key] if isinstance(ann.get(key), bool) else None
+
+    out = t.get("outputSchema")
+    spec = ToolSpec(
+        name=str(t.get("name", "")), description=str(t.get("description") or ""),
+        input_schema=t["inputSchema"] if isinstance(t.get("inputSchema"), dict) else {},
+        output_schema=out if isinstance(out, dict) and out else None,
+        read_only_hint=hint("readOnlyHint"), destructive_hint=hint("destructiveHint"),
+        idempotent_hint=hint("idempotentHint"), open_world_hint=hint("openWorldHint"))
+    spec.risk, spec.risk_reason = classify(spec)
+    return spec
 
 
 def tool_to_spec(t: types.Tool) -> ToolSpec:
@@ -87,7 +185,7 @@ def tool_to_spec(t: types.Tool) -> ToolSpec:
 
 @dataclass
 class _Req:
-    op: str  # "call" | "list"
+    op: str  # "call" | "list" | "ping"
     args: tuple[Any, ...] = ()
     fut: asyncio.Future[Any] = field(default_factory=lambda: asyncio.get_running_loop().create_future())
 
@@ -102,8 +200,7 @@ class MCPConnection:
         self._worker: asyncio.Task[None] | None = None
         self._queue: asyncio.Queue[_Req | None] | None = None
         self._ready: asyncio.Future[None] | None = None
-        self._tools: list[ToolSpec] | None = None
-        self._raw_tools: list[types.Tool] = []
+        self.handshake: Handshake | None = None
         # "auto" probes server/discover and falls back to initialize. Some older servers crash on
         # the probe instead of answering with an error, so connect() retries once in "legacy" mode.
         self.mode: str = "auto"
@@ -131,9 +228,13 @@ class MCPConnection:
 
     async def _run_worker(self, queue: asyncio.Queue[_Req | None], ready: asyncio.Future[None]) -> None:
         resource = None
+        box: list[tuple[str, dict[str, Any]]] = []
         try:
             transport, resource = self._transport()
-            async with Client(transport, read_timeout_seconds=self.timeout, mode=self.mode) as client:
+            _RAW.set(box)
+            async with _TapClient(transport, read_timeout_seconds=self.timeout, mode=self.mode) as client:
+                _RAW.set(None)
+                self.handshake = _handshake(client, box)
                 # vetto validates outputSchema itself, so a violation becomes a finding with the
                 # raw response attached instead of an exception that hides the response.
                 client.session.validate_tool_result = _skip_validation  # type: ignore[method-assign]
@@ -147,7 +248,12 @@ class MCPConnection:
                             break
                         tg.start_soon(self._handle, client, req)
         except BaseException as e:  # noqa: BLE001
-            if not ready.done():
+            versions = unsupported_versions(e, _last(box, "server/discover"))
+            if not ready.done() and versions:
+                ready.set_exception(UnsupportedProtocol(
+                    f"MCP server '{self.cfg.label()}' speaks only MCP {', '.join(versions)}, which vetto does not support "
+                    "yet.", versions))
+            elif not ready.done():
                 tail = self.stderr_tail(12) if self.stderr_tail(1) else ""
                 hint = import_failure_hint(tail, self.cfg.argv()[0]) if self.cfg.transport == "stdio" else None
                 ready.set_exception(TargetUnreachable(
@@ -168,14 +274,42 @@ class MCPConnection:
                     pass
 
     async def _handle(self, client: Client, req: _Req) -> None:
-        result: types.CallToolResult | types.ListToolsResult
+        result: Any
+        box: list[tuple[str, dict[str, Any]]] = []
+        _RAW.set(box)  # each request runs in its own task, so this is private to it
         try:
             if req.op == "call":
                 name, arguments, limit = req.args
-                result = await client.call_tool(name, arguments, read_timeout_seconds=limit)
+                parsed: types.CallToolResult | None = None
+                try:
+                    parsed = await client.call_tool(name, arguments, read_timeout_seconds=limit)
+                except Exception as e:
+                    raw = _last(box, "tools/call")
+                    if raw is None or not (isinstance(e, ValidationError) or raw.get("resultType") == "input_required"):
+                        raise
+                    result = (None, Answer(raw, refusal(e) if isinstance(e, ValidationError) else None))
+                else:
+                    raw = _last(box, "tools/call")
+                    result = (parsed, Answer(raw if raw is not None else _dump(parsed)))
+            elif req.op == "ping":
+                hs = self.handshake
+                if hs is not None and hs.method == "server/discover":  # ping is gone in 2026-07-28
+                    result = await client.session.send_discover(hs.version)
+                else:
+                    result = await client.session.send_ping()
             else:
-                cursor = req.args[0] if req.args else None
-                result = await client.list_tools(cursor=cursor, cache_mode="refresh")
+                method, cursor = req.args
+                ask = {"tools/list": client.list_tools, "resources/list": client.list_resources,
+                       "resources/templates/list": client.list_resource_templates, "prompts/list": client.list_prompts}
+                try:
+                    page = await ask[method](cursor=cursor, cache_mode="refresh")  # type: ignore[operator]
+                except ValidationError as e:
+                    if (raw := _last(box, method)) is None:
+                        raise
+                    result = Page(raw, refused=refusal(e))
+                else:
+                    raw = _last(box, method)
+                    result = Page(raw if raw is not None else _dump(page), parsed=page)
             if not req.fut.done():
                 req.fut.set_result(result)
         except BaseException as e:  # noqa: BLE001
@@ -197,11 +331,17 @@ class MCPConnection:
     async def connect(self) -> None:
         try:
             await self._connect_once()
-        except TargetUnreachable:
+        except TargetUnreachable as first:
             if self.mode != "auto":
                 raise
             self.mode = "legacy"
-            await self._connect_once()
+            try:
+                await self._connect_once()
+            except TargetUnreachable as second:
+                # "speaks only 2099-01-01" says more than whatever the second handshake ran into
+                if isinstance(first, UnsupportedProtocol) and not isinstance(second, UnsupportedProtocol):
+                    raise first from None
+                raise
 
     async def _connect_once(self) -> None:
         self._queue = asyncio.Queue()
@@ -244,62 +384,69 @@ class MCPConnection:
 
     # ---------------------------------------------------------------------- calls
 
-    async def list_tools(self) -> list[ToolSpec]:
-        if self._tools is not None:
-            return self._tools
-        tools: list[types.Tool] = []
-        cursor: str | None = None
-        for _ in range(50):
-            page = await self._submit("list", cursor, timeout=max(self.timeout, 30))
-            tools.extend(page.tools)
-            cursor = page.next_cursor
-            if not cursor:
-                break
-        self._raw_tools = tools
-        self._tools = [tool_to_spec(t) for t in tools]
-        return self._tools
-
-    @property
-    def raw_tools(self) -> list[types.Tool]:
-        return self._raw_tools
+    async def page(self, method: str, cursor: str | None = None) -> Page:
+        """One page of a list. Raises ListFailure when there is no usable answer, never anything else."""
+        limit = max(self.timeout, 30)
+        try:
+            page: Page = await self._submit("list", method, cursor, timeout=limit)
+            return page
+        except Exception as e:  # noqa: BLE001
+            if _answered(e):
+                raise ListFailure(_describe(e), error_code(e)) from e
+            timed_out = _is_timeout(e)
+            said = f"no answer to {method} within {limit if isinstance(e, TimeoutError) else self.timeout:g}s"
+            raise ListFailure(said if timed_out else _describe(e), None, timed_out=timed_out,
+                              # as for a call: a server that is busy, not dead, gets as long as the request had
+                              died=not await self.responds(max(5.0, self.timeout) if timed_out else 5.0)) from e
 
     async def alive(self, grace: float = 5) -> bool:
-        """Health check: the worker is running and the server still answers tools/list within ``grace``."""
+        """Health check: the worker is running and the server still answers tools/list within ``grace``. An
+        error is an answer too: a server without tools says -32601 and is alive."""
+        return await self._answers("list", "tools/list", None, grace=grace)
+
+    async def responds(self, grace: float = 5) -> bool:
+        """Health check that does not depend on any list: ping, or server/discover from 2026-07-28 on."""
+        return await self._answers("ping", grace=grace)
+
+    async def _answers(self, op: str, *args: Any, grace: float) -> bool:
         if self._worker is None or self._worker.done():
             return False
         try:
-            await self._submit("list", None, timeout=grace)
+            await self._submit(op, *args, timeout=grace)
             return True
-        except BaseException:  # noqa: BLE001
-            return False
+        except BaseException as e:  # noqa: BLE001
+            return isinstance(e, Exception) and _answered(e)
 
-    async def call(self, tool: str, arguments: dict[str, Any], timeout: float | None = None) -> tuple[ToolCallRecord, Any]:
+    async def call(self, tool: str, arguments: dict[str, Any],
+                   timeout: float | None = None) -> tuple[ToolCallRecord, Answer | None]:
         rec = ToolCallRecord(tool=tool, arguments=arguments)
         limit = timeout or self.timeout
         t0 = time.perf_counter()
-        raw = None
+        answer: Answer | None = None
         try:
-            raw = await self._submit("call", tool, arguments, limit, timeout=limit + 1)
-            rec.is_error = bool(raw.is_error)
-            rec.result_text = content_text(raw)
-            rec.structured = raw.structured_content
+            parsed, answer = await self._submit("call", tool, arguments, limit, timeout=limit + 1)
+            if answer.raw.get("resultType") == "input_required":
+                # the tool wants the user, a model or a folder, and vetto offers none: nothing to judge here
+                rec.protocol_error_code = types.MISSING_REQUIRED_CLIENT_CAPABILITY
+                rec.protocol_error = "the tool asked the client for more input, which vetto does not support yet"
+                answer = None
+            elif parsed is not None:
+                rec.is_error = bool(parsed.is_error)
+                rec.result_text = content_text(parsed)
+                rec.structured = parsed.structured_content
+            else:
+                rec.is_error = answer.raw.get("isError") is True
+                rec.result_text = raw_content_text(answer.raw)
+                rec.structured = answer.raw.get("structuredContent")
         except TimeoutError:
             rec.timed_out = True
             rec.protocol_error = f"no response within {limit:g}s"
         except Exception as e:  # noqa: BLE001
-            code = getattr(e, "code", None)
-            err = getattr(e, "error", None)
-            if code is None and err is not None:
-                code = getattr(err, "code", None)
-            rec.protocol_error_code = code if isinstance(code, int) else None
+            rec.protocol_error_code = error_code(e)
             rec.protocol_error = _describe(e)
-            # the client's own timeout has no code or the SDK's REQUEST_TIMEOUT (-32001); an error the server
-            # sent (-32603 about an upstream timeout) is an answer, not silence
-            if rec.protocol_error_code in (None, -32001) and ("timed out" in rec.protocol_error.lower()
-                                                              or "timeout" in rec.protocol_error.lower()):
-                rec.timed_out = True
+            rec.timed_out = _is_timeout(e)
         rec.latency_ms = (time.perf_counter() - t0) * 1000
-        return rec, raw
+        return rec, answer
 
     @staticmethod
     def stdout_noise() -> list[str]:
@@ -319,6 +466,62 @@ class MCPConnection:
 
 async def _skip_validation(*_a: Any, **_k: Any) -> None:
     return None
+
+
+def _dump(model: Any) -> dict[str, Any]:
+    out: dict[str, Any] = model.model_dump(by_alias=True, mode="json", exclude_unset=True)
+    return out
+
+
+def _handshake(client: Client, box: list[tuple[str, dict[str, Any]]]) -> Handshake:
+    found = client.session.discover_result
+    raw = _last(box, "server/discover" if found else "initialize") or {}
+    caps = raw.get("capabilities")
+    info = client.server_info
+    return Handshake(
+        version=client.protocol_version, method="server/discover" if found else "initialize",
+        supported=[str(v) for v in found.supported_versions] if found else [],
+        server_name=info.name if info else "", server_version=info.version if info else "",
+        # as sent: the SDK's model drops capabilities it does not know
+        capabilities=caps if isinstance(caps, dict) else client.server_capabilities.model_dump(
+            by_alias=True, mode="json", exclude_none=True))
+
+
+def error_code(e: BaseException) -> int | None:
+    code = getattr(e, "code", None)
+    if code is None:
+        code = getattr(getattr(e, "error", None), "code", None)
+    return code if isinstance(code, int) else None
+
+
+def _is_timeout(e: BaseException) -> bool:
+    """The client's own timeout: no code, or the SDK's REQUEST_TIMEOUT (-32001). An error the server sent
+    (-32603 about an upstream timeout) is an answer, not silence."""
+    text = _describe(e).lower()
+    return error_code(e) in (None, types.REQUEST_TIMEOUT) and ("timed out" in text or "timeout" in text)
+
+
+def _answered(e: Exception) -> bool:
+    """True when the exception is an error response from the server, not silence or a closed connection."""
+    code = error_code(e)
+    closed = code == types.CONNECTION_CLOSED and "connection closed" in str(e).lower()
+    return code is not None and not closed and not _is_timeout(e)
+
+
+def unsupported_versions(e: BaseException, discovered: dict[str, Any] | None = None) -> list[str]:
+    """The versions a server named when none of them is one the SDK speaks, else []."""
+    named = (discovered or {}).get("supportedVersions")
+    if isinstance(named, list) and named and not set(map(str, named)) & set(KNOWN_PROTOCOL_VERSIONS):
+        return [str(v) for v in named]
+    if isinstance(e, BaseExceptionGroup):
+        return next((v for x in e.exceptions if (v := unsupported_versions(x))), [])
+    if error_code(e) == types.UNSUPPORTED_PROTOCOL_VERSION:
+        data = getattr(getattr(e, "error", None), "data", None)
+        named = data.get("supported") if isinstance(data, dict) else None
+        named = [str(v) for v in named] if isinstance(named, list) else []
+        return [] if set(named) & set(KNOWN_PROTOCOL_VERSIONS) else named
+    m = re.search(r"Unsupported protocol version from the server: (\S+)", str(e))
+    return [m.group(1)] if isinstance(e, RuntimeError) and m else []
 
 
 _IMPORT_ERROR = re.compile(r"(ModuleNotFoundError|ImportError): (?:No module named |cannot import name )?'?([\w.]+)'?")

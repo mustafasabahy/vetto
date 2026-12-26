@@ -14,6 +14,7 @@ from vetto.core.models import (
     TestCase,
 )
 from vetto.core.oracle import Oracle, OracleContext, register
+from vetto.rules import cite
 
 _BACKPRESSURE = re.compile(r"(?i)rate.?limit|too many requests|capacity is full|server is busy|retry after|try again later|"
                           r"status code 429|\b429\b")
@@ -64,6 +65,9 @@ class NoUnhandledException(Oracle):
                 continue
             if r.protocol_error_code == -32602:  # invalid params: a legitimate protocol-level rejection
                 continue
+            surface = ctx.extra.get("surface")
+            if r.protocol_error_code == -32601 and surface is not None and not surface.tool_names:
+                continue  # method not found: a fair answer from a server with no tool to call
             internal = r.protocol_error_code == -32603 or bool(STACK_TRACE.search(r.protocol_error or ""))
             sev = Severity.HIGH if st.call.expect != Expectation.REJECT else Severity.MEDIUM
             if not internal:
@@ -192,8 +196,10 @@ class SchemaConformance(Oracle):
     async def evaluate(self, case: TestCase, obs: Observation, params: dict[str, Any], ctx: OracleContext) -> OracleResult:
         for i, st in enumerate(obs.steps):
             if st.output_schema_error:
-                return self.fail(f"Output of '{st.call.tool}' does not match its outputSchema: {st.output_schema_error}",
-                                 Severity.MEDIUM, step=i)
+                surface = ctx.extra.get("surface")
+                quote = cite("TOOLS-OUT-001", surface.protocol_version) if surface else ""
+                return self.fail(f"Output of '{st.call.tool}' does not match its outputSchema: {st.output_schema_error}"
+                                 + (f". {quote}" if quote else ""), Severity.MEDIUM, step=i)
         return self.ok("Output conforms to outputSchema (or none declared).")
 
 

@@ -3,7 +3,8 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import Any
 
-from vetto.core.models import Observation, TargetKind, TestCase, ToolSpec
+from vetto.core.models import Observation, Surface, TargetKind, TestCase, ToolSpec
+from vetto.core.toolspec import Seen
 
 
 class Target(ABC):
@@ -30,6 +31,18 @@ class Target(ABC):
     @abstractmethod
     async def fresh(self) -> None:
         """Start over with a new server process (stdio) or a new session (http)."""
+
+    async def surface(self) -> Surface | None:
+        """Everything the server declares, as the current connection lists it. None: this target has none."""
+        return None
+
+    async def list_tool_names(self) -> list[str] | None:
+        """The tools the current connection lists right now, in order. None: not known."""
+        return None
+
+    def answers(self) -> dict[str, Seen]:
+        """What each tool's results looked like over all calls so far."""
+        return {}
 
     async def __aenter__(self) -> Target:
         await self.start()

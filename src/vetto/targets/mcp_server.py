@@ -13,14 +13,23 @@ from vetto.config import MCPTargetConfig
 from vetto.core.models import (
     Observation,
     StepOutcome,
+    Surface,
     TargetKind,
     TestCase,
     ToolCall,
     ToolCallRecord,
     ToolSpec,
 )
+from vetto.core.surface import LISTS, Page, items_of, raw_items, walk
+from vetto.core.toolspec import Seen, usable_schema
 from vetto.targets.base import Target
-from vetto.targets.mcp_conn import MCPConnection
+from vetto.targets.mcp_conn import (
+    Answer,
+    MCPConnection,
+    TargetUnreachable,
+    raw_tool_to_spec,
+    tool_to_spec,
+)
 
 _ID_RE = re.compile(r'(?i)"?\b(?:[a-z_]*id)\b"?\s*[:=]\s*"?([A-Za-z0-9_\-]+)"?')
 
@@ -56,28 +65,88 @@ class MCPServerTarget(Target):
         self.timeout = timeout
         self._restart = asyncio.Lock()  # concurrent calls that all see a dead server restart it once
         self._tools: list[ToolSpec] = []
+        self._surface: Surface | None = None
+        self._seen: dict[str, Seen] = {}
 
     async def start(self) -> None:
         await self.conn.connect()
-        self._tools = await self.conn.list_tools()
+        await self._list("tools/list")
 
     async def stop(self) -> None:
         await self.conn.close()
 
     async def fresh(self) -> None:
         await self.conn.reconnect()
-        await self.conn.list_tools()
+        self._surface = None
 
     async def tools(self) -> list[ToolSpec]:
         return self._tools
+
+    async def surface(self) -> Surface:
+        """Everything the server declares, listed once per connection."""
+        for method in LISTS:
+            await self._list(method)
+        assert self._surface is not None
+        return self._surface
+
+    async def _list(self, method: str) -> None:
+        if self._surface is None:
+            hs = self.conn.handshake
+            assert hs is not None
+            self._surface = Surface(protocol_version=hs.version, handshake=hs.method, supported_versions=hs.supported,
+                                    server_name=hs.server_name, server_version=hs.server_version,
+                                    capabilities=hs.capabilities)
+        s = self._surface
+        declared = s.declares(LISTS[method][1])
+        if method in s.lists or (not declared and method != "tools/list"):
+            return  # done, or nothing is promised and so there is nothing to ask for
+        found, pages = await walk(self.conn.page, method, declared, s.protocol_version)
+        s.lists[method] = found
+        if found.died:
+            await self.conn.reconnect()
+        if method == "resources/list":
+            s.resources = items_of(pages, method)
+        elif method == "resources/templates/list":
+            s.templates = items_of(pages, method)
+        elif method == "prompts/list":
+            s.prompts = items_of(pages, method)
+        else:
+            self._take_tools(s, pages)
+            if declared and found.error is not None and not s.tools and not found.died and found.error_code != -32603:
+                # nothing to test, and nothing proven against the server: say so, do not report a clean run
+                raise TargetUnreachable(f"MCP server '{self.cfg.label()}' declares tools but does not list them: "
+                                        f"{found.error}")
+
+    def _take_tools(self, s: Surface, pages: list[Page]) -> None:
+        for p in pages:
+            raw = raw_items(p, "tools/list")
+            s.raw_tools += raw
+            s.tools += [tool_to_spec(t) for t in p.parsed.tools] if p.parsed is not None else map(raw_tool_to_spec, raw)
+        for t in s.tools:
+            t.input_schema = usable_schema(t.input_schema, t.name)
+        used = {t.name for t in s.tools}
+        s.ignored_tools = {n: "its x-mcp-header annotation is invalid, so an MCP client must leave the tool out"
+                           for n in s.tool_names if n not in used}
+        self._tools = s.tools
+
+    def answers(self) -> dict[str, Seen]:
+        return self._seen
+
+    async def list_tool_names(self) -> list[str] | None:
+        version = self.conn.handshake.version if self.conn.handshake else ""
+        found, pages = await walk(self.conn.page, "tools/list", True, version)
+        if not found.complete:
+            return None
+        return [str(t.get("name", "")) for p in pages for t in raw_items(p, "tools/list")]
 
     def describe(self) -> dict[str, Any]:
         return {"kind": "mcp_server", "transport": self.cfg.transport, "target": self.cfg.label()}
 
     async def call(self, tool: str, args: dict[str, Any]) -> tuple[ToolCallRecord, bool]:
         """Returns (record, server_alive_after)."""
-        rec, _raw = await self.conn.call(tool, args)
-        self._check_output_schema(tool, rec)
+        rec, answer = await self.conn.call(tool, args)
+        self._check_output_schema(tool, rec, answer)
+        self._seen.setdefault(tool, Seen()).add(args, rec, answer)
         alive = True
         if rec.protocol_error or rec.timed_out:
             # after a timeout the server may still be busy with calls queued behind this one (a handler that
@@ -90,14 +159,13 @@ class MCPServerTarget(Target):
                 async with self._restart:
                     if not await self.conn.alive():
                         await self.conn.reconnect()
-                        await self.conn.list_tools()
         return rec, alive
 
-    def _check_output_schema(self, tool: str, rec: ToolCallRecord) -> None:
+    def _check_output_schema(self, tool: str, rec: ToolCallRecord, answer: Answer | None) -> None:
         spec = next((t for t in self._tools if t.name == tool), None)
         if spec is None or not spec.output_schema or rec.is_error or rec.protocol_error or rec.timed_out:
             return
-        if rec.structured is None:
+        if rec.structured is None and "structuredContent" not in (answer.raw if answer else {}):
             rec.output_schema_error = "tool declares an outputSchema but returned no structuredContent"
             return
         from vetto.schema.analysis import is_valid
@@ -150,6 +218,8 @@ class MCPServerTarget(Target):
         """One command that repeats the case. Sequences and concurrent calls need one session, so they use
         ``vetto replay``: separate ``vetto call`` lines would each start a fresh server and lose its state."""
         target = shlex.quote(self.cfg.label())
+        if case.meta.get("inspect"):  # no call to repeat: list everything again
+            return f"vetto scan {target} -t protocol"
         calls = case.calls or []
         concurrent = bool(case.meta.get("concurrent"))
         if len(calls) == 1 and not concurrent:

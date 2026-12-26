@@ -22,23 +22,29 @@ jobs:
         include:
           # versions are pinned: a new release is a deliberate update here, not a surprise
           - name: everything
-            min: 100  # decided cases; the pilot decided about 1.5 times this
+            min: 160  # decided cases; a local run decides about 1.4 times this
+            lists: 4  # lists (tools, resources, templates, prompts) the coverage table must show as TESTED
             cmd: node $SERVERS/node_modules/@modelcontextprotocol/server-everything/dist/index.js stdio
           - name: filesystem
-            min: 400
+            min: 500
+            lists: 3
             config: .github/official-servers/filesystem.yaml  # real paths as examples
           - name: memory
-            min: 80
+            min: 140
+            lists: 3
             cmd: node $SERVERS/node_modules/@modelcontextprotocol/server-memory/dist/index.js
             extra: --allow-side-effects --allow-destructive --env MEMORY_FILE_PATH=$WORK/memory.json
           - name: sequential-thinking
-            min: 1
+            min: 8
+            lists: 1
             cmd: node $SERVERS/node_modules/@modelcontextprotocol/server-sequential-thinking/dist/index.js
           - name: git
-            min: 450
+            min: 500
+            lists: 4
             config: .github/official-servers/git.yaml
           - name: time
-            min: 80
+            min: 110
+            lists: 4
             cmd: $PYSERVERS/bin/mcp-server-time
     steps:
       - uses: actions/checkout@v4
@@ -63,6 +69,7 @@ jobs:
           EXTRA: ${{ matrix.extra }}
           NAME: ${{ matrix.name }}
           MIN: ${{ matrix.min }}
+          LISTS: ${{ matrix.lists }}
         run: |
           export SERVERS="$RUNNER_TEMP/servers" PYSERVERS="$RUNNER_TEMP/py" WORK="$RUNNER_TEMP/work"
           set +e
@@ -80,10 +87,33 @@ jobs:
           decided=$(uv run python -c "import json,sys; d=json.load(open(sys.argv[1])); print(sum(r['verdict'] in ('pass','fail','flaky') for r in d['results']))" "out/$NAME/run.json")
           echo "$NAME: $decided decided cases (need $MIN)"
           test "$decided" -ge "$MIN" || { echo "::error::$NAME: only $decided decided cases, need $MIN"; exit 1; }
+          lists=$(uv run python -c "import json,sys; d=json.load(open(sys.argv[1])); print(sum(c['kind'] == 'list' and c['status'] == 'TESTED' for c in d['coverage']))" "out/$NAME/run.json")
+          echo "$NAME: $lists lists tested (need $LISTS)"
+          test "$lists" -eq "$LISTS" || { echo "::error::$NAME: $lists lists tested, expected $LISTS"; exit 1; }
           exit $code
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: official-${{ matrix.name }}
+          path: out
+          if-no-files-found: ignore
+
+  # servers that offer nothing, built with the Python and TypeScript SDKs, one per protocol version
+  empty:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: uv sync
+      - name: vetto must report nothing
+        run: bash .github/official-servers/empty.sh "$RUNNER_TEMP/empty" out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: official-empty
           path: out
           if-no-files-found: ignore
