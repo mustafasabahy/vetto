@@ -251,8 +251,19 @@ class BreaksLater(Raw):
 
 
 class Overloaded(BreaksOnEmoji):
+    refused: list[Any] = []
+
     def tool(self, ident: Any) -> None:
-        self.out(503, b"", "text/plain") if self.bad() else Raw.tool(self, ident)
+        if not self.bad():
+            return Raw.tool(self, ident)
+        self.refused.append(ident)
+        self.out(503, b"", "text/plain")
+
+
+def test_a_server_that_is_overloaded_is_not_asked_again() -> None:
+    refused: list[Any] = []
+    scanned(Overloaded, refused=refused)
+    assert len(refused) == 1
 
 
 def test_http_500_for_one_input_every_time_is_a_note() -> None:
