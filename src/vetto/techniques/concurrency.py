@@ -9,6 +9,7 @@ from __future__ import annotations
 from vetto.core.models import Expectation, Risk, Severity, TargetKind, TestCase, ToolCall
 from vetto.core.technique import GenerationContext, Technique, register
 from vetto.schema.analysis import tool_probes
+from vetto.targets.http import is_local
 from vetto.techniques._common import refs
 
 
@@ -22,7 +23,8 @@ class Concurrency(Technique):
 
     def generate(self, ctx: GenerationContext) -> list[TestCase]:
         cases: list[TestCase] = []
-        if not ctx.config.runs.concurrency_stress:
+        mcp = ctx.config.target.mcp
+        if not ctx.config.runs.concurrency_stress or (mcp and mcp.transport == "http" and not is_local(mcp.url)):
             return cases
         n = max(2, ctx.config.runs.concurrency * 2)
         for tool in ctx.callable_tools():

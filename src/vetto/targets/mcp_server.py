@@ -34,6 +34,7 @@ from vetto.core.surface import LISTS, Page, items_of, raw_items, walk
 from vetto.core.toolspec import Seen, usable_schema
 from vetto.targets.base import CaseSkipped, Target
 from vetto.targets.http import http_status
+from vetto.targets.http_wire import play_http
 from vetto.targets.mcp_conn import (
     Answer,
     MCPConnection,
@@ -256,7 +257,7 @@ class MCPServerTarget(Target):
         return obs
 
     async def _raw(self, case: TestCase, obs: Observation) -> None:
-        """A script for the raw client. The connection of the scan is closed first: a server may not run twice at once."""
+        """A script for the raw client. On stdio the connection of the scan is closed first: a server may not run twice at once."""
         if why := case.meta.get("why_not"):
             raise CaseSkipped(why)
         ex = self._rehearsed.pop(case.id, None)
@@ -271,9 +272,11 @@ class MCPServerTarget(Target):
         for m in (m for script in scripts for m in script if isinstance(m, dict) and m.get("method") == TOOL_CALL):
             params = m.get("params")
             self._allow(str(params.get("name")), params.get("arguments") or {}) if isinstance(params, dict) else None
-        await self.conn.close()
         hs = self.conn.handshake
         assert hs is not None
+        if self.cfg.transport == "http":
+            return await play_http(self.cfg, hs.version, scripts, greet=greet, limit=self._limit, capabilities=hs.capabilities)
+        await self.conn.close()
         return await play(self.cfg, hs.version, scripts, greet=greet, limit=self._limit, capabilities=hs.capabilities, grace=grace)
 
     async def rehearse(self, cases: list[TestCase]) -> list[TestCase]:

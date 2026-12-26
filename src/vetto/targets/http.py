@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import json
 import re
+import time
 from collections.abc import AsyncGenerator
 from typing import Any
 from urllib.parse import urlsplit
@@ -20,6 +21,7 @@ from vetto.core.frames import MAX_LINE, Watch, as_message
 _EVENT_END = re.compile(rb"\r\n\r\n|\n\n|\r\r")
 _LINE_END = re.compile(rb"\r\n|\n|\r")
 HTTP_ERROR = -1_000_000  # no code of JSON-RPC: this one minus the status is an HTTP error that holds no MCP message
+PER_SECOND, AT_ONCE = 10, 2  # requests to a server that is not on this computer
 PATIENCE = 10.0  # seconds: the longest wait a server can ask for with Retry-After
 
 
@@ -37,10 +39,24 @@ def is_local(url: str | None) -> bool:
     return (urlsplit(url or "").hostname or "") in ("localhost", "127.0.0.1", "::1")
 
 
+_turn: dict[str, float] = {}  # when the next request may go to a host
+
+
+async def polite(url: str) -> None:
+    """Wait until a server that is not on this computer may get one more request."""
+    if is_local(url):
+        return
+    host, now = urlsplit(url).netloc, time.monotonic()
+    _turn[host] = at = max(now, _turn.get(host, now))
+    _turn[host] += 1 / PER_SECOND
+    await asyncio.sleep(at - now)
+
+
 async def old_transport(url: str, headers: dict[str, str]) -> bool:
     """Is this the HTTP+SSE of MCP 2024-11-05? Its stream begins with an event that is called endpoint. No redirect is
     followed: the headers can hold a token."""
     with contextlib.suppress(Exception):
+        await polite(url)
         async with asyncio.timeout(5), create_mcp_http_client(headers=headers or None) as client, \
                 client.stream("GET", url, headers={"Accept": "text/event-stream"}) as response:
             seen = b""
@@ -91,6 +107,7 @@ def tap(client: Any, watch: Watch) -> None:
     """``client``: the HTTP client the SDK uses."""
 
     async def sent(request: Any) -> None:
+        await polite(str(request.url))
         if request.method == "POST":
             watch.whole(request.content, True)
 
@@ -98,16 +115,18 @@ def tap(client: Any, watch: Watch) -> None:
         request = response.request
         message = as_message(request.content) if request.method == "POST" else None
         watch.answer(request.method, message, response.status_code, response.headers)
-        if response.status_code >= 400 and message and "id" in message and message.get("method") not in ("initialize", "server/discover") \
-                and "error" not in (as_message(await response.aread()) or {}):
-            # The SDK would call it -32603, as if the server had broken: a proxy that is busy for a moment is no finding
+        kind = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+        spoken = kind in ("application/json", "text/event-stream")
+        if message and "id" in message and message.get("method") not in ("initialize", "server/discover") and (
+                not spoken if response.status_code < 300 else
+                response.status_code >= 400 and "error" not in (as_message(await response.aread()) or {})):
+            # The SDK would call it -32603 or -32600, as if the server had said so: a proxy that is busy for a moment is no finding
             response.headers["content-type"] = "application/json"
             response._content = json.dumps({"jsonrpc": "2.0", "id": message["id"], "error": {
                 "code": HTTP_ERROR - response.status_code, "message": f"HTTP {response.status_code} instead of an MCP answer",
                 "data": pause(response.headers)}}).encode()
             return
-        kind = response.headers.get("content-type", "").partition(";")[0].strip().lower()
-        if kind not in ("application/json", "text/event-stream") or (message is not None and "id" not in message):
+        if not spoken or (message is not None and "id" not in message):
             return  # what comes back for a notification is judged above, by its status alone
         events, body, read = Events() if kind == "text/event-stream" else None, bytearray(), response.aiter_bytes
 

@@ -42,7 +42,7 @@ from vetto.core.offered import params_of, text_of
 from vetto.core.surface import ListFailure, Page
 from vetto.rules import RULES, cite
 from vetto.safety import classify
-from vetto.targets.http import http_status, old_transport, tap
+from vetto.targets.http import AT_ONCE, http_status, is_local, old_transport, tap
 from vetto.targets.startup import StartFailure, TargetUnreachable, describe, diagnose
 from vetto.targets.wire import kill
 
@@ -239,6 +239,7 @@ class MCPConnection:
         fd, self.stderr_path = tempfile.mkstemp(prefix="vetto-stderr-", suffix=".log")
         os.close(fd)
         self._worker: asyncio.Task[None] | None = None
+        self._gate: Any = contextlib.nullcontext() if cfg.transport == "stdio" or is_local(cfg.url) else asyncio.Semaphore(AT_ONCE)
         self.reads: Callable[[str], bool] = lambda tool: False  # is this tool known to change nothing? Only then is a call ever sent again
         self._queue: asyncio.Queue[_Req | None] | None = None
         self._ready: asyncio.Future[None] | None = None
@@ -421,9 +422,10 @@ class MCPConnection:
             assert self._queue is not None
             req = _Req(op, args)
             req.fut.add_done_callback(_looked_at)
-            await self._queue.put(req)
             try:
-                return await asyncio.wait_for(asyncio.shield(req.fut), timeout)
+                async with self._gate:
+                    await self._queue.put(req)
+                    return await asyncio.wait_for(asyncio.shield(req.fut), timeout)
             except MCPError as e:
                 if http_status(e.error.code) != 429 or not tries_left or once:
                     raise

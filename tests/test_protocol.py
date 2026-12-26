@@ -139,6 +139,7 @@ def test_every_planted_bug_is_found_and_nothing_else(part: int) -> None:
 def test_every_new_rule_has_a_planted_bug() -> None:
     elsewhere = {"LC-INIT-001", "DISC-001", "STDIO-001"}  # the first two stop the scan; buggy_weather has the third
     checked = set(MESSAGES) | {r for p in PROBES.values() for r in p.rules} | {"LC-VER-003", "STDIO-002", "STDIO-004", "SUB-001"}
+    checked = {r for r in checked if not r.startswith(("HTTP-", "AUTH-"))}  # those are in tests/test_http_rules.py
     assert checked - {rule for _, _, expected in PLANTED for rule in expected} <= elsewhere
 
 
@@ -147,7 +148,7 @@ def test_the_clean_control_has_no_finding_and_is_really_checked() -> None:
         assert not result.findings(), said(result)
         verdicts = {r.case.title: r.verdict for r in result.results}
         for rule in MESSAGES:
-            if applies(rule, version) and rule not in ("RPC-ID-001", "STDIO-003", "LC-INIT-002", "LC-CAP-001", "CANCEL-004",
+            if applies(rule, version) and not rule.startswith("HTTP-") and rule not in ("RPC-ID-001", "STDIO-003", "LC-INIT-002", "LC-CAP-001", "CANCEL-004",
                                                        "META-002", "CAP-LOG-001", "LOG-001"):  # nothing there to break them
                 assert verdicts.get(RULES[rule].title) == Verdict.PASS, (version, rule)
         for name, probe in PROBES.items():
@@ -316,16 +317,16 @@ def test_every_tool_has_its_turn_before_the_raw_messages_get_their_share(monkeyp
     assert next(r for r in result.coverage if r.name == coverage.RAW).unlock == "--full"
 
 
-def test_http_is_not_supported_yet() -> None:
+def test_an_official_server_over_http_gets_no_fail_from_raw_messages() -> None:
     from tests.easy import HttpServer
 
     with HttpServer() as server:
         cfg = config_for_command(server.url)
         cfg.techniques = ["protocol"]
         result = run(cfg)
-    row = next(r for r in result.coverage if r.name == "raw messages")
-    assert row.status == coverage.UNSUPPORTED and "stdio only" in row.reason
-    assert not [r for r in result.results if "wire" in r.case.meta]
+    rows = {r.name: r.status for r in result.coverage}
+    assert [rows[x] for x in ("raw messages", "HTTP transport rules", "DNS rebinding")] == [coverage.TESTED] * 3
+    assert said(result) == {}
 
 
 # -------------------------------------------------------------------------------- nothing stays behind

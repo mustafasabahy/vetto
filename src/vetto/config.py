@@ -106,6 +106,7 @@ class SafetyConfig(_M):
     sandbox: Literal["account", "ci-ephemeral", "docker", "auto"] | None = None
     network: bool = False  # docker: leave the network on while the server is tested
     reset: str | None = None  # a command that brings the test data back. vetto runs it after each scenario
+    broken_messages: bool = False  # also send messages that break the protocol to a server at an address that is not on this computer
     allow_security_payloads: bool = True  # only ever sent to tools that are otherwise allowed
     # give the server two variables with random values, VETTO_CANARY and VETTO_CANARY_SECRET, and see whether they come back
     env_canary: bool = True
