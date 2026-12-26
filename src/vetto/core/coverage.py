@@ -75,6 +75,7 @@ PROTOCOL = {
 SECURITY = {ENVIRONMENT: ("the selected techniques leave it out", "drop --techniques / techniques:"),
             TEXTS: ("the selected techniques leave it out", "drop --techniques / techniques:"),
             CHANGES: ("there is no lock file to compare with", "vetto lock, and from then on --baseline vetto.lock.json")}
+SANDBOX = "--sandbox docker"
 HINTS = {inside.FEATURE: ("no tool with one of these hints took a call", "real arguments under examples: in vetto.yaml")}  # only in vetto's own container
 
 
@@ -167,6 +168,8 @@ def _no_case(cfg: Config) -> tuple[str, str]:
 
 
 def _tool_rows(run: RunResult, surface: Surface, cfg: Config, needs_client: dict[str, str]) -> list[CoverageRow]:
+    from vetto.box import offered
+
     decided, refused = _calls(run.results)
     asked = {st.call.tool for r in run.results for x in r.runs for st in x.observation.steps if st.call.method == TOOL_CALL}
     slow = {st.call.tool for r in run.results if r.verdict == Verdict.SKIPPED
@@ -176,6 +179,7 @@ def _tool_rows(run: RunResult, surface: Surface, cfg: Config, needs_client: dict
     account = cfg.safety.sandbox == "account"
     left = {r.case.tags[0]: r.skip_reason for r in run.results if account and r.skip_reason and ("skipped" in r.case.tags or r.case.meta.get("own"))}
     times = Counter(surface.tool_names)
+    docker = not cfg.safety._no_box and not account and offered(cfg.target.mcp)
     playable = {n for s in [*cfg.scenarios, *draft(run.tools)] for n in (s.create, s.update, s.delete)}
     rows = []
     for name in dict.fromkeys([*surface.tool_names, *specs]):
@@ -196,7 +200,7 @@ def _tool_rows(run: RunResult, surface: Surface, cfg: Config, needs_client: dict
             if name in needs_client:
                 notes.append("a valid call was tested only with a client that declines")
         elif not is_allowed(spec, cfg.safety)[0]:
-            reason, unlock, why = (left[name], "", "") if name in left and name not in cfg.safety.tool_denylist else _policy(spec, cfg, name in playable)
+            reason, unlock, why = (left[name], "", "") if name in left and name not in cfg.safety.tool_denylist else _policy(spec, cfg, name in playable, docker)
             notes += [why] if why else []
             row = _row("tool", name, SKIPPED, reason, unlock=unlock)
         elif name in needs_client:
@@ -211,7 +215,7 @@ def _tool_rows(run: RunResult, surface: Surface, cfg: Config, needs_client: dict
             reason, unlock = _no_case(cfg)
             row = _row("tool", name, SKIPPED, reason, unlock=unlock)
         if name in kept and (row.reason or row.status != TESTED):  # the container was the reason, and not the tool
-            row.reason, row.unlock = ("" if row.status != TESTED else f"{ONLY_ERRORS}: ") + kept[name][0], kept[name][1].partition(" leaves")[0]
+            row.reason, row.unlock = ("" if row.status != TESTED else f"{ONLY_ERRORS}: ") + kept[name][0], "--network" if "--network" in kept[name][1] else ""
         row.detail = "; ".join(notes)
         rows.append(row)
     return rows
@@ -250,21 +254,18 @@ def _key(name: str) -> str:
     return json.dumps(name, ensure_ascii=False)  # any name is safe as a quoted YAML key
 
 
-def _policy(tool: ToolSpec, cfg: Config, playable: bool) -> tuple[str, str, str]:
+def _policy(tool: ToolSpec, cfg: Config, playable: bool, docker: bool) -> tuple[str, str, str]:
     """(reason, unlock, detail) for a tool the safety policy keeps vetto from calling."""
     allow = f"safety.tool_allowlist: [{_key(tool.name)}]"
     if tool.name in cfg.safety.tool_denylist:
         return "listed in safety.tool_denylist", "remove it from safety.tool_denylist", ""
     if slow_by_design(tool):
         return "slow by design: it says that it waits on purpose", allow, ""
-    from vetto import box
-
-    account = "--sandbox docker (a throwaway container), or " if not cfg.safety._no_box and box.offered(cfg.target.mcp) else \
-        "--sandbox account (a test account), or " if playable else ""
+    account = "--sandbox docker (a throwaway container), or " if docker else "--sandbox account (a test account), or " if playable else ""
     if tool.risk == Risk.DESTRUCTIVE:
         return "may delete data", account + "--allow-destructive (throwaway data only)", tool.risk_reason
     if tool.risk == Risk.UNKNOWN:
-        return "vetto cannot tell whether it only reads", f"--allow-tool {tool.name}, if it does", ""
+        return "vetto cannot tell whether it only reads", (account if docker else "") + f"--allow-tool {tool.name}, if it does", ""
     return "may change data", account + "--allow-side-effects (throwaway data only)", tool.risk_reason
 
 
@@ -313,7 +314,7 @@ def _features(surface: Surface, cfg: Config) -> list[CoverageRow]:
         + ([TASKS_EXTENSION] if isinstance(extensions, dict) and TASKS_EXTENSION in extensions else []),
     }
     asked = {*surface.asked_client, *([MRTR] if surface.asked_client and surface.protocol_version == MODERN else [])}
-    rows = [_row("feature", "--sandbox docker", SKIPPED, cfg.safety._no_box)] if cfg.safety._no_box else []
+    rows = [_row("feature", SANDBOX, SKIPPED, cfg.safety._no_box)] if cfg.safety._no_box else []
     for name, why in FEATURES.items():
         if name in asked:
             rows.append(_row("feature", name, TESTED, why))
@@ -393,9 +394,9 @@ def barely(run: RunResult) -> str:
         return "The server lists no tool, no resource and no prompt. Some servers list them only when they have a key."
     called, refused = [r for r in rows if r.status == TESTED], Counter[str]()
     if not called:
-        unclear = all(r.unlock.startswith("--allow-tool") for r in rows)
+        unclear = all("--allow-tool" in r.unlock for r in rows)
         return "vetto called nothing, because it cannot tell whether a tool here only reads." if unclear else \
-            "vetto called nothing, because every tool may change data." if all(r.unlock.startswith("--allow-") for r in rows) else \
+            "vetto called nothing, because every tool may change data." if all("--allow-" in r.unlock for r in rows) else \
             "vetto called nothing. The full table says why."
     for r in run.results:
         for x in r.runs:

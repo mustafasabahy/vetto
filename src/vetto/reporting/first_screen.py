@@ -207,6 +207,8 @@ def checked(run: RunResult, again: str, width: int) -> list[str]:
         out.append(f"  {'not possible yet':<21}" + textwrap.shorten(later, width - 23, placeholder=" …"))
     if again and (value := missing_value(run)):
         out.append(f"{value[0]}: {again} {value[1]}")
+    if again and (cut_off := sum(r.kind == "tool" and r.unlock == "--network" for r in run.coverage)):
+        out.append(f"{_some(cut_off, 'tool')} wanted the network, which the container does not have. To leave it on (what they reach there is real): {again} --network")
     if unclear and again:
         some = unclear if len(unclear) <= 3 else unclear[:1]
         out.append(f"If {', '.join(some) if len(unclear) <= 3 else 'one of them'} only read{'s' if len(some) == 1 else ''}: {again} "

@@ -163,10 +163,12 @@ class MCPServerTarget(Target):
         start, before = os.path.getsize(self.conn.stderr_path), inside.counters() if inside.tops else []
         rec, answer = await self.conn.call(tool, args, timeout, method)
         self.crashed = None
+        if before and (rec.is_error or rec.protocol_error or rec.timed_out):
+            rec.refused = inside.cause(before, f"{rec.result_text}\n{rec.protocol_error}\n{self.conn.log_since(start)}", args)
         if method == TOOL_CALL:
             self._check_output_schema(tool, rec, answer)
             (seen := self._seen.setdefault(tool, Seen())).add(args, rec, answer)
-            if rec.is_error and rec.result_text == f"Error executing tool {tool}":  # all that the Python SDK says of an exception
+            if rec.is_error and rec.result_text == f"Error executing tool {tool}" and not rec.refused:  # all that the Python SDK says of an exception
                 seen.silent = seen.silent or args
                 if not self._parallel and (found := crash(self.conn.log_since(start), tool)):
                     self.crashed = found
@@ -185,7 +187,6 @@ class MCPServerTarget(Target):
                 async with self._restart:
                     if not await self.conn.alive():
                         await self.conn.reconnect()
-        rec.refused = inside.cause(before) if before else None
         return rec, alive
 
     def _allow(self, tool: str, args: dict[str, Any]) -> None:

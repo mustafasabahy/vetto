@@ -681,7 +681,7 @@ CONFIG = """target:
 
 
 @pytest.mark.parametrize(("text", "says"), [
-    ("safety:\n  sandbox: acount\n", "line 4, safety.sandbox: Input should be 'account' or 'ci-ephemeral'"),
+    ("safety:\n  sandbox: acount\n", "line 4, safety.sandbox: Input should be 'account', 'ci-ephemeral', 'docker' or 'auto'"),
     ("scenarios:\n  - item: note\n    creates: x\n    create: y\n", "line 5, scenarios[0].creates: unknown field (check the spelling)"),
     ("scenarios:\n  - item: note\n    create: y\n    holds: [is gone]\n", "line 4, scenarios[0]: 'is gone' needs a tool under delete:"),
     ("scenarios:\n  - item: note\n    create: y\n    holds: [is nice]\n", "scenarios[0].holds[0]: Input should be 'comes back'"),
@@ -727,7 +727,7 @@ def test_from_a_scan_to_a_plan_to_a_test_account(pc: Computer) -> None:
     assert scan.code == 0 and "vetto made 1 test item" in pc.vetto("show").out
     assert json.loads((pc.folder / "store").read_text()).keys() == USERS.keys()
     wrong = pc.vetto("scan", server, "--sandbox", "acount")
-    assert wrong.code == 3 and "safety.sandbox: Input should be 'account' or 'ci-ephemeral'" in wrong.out
+    assert wrong.code == 3 and "safety.sandbox: Input should be 'account', 'ci-ephemeral', 'docker' or 'auto'" in wrong.out
 
 
 def test_init_drafts_scenarios_that_a_person_accepts(pc: Computer) -> None:

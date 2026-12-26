@@ -2,15 +2,16 @@
 
 By default vetto calls no tool that may write. So `create_note`, `delete_note` and every tool whose name does not say what it does are SKIPPED. This page is about testing them without harm.
 
-There are three ways. The first is the one for most people.
+There are four ways. For a server that you start with a command, the first is the easiest.
 
 | | What vetto may call | Where to use it |
 |---|---|---|
+| `--sandbox docker` | Every tool, with every kind of input, on a copy in a throwaway container | Your own server, on a computer with Docker |
 | `--sandbox account` | Tools that create, update or delete **one** item, and only on items vetto made itself in this run | A test account, or a server you run with test data |
 | `--sandbox ci-ephemeral` | Every tool, with every kind of input | A CI job that starts the server itself and throws the data away |
 | `--allow-side-effects --allow-destructive` | Every tool, with every kind of input | A copy you can lose. vetto prints a warning |
 
-The same in `vetto.yaml`: `safety.sandbox: account`, `safety.sandbox: ci-ephemeral`, `safety.allow_side_effects: true`.
+The same in `vetto.yaml`: `safety.sandbox: docker`, `account` or `ci-ephemeral`, `safety.allow_side_effects: true`.
 
 ## Look first: `vetto plan`
 
@@ -43,6 +44,57 @@ Every argument: vetto plan 'python server.py' --sandbox account --details
 Some calls need a value that only an answer can give. The plan names it: *with 'note_id' from the answer of list_notes*. `--details` prints every argument of every call. It takes the same input as `vetto scan`: a command, a package, a URL, a folder, a client config or `vetto.yaml`.
 
 A scan never makes a call that the plan did not name. What it may repeat stands under `Also`. A time limit can only make it shorter.
+
+## A throwaway container: `--sandbox docker`
+
+```bash
+vetto scan "python server.py" --sandbox docker
+```
+
+vetto makes a container, copies your project and itself into it, installs what the server needs, takes the network away, and runs the whole test in there. Then it copies the report out and removes the container. Inside, every tool may be called, also those that delete, and also with wrong and hostile input.
+
+**This is for your own server.** It protects your computer from your own write tools. It does not contain malware: the server runs in the same container as vetto, and a hostile server could change the report.
+
+**What goes in** is a copy. Your folders are never connected to the container, so nothing that happens there reaches them.
+
+- The project folder, and the files and folders that the command, the variables and the examples name. Each keeps its path.
+- Not `.git`, `node_modules`, virtual environments and caches. A git server finds a new repository with one commit in the place of `.git`.
+- Not files that usually hold secrets: `.env`, `.npmrc`, `credentials.json`, `*.pem`, `id_rsa`, `.mcp.json` and the like. vetto names what it left out. It goes by the name of a file, so a key inside `config.py` does go in.
+- Not your home folder, and nothing above 500 MB or 50,000 files. An empty folder takes its place.
+
+**Your keys stay out.** The variables of your shell do not go in, and neither does a value from a config file that may be a secret. vetto names the ones it left out. A value goes in when you give it in the same command, with `--env API_KEY=<test value>` or as an argument. Use a test value.
+
+**There is a network only while packages are installed.** Before the server is started for the test, the container loses it. A tool that needs the network then gets an error. That is not a finding: the coverage table says that the container has no network, and names `--network`. With `--network` the network stays on, and what the server reaches there is real, also for tools that write and delete.
+
+**Limits.** The server runs as a user without rights (`nobody`), without any Linux capability, with 2 GB of memory and 512 processes. A server that wants to run as another user or needs a program that is not in the image does not start, or its tool is not judged, and vetto shows what the server said.
+
+**The first time** Docker downloads an official image: `node` for a server on Node, `ghcr.io/astral-sh/uv` for the others, about 440 MB each. vetto says so before it does.
+
+**The container is removed** at the end, and also after Ctrl+C, a crash or an error. Its name starts with `vetto-box-`. If vetto itself is killed, the container ends by itself within two hours. vetto never touches a container or an image that it did not make.
+
+If the container ends early, vetto says so, shows its last lines and stops with the exit code 4. There is no report then, and never READY.
+
+### Without Docker: `--sandbox auto`
+
+`auto` uses Docker when it answers. If it is not installed or not running, vetto says so in one sentence and calls only tools that read. `--sandbox docker` stops instead.
+
+These servers do not go into a container of vetto. vetto says why, calls only tools that read, and adds a row to the coverage table:
+
+- A server that you start with `docker run`. It is in a container already. What it may reach is what that command gives it: the folders of `-v`, the variables of `-e` and the network are the real ones.
+- A server at an address.
+- A folder with only a Dockerfile. vetto builds no image. Build it, then `vetto scan "docker run -i --rm <image>"`.
+
+### Tools that say they only read
+
+In the container vetto can also look at what a call left behind. A tool with `readOnlyHint: true` is called, and vetto compares the files and what the other tools answer, before and after. The same for `idempotentHint: true` and a second equal call.
+
+- It is a **note**, never a fail, and it names what changed: `get_note says readOnlyHint, and notes.json lost ...`.
+- Ordinary and no note: logs, caches, lock files, `__pycache__`, counters, dates and "last used". The result names them.
+- vetto sees files and answers. It does not see what a server sends elsewhere.
+
+### One call in a container
+
+`vetto call` and `vetto replay` take `--sandbox docker` too, so the command under a finding works the same way. Each makes a new container from your files as they are now.
 
 ## A test account: `--sandbox account`
 
@@ -135,7 +187,7 @@ scenarios:
 
 **Read each line before you accept it.** What stands under `holds:` is a rule, and a server that breaks it gets a **fail**. Leave out what is not true for your server. If a deleted note can still be read and nothing in it says so, leave out `is gone`.
 
-A scenario needs `--sandbox account`, or one of the other two ways. On a test account vetto also plays the drafts you did not accept. Those only show whether each tool answers valid input without a crash. They never judge a relation.
+A scenario needs `--sandbox account`, or one of the other ways. On a test account and in a container vetto also plays the drafts you did not accept. Those only show whether each tool answers valid input without a crash. They never judge a relation.
 
 What vetto does not call a fail:
 
@@ -162,4 +214,4 @@ expect:
     schema: {type: array, minItems: 3}
 ```
 
-`exact`, `contains`, `regex` and `schema` can stand together, and all of them have to hold. If one does not, twice, it is a **fail**. A tool that may write is called for `expect:` only with `ci-ephemeral` or the `--allow-*` flags, not on a test account.
+`exact`, `contains`, `regex` and `schema` can stand together, and all of them have to hold. If one does not, twice, it is a **fail**. A tool that may write is called for `expect:` only with `docker`, `ci-ephemeral` or the `--allow-*` flags, not on a test account.

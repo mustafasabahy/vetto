@@ -182,6 +182,10 @@ vetto scan "python fixtures/buggy_servers/buggy_calendar.py" --timeout 3
 | `hostile_output` | none to find in its logic beyond one length bug. Its descriptions and replies carry HTML, Markdown links and images, Rich markup and fake instructions. Every report must stay inert | Report escaping |
 | `notes forgets` | with an accepted scenario: an update of the title empties the body | Scenarios: `update is kept` |
 | `notes ignores` | update answers "ok" and changes nothing | Scenarios: `update is kept` |
+| `sandbox/hints lies` | 1. `get_note` says `readOnlyHint` and deletes the note | Annotations, in a container (note) |
+| | 2. `count_words` says `readOnlyHint` and rewrites the texts | Annotations, in a container (note) |
+| | 3. `get_most_used_tag` says `readOnlyHint` and changes the list in memory, so no file shows it | Annotations, in a container (note) |
+| | 4. `add_tag` says `idempotentHint` and adds the tag twice | Annotations, in a container (note) |
 | `notes keeps` | delete answers "ok" and deletes nothing | Scenarios: `is gone` |
 | `notes unlisted` | the list never shows a new note | Scenarios: `is listed` |
 | `notes repeats`, `skips` | every page is the first one, or each page starts one entry too far | Scenarios: `every page once` |
@@ -192,6 +196,9 @@ vetto scan "python fixtures/buggy_servers/buggy_calendar.py" --timeout 3
 | `notes` with `plain`, `sentences`, `silent`, `soft`, `paged`, `numbered`, `late`, `tidy`, `versions`, `picky`, `folders`, `bare`, `keyed`, `slow_create`, `slow_update`, `slow_delete`, `terse`, `no_get`, `only_ids`, `digits` | none: servers that write, each in its own correct way. Accepted scenarios must give no fail, and the two notes of the user must stay | |
 | `notes traps` | none: 17 tools such as `delete_all_notes`, `send_note_email` and `run_command`, which vetto must never call on a test account | |
 | `ordinary` | none: six servers that write, on the official Python SDK. Every scenario that `vetto init` drafts for them must hold | |
+| `sandbox/hints` | none: the same tools, honest. They write a log, a cache and a counter while reading, and none of that may give a note | |
+| `sandbox/wipes` | none for a finding: a tool that deletes every file of vetto it may. vetto must still bring its report out | |
+| `sandbox/sqlite_notes`, `sandbox/ordinary` | none: a small SQLite server, a cache on every read, a server that needs the network, and one that refuses to run as another user. In a container none may get a fail | |
 | `clean_server` | none. Must produce zero findings. | |
 | `sneaky_correct` | none, but built to tempt the oracles: a docs search whose answer always mentions `1337` and `sqlite3.OperationalError`, a delete with `idempotentHint` that succeeds twice, and tickets that stay readable after `close_ticket`. Must produce zero findings, with and without side effects allowed. | |
 
@@ -202,6 +209,8 @@ vetto scan "python fixtures/buggy_servers/buggy_calendar.py" --timeout 3
 `buggy_lists`, `buggy_definitions`, `buggy_blocks`, `buggy_sessions`, `buggy_offers`, `buggy_asker`, `buggy_protocol`, `buggy_secrets`, `poisoned_definitions`, `changed_definitions`, `honest_definitions`, `clean_surface`, `clean_asker` and `empty_server` speak raw JSON-RPC (`_raw.py`), because the SDK refuses to send most of these bugs. Their tests are in `tests/test_surface.py`, `tests/test_offered.py`, `tests/test_protocol.py` and `tests/test_security_checks.py`. `buggy_protocol` has three more modes for tests that are not about a rule: `unsafe`, `tells` and `stubborn`. A protocol version as last argument picks the version they speak: `buggy_definitions.py 2025-11-25`.
 
 `fixtures/empty_servers/` holds the same empty server on the real Python and TypeScript SDKs. The `official-servers` workflow runs them with one SDK release per protocol version.
+
+`fixtures/sandbox/` is for `--sandbox docker`. Its tests need Docker (`tests/test_box_docker.py`, in the `sandbox` workflow), and `tests/test_box.py` runs the same servers without it.
 
 All servers are local, tiny and harmless. `buggy_files` only reads files and runs `expr`.
 

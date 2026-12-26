@@ -845,11 +845,10 @@ class Runner:
                 res.severity = ref.severity or case.severity
             out.append(res)
         stamp(case, out, self.cfg.report.strict)
-        # the container of vetto kept something from the server: its error says nothing about it. What a payload proved stays true
-        if (why := next((st.record.refused for st in obs.steps if st.record.refused), None)) and not any(r.passed is False and r.oracle == "security_not_executed" for r in out) and (
-                any(r.passed is False for r in out) or any(st.record.is_error or st.record.protocol_error or st.record.timed_out for st in obs.steps)):
-            return [OracleResult(oracle="container", passed=None, reason=why[0])]
-        return out
+        # an error that vetto's own container caused says nothing about the server. What a payload proved stays true
+        why = next((st.record.refused for st in obs.steps if st.record.refused), None)
+        return [OracleResult(oracle="container", passed=None, reason=why[0])] if why and not any(
+            r.passed is False and r.oracle == "security_not_executed" for r in out) else out
 
     def aggregate(self, case: TestCase, runs: list[CaseRun], reproduce: str) -> CaseResult:
         decided = [r for r in runs if r.passed is not None]

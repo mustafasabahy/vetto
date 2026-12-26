@@ -16,6 +16,7 @@ from collections import Counter
 from collections.abc import Awaitable, Callable
 from contextlib import closing, suppress
 from pathlib import Path
+from typing import Any
 
 from vetto.core.models import CaseResult, Risk, ToolCallRecord, ToolSpec, Verdict
 
@@ -26,8 +27,11 @@ FEATURE, NEW = "readOnlyHint and idempotentHint", "is new"
 _ORDINARY = re.compile(r"(?i)(.*/)?([\w.-]*cache[\w.-]*|logs?|te?mp|vetto-report|node_modules|\.(venv|npm|local|config)|\.git|.*\.(logs?|lock|te?mp|pyc|pid|swp)|"
                        r".*-(wal|shm|journal))(/.*)?")
 _NETWORK = ("it tried to reach the network, and the container has none", "--network leaves the network on. What the server reaches there is then real.")
-_FULL = "try the server where it has more room."
+_FULL = "such a call cannot be tested in this container."
 _CAUSES = (_NETWORK, ("the 2 GB of memory of the container were used up", _FULL), ("the container allows no more than 512 processes", _FULL))
+# a program or a file that the server looked for: spawn rg ENOENT, open '/data/x', [Errno 13] Permission denied: '/data', rg: not found
+_LACKS = re.compile(r"spawn (\S+) E(?:NOENT|ACCES)|(?:[Nn]o such file or directory|[Pp]ermission denied|[Rr]ead-only file system)[^'\"\n]*['\"]([^'\"\n]+)['\"]|"
+                    r"(\S+): command not found|sh: \d+: (\S+): not found")
 
 
 def counters() -> list[int]:
@@ -40,9 +44,12 @@ def counters() -> list[int]:
             number("/sys/fs/cgroup/pids.events", r"\bmax (\d+)")]
 
 
-def cause(before: list[int]) -> tuple[str, str] | None:
-    """(what the container refused since then, what changes that)."""
-    return next((c for c, old, new in zip(_CAUSES, before, counters(), strict=True) if new > old), None)
+def cause(before: list[int], said: str = "", args: Any = None) -> tuple[str, str] | None:
+    """(what the container kept from the server since then, what changes that). A file or a program that the server missed counts only
+    when no argument of the call named it."""
+    given, lacks = [str(v) for v in args.values()] if isinstance(args, dict) else [], ["".join(m) for m in _LACKS.findall(said)]
+    return next((c for c, old, new in zip(_CAUSES, before, counters(), strict=True) if new > old), None) or next((
+        (f"it wants {name}, and the container does not have that, or not for the user nobody", _FULL) for name in lacks if not any(v in name or name in v for v in given)), None)
 
 
 def connected() -> bool:
@@ -91,7 +98,7 @@ def changes(old: dict[str, Content], new: dict[str, Content]) -> dict[str, str]:
         a, b = old.get(name), new.get(name)
         lost, got = ([*(Counter(x or ()) - Counter(y or ()))] for x, y in ((a, b), (b, a)))
         out[name] = NEW if a is None else "is gone" if b is None else " and ".join(
-            f"{verb} {lines[0].strip()[:120]!r}" + (f" and {len(lines) - 1} more" if lines[1:] else "") for verb, lines in (("lost", lost), ("got", got)) if lines) \
+            f"{verb} {max(lines, key=len).strip()[:120]!r}" + (f" and {len(lines) - 1} more" if lines[1:] else "") for verb, lines in (("lost", lost), ("got", got)) if lines) \
             or "has its lines in another order"
     return out
 

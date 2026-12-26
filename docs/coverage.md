@@ -22,6 +22,7 @@ When no tool, resource or prompt was seen at work, vetto does not call the serve
 - **Roots, elicitation, multi round-trip requests**: TESTED only when a tool really asked for a folder or for the user in this run. vetto then declines, so what the tool does with a real answer is not tested, and the row says so.
 - **Raw messages, progress, logging, cancellation, subscriptions**: always a row each. TESTED means that a rule judged at least one raw message about it. Progress needs a tool that sends some, and cancellation a read-only tool that takes half a second or longer; without one the row is SKIPPED. A subscription is opened and closed, but vetto causes no change, so change notifications are not tested. All of this works for servers that vetto starts with a command. Over HTTP the rows say NOT SUPPORTED YET.
 - **Secrets in the environment**: always a row. TESTED means that the server got vetto's random value and vetto looked for it in every message. When a tool says that it returns environment variables, the row names it. SKIPPED when vetto cannot know that the value arrived: over HTTP, or behind `docker run`, a script or a proxy ([why](techniques/security.md)).
+- **`readOnlyHint` and `idempotentHint`**: a row only in a container of vetto (`--sandbox docker`), where vetto can look at what a call left behind ([more](safe-writes.md)).
 - **Hidden text and orders in definitions**, **definitions compared with the lock file**: a row each. The second one needs `--baseline`, and names the items that change by themselves, because a change there cannot be seen ([more](techniques/definitions.md)).
 - **Other features**: sampling, tasks and OAuth login always have a row, whether or not the server declares them, plus every other capability it declares (extensions).
 - **Protocol versions**: a scan uses one version, the newest that both sides speak. Other versions the server names in `server/discover` get a row. If there is no version in common, that row is all there is, the verdict is NO DATA and the exit code is 4.
@@ -33,10 +34,12 @@ Capabilities a server does not declare have no row. The line under the table nam
 | Reason | What changes it |
 |---|---|
 | vetto cannot tell whether it only reads (no annotation, and a name such as `convert`) | `--allow-tool <name>` if it does |
-| may change data | `--sandbox account` with a test account ([how](safe-writes.md)), `--allow-side-effects` with data you can lose, or `--allow-tool <name>` if it only reads |
-| may delete data | `--sandbox account` with a test account, or `--allow-destructive` with data you can lose |
+| may change data | `--sandbox docker` for a server that vetto starts, `--sandbox account` with a test account ([how](safe-writes.md)), `--allow-side-effects` with data you can lose, or `--allow-tool <name>` if it only reads |
+| may delete data | `--sandbox docker` for a server that vetto starts, `--sandbox account` with a test account, or `--allow-destructive` with data you can lose |
 | on a test account: may act on more than one item, may reach people, or its name does not say what it does | the row says which. For an unclear name: a scenario that names the tool |
 | on a test account: vetto has no item of its own for it | a create tool whose answer has an id that [vetto can tell is its own](safe-writes.md), or `examples:` for what the create tool needs |
+| in a container: it needs the network, or a program, file or permission that the container does not have | `--network` for the first. For the others, a test account |
+| `--sandbox docker` was asked for and there was no container | the row says why: no Docker, a `docker run` command, an address, only a Dockerfile |
 | slow by design | `safety.tool_allowlist: ["name"]` |
 | listed in `safety.tool_denylist` | remove it from the list |
 | no answer in time | `--timeout <seconds>` |

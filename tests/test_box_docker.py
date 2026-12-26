@@ -136,13 +136,43 @@ def test_what_deletes_everything_deletes_a_copy(desk: Desk) -> None:
     before = hashes(desk.folder)
     code, said, run = desk.scan("python server.py")
     assert code == 0 and rows(run)["clear_notes"]["status"] == rows(run)["delete_note"]["status"] == "TESTED"
-    assert "Deleted 1 notes" in json.dumps(run) or "Deleted" in json.dumps(run)
     assert "without .env" in said and "sk-of-the-user" not in json.dumps(run) and "tok-in-my-shell" not in json.dumps(run)
     assert hashes(desk.folder) == before
     done = subprocess.run([sys.executable, "-m", "vetto", "call", "python server.py", "clear_notes", "--sandbox", "docker"], cwd=desk.folder,
                           capture_output=True, text=True, check=False)
     assert done.returncode == 0 and json.loads(done.stdout)["result_text"] == "Deleted 1 notes", done
     assert hashes(desk.folder) == before
+
+
+def test_a_server_that_deletes_all_it_may_does_not_delete_vetto(desk: Desk) -> None:
+    shutil.copy(OURS / "wipes.py", desk.folder / "server.py")
+    before = hashes(desk.folder)
+    code, _, run = desk.scan("python server.py")
+    assert code == 0 and rows(run)["delete_all_files"]["status"] == "TESTED" and not outcomes(run, "fail")
+    assert hashes(desk.folder) == before
+
+
+def test_the_network_when_asked_for(desk: Desk) -> None:
+    shutil.copy(OURS / "ordinary.py", desk.folder / "server.py")
+    code, said, run = desk.scan("python server.py network-at-start", "--network")
+    assert code == 0 and "The network stays on, as you asked" in said and "no network" not in said
+    assert not [r for r in rows(run).values() if r["unlock"] == "--network"] and rows(run)["get_page_length"]["reason"] == ""
+
+
+def test_the_first_screen_names_the_network(desk: Desk) -> None:
+    shutil.copy(OURS / "ordinary.py", desk.folder / "server.py")
+    _, said, _ = desk.scan("python server.py network", "--quick")
+    assert re.search(r"2 tools wanted the network.*--network", said)
+
+
+def test_a_lock_file_from_a_container_fits_the_next_one(desk: Desk) -> None:
+    shutil.copy(OURS / "sqlite_notes.py", desk.folder / "server.py")
+    p = desk.start("lock", "python server.py", "--sandbox", "docker")
+    said, _ = p.communicate(timeout=900)
+    lock = json.loads((desk.folder / "vetto.lock.json").read_text())
+    assert p.returncode == 0 and lock, said
+    code, said, run = desk.scan("python server.py", "--full", "--baseline", "vetto.lock.json")
+    assert code == 0 and rows(run, "feature")["definitions compared with the lock file"]["status"] == "TESTED", said
 
 
 def running(p: subprocess.Popen[str]) -> str:

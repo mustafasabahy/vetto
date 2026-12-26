@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from mcp.client import stdio as sdk_stdio
 
+from vetto import box
 from vetto.config import Config, config_for_command
 from vetto.core.models import RunResult, Verdict
 from vetto.core.runner import Runner
@@ -42,6 +43,10 @@ def server_cmd(name: str) -> str:
 # for the servers that hang on purpose
 mcp_conn.LIST_PATIENCE, mcp_conn.HEALTH = 6.0, 2.0
 sdk_stdio.PROCESS_TERMINATION_TIMEOUT = 0.5  # type: ignore[misc]
+
+
+# Some computers that run these tests have Docker and some do not, and a report names --sandbox docker only where it is
+box.offered = lambda mcp: False
 
 
 async def _no_raw_messages(*_a: object) -> None:

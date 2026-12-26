@@ -287,7 +287,7 @@ def test_allow_tool_unlocks_one_tool(pc: Computer) -> None:
 
 
 @pytest.mark.parametrize(("flag", "says"), [("--allow-side-effects", "tools that write, for real"),
-                                            ("--allow-destructive", "write and delete, for real"), ("--sandbox=auto", "cannot start servers in a sandbox yet")])
+                                            ("--allow-destructive", "write and delete, for real")])
 def test_flags_that_write_say_so(pc: Computer, flag: str, says: str) -> None:
     from tests.conftest import server_cmd
 

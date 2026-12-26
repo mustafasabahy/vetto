@@ -46,7 +46,7 @@ from vetto.config import (
     secrets_in,
 )
 from vetto.core.models import Risk, RunResult
-from vetto.start import DEMO, SOURCES, Server, find, printable
+from vetto.start import DEMO, SOURCES, OnlyDockerfile, Server, find, printable
 from vetto.targets.startup import StartFailure, TargetUnreachable
 
 app = typer.Typer(add_completion=False, no_args_is_help=True, rich_markup_mode="rich",
@@ -169,6 +169,19 @@ def _choose(servers: list[Server], name: str | None, yes: bool, given: dict[str,
     return pick.mcp
 
 
+def _untested(why: str, target: str, flags: dict[str, Any]) -> None:
+    from vetto.config import ReportConfig
+    from vetto.core.coverage import SANDBOX, SKIPPED
+    from vetto.core.models import CoverageRow, TargetKind
+    from vetto.core.scoring import score_run
+    from vetto.reporting import write_reports
+
+    run = RunResult(vetto_version=__version__, target={"kind": "mcp_server", "target": target}, target_kind=TargetKind.MCP_SERVER, seed=0,
+                    coverage=[CoverageRow(kind="feature", name=SANDBOX, status=SKIPPED, reason=why)])
+    score_run(run)
+    write_reports(run, None, ReportConfig(output_dir=str(flags.get("output") or "vetto-report")))
+
+
 def _resolve_config(target: str | None, config: Path | None, *, source: str | None = None, server: str | None = None,
                     yes: bool = False, run: bool = True, **flags: Any) -> Config:
     given = parse_env(flags.get("env"))
@@ -195,6 +208,8 @@ def _resolve_config(target: str | None, config: Path | None, *, source: str | No
                 _say(f"{target}: {note}." if target else f"Found {note}.", "dim")
             cfg = Config(target=TargetConfig(mcp=_choose(servers, server, yes, given, run, flags.get("sandbox"))))
     except ConfigError as e:
+        if isinstance(e, OnlyDockerfile) and flags.get("sandbox") in ("docker", "auto"):  # the report says it too
+            _untested(str(e), target or ".", flags)
         _stop(str(e))
     assert cfg.target.mcp
     cfg.target.mcp.env = {**cfg.target.mcp.env, **{k: v for k, v in given.items() if v or k in cfg.target.mcp.env}}
@@ -755,6 +770,7 @@ DOCTOR_TOOLS = (
     ("uv", "only needed to run vetto from a source checkout", "https://docs.astral.sh/uv/"),
     ("node", "needed to scan MCP servers written in JavaScript", "https://nodejs.org/"),
     ("npx", "needed to scan servers launched with 'npx -y ...'", "comes with Node.js"),
+    ("docker", "needed for --sandbox docker, which tests tools that write in a throwaway container", "https://docs.docker.com/get-docker/"),
 )
 MIN_PYTHON = (3, 12)
 
