@@ -16,7 +16,7 @@ from vetto.core.models import Evidence, RunResult, ToolCallRecord, ToolSpec
 from vetto.core.runner import fill_values
 from vetto.core.scoring import exit_code
 from vetto.core.toolspec import wants_key
-from vetto.reporting.ci import badge_json
+from vetto.reporting.ci import badge_json, markdown_summary
 from vetto.reporting.first_screen import first_screen
 from vetto.targets.startup import diagnose
 from vetto.techniques.security import opens_any_file
@@ -77,6 +77,7 @@ def test_nothing_seen_at_work_is_never_called_fine() -> None:
         assert run.verdict == "NO DATA" and exit_code(run) == 0, (kind, run.verdict, run.verdict_reasons)
         assert f"vetto could not really test this server. {run.verdict_reasons[0][:40]}" in screen(kind) and says in screen(kind), screen(kind)
         assert "found no problems" not in screen(kind) and '"no data"' in badge_json(run)
+        assert "could not really test this server. " in markdown_summary(run).splitlines()[2]
     assert "must be absolute" in screen("workbooks"), "in the server's own words"
     assert scans()["wrong_code"].verdict == "READY WITH NOTES"
 
