@@ -20,7 +20,9 @@ OUT = Path(tempfile.mkdtemp(prefix="vetto-tests-"))
 
 
 def server_cmd(name: str) -> str:
-    return f"{shlex.quote(sys.executable)} {shlex.quote(str(SERVERS / name))}.py"
+    """``name`` may carry arguments: "buggy_lists dies"."""
+    script, *args = name.split()
+    return shlex.join([sys.executable, f"{SERVERS / script}.py", *args])
 
 
 def run(cfg: Config) -> RunResult:

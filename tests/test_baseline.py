@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from tests.conftest import server_cmd
+from tests.conftest import scan_server, server_cmd
 from vetto.baseline import LockError, apply, fingerprint, read_lock, write_lock
 from vetto.cli import app
 from vetto.config import Config, Waiver
@@ -128,3 +128,10 @@ def test_sarif_points_at_a_file_that_exists(tmp_path: Path, monkeypatch: pytest.
     assert "locations" not in res and res["partialFingerprints"]["vettoFinding/v1"].startswith("vf-")
 
 
+@pytest.mark.parametrize("server", ["clean_server", "sneaky_correct", "buggy_weather", "buggy_orders"])
+def test_case_ids_of_0_2_are_unchanged(server: str) -> None:
+    """A vetto.lock.json written by 0.2 must keep working. The ids in the file come from the 0.2.0 release itself;
+    never regenerate it to make this pass. New cases are fine, a missing one is not."""
+    old = json.loads((Path(__file__).parent / "data" / "case_ids_v0.2.0.json").read_text())[server]
+    now = {r.case.id for r in scan_server(server, side_effects=True).results}
+    assert not set(old) - now
