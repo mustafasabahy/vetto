@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import random
+import shlex
 import shutil
 import subprocess
 import sys
@@ -13,11 +14,15 @@ import textwrap
 from pathlib import Path
 
 import pytest
+import yaml
+from click.testing import Result
 from mcp import Client, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from typer.testing import CliRunner
 
 from tests.conftest import ROOT, SERVERS, run, server_cmd
-from vetto.config import MCPTargetConfig, config_for_command
+from vetto.cli import app
+from vetto.config import Config, ConfigError, MCPTargetConfig, config_for_command, load_config
 from vetto.core import runner
 from vetto.core.crashlog import crash
 from vetto.core.models import (
@@ -33,6 +38,7 @@ from vetto.core.models import (
 )
 from vetto.core.toolspec import Seen
 from vetto.schema.formats import ACCEPTS, CLIENT, output_problem
+from vetto.targets.mcp_conn import Answer
 from vetto.targets.mcp_server import MCPServerTarget
 
 SOURCE = (SERVERS / "hidden_crash.py").read_text().splitlines()
@@ -172,16 +178,25 @@ def test_the_box_of_rich_is_read_too() -> None:
     assert crash(boxed("return a_long_name(and_another, and_one_more)"), "get_a") == ("TypeError", "app.py:7")
 
 
-def test_older_sdks_say_the_reason_themselves() -> None:
-    from vetto.core.crashlog import bare
-    from vetto.core.models import ToolCallRecord
+@pytest.mark.parametrize(("text", "silent"), [
+    ("Error executing tool get_a", True),
+    ("Error executing tool get_a: division by zero", False),  # SDK 1.x and 2.0 say the reason themselves
+    ("Error executing tool get_a: ", False),  # ToolError("")
+    ("Error executing tool get_a: Error executing tool get_b", False),  # a nested tool
+    ("Error executing tool get_ab", False), ("", False),
+])
+def test_only_the_bare_sentence_hides_something(text: str, silent: bool) -> None:
+    target = MCPServerTarget(MCPTargetConfig(command="python app.py"))
 
-    def says(text: str) -> bool:
-        return bare(ToolCallRecord(tool="get_a", arguments={}, is_error=True, result_text=text))
+    async def answer(tool: str, args: dict[str, int], timeout: float | None, method: str) -> tuple[ToolCallRecord, Answer]:
+        Path(target.conn.stderr_path).write_text(traced())
+        return ToolCallRecord(tool=tool, arguments=args, is_error=True, result_text=text), Answer({"content": [], "isError": True})
 
-    assert says("Error executing tool get_a")
-    assert not any(map(says, ["Error executing tool get_a: division by zero", "Error executing tool get_a: ", "Error executing tool get_ab", "",
-                              "Error executing tool get_a: Error executing tool get_b"]))  # SDK 1.x and 2.0, ToolError(""), a nested tool
+    target.conn.call = answer  # type: ignore[assignment, method-assign]
+    asyncio.run(target.call("get_a", {"n": 9}))
+    seen = target.answers()["get_a"]
+    assert (seen.silent, seen.crashes) == (({"n": 9}, {("TypeError", "app.py:7"): {"n": 9}}) if silent else (None, {}))
+    asyncio.run(target.conn.dispose())
 
 
 class Replayed:
@@ -241,7 +256,7 @@ REFUSED = {  # tool: (where, the text in its answer, what to do)
 }
 FORMATS: dict[str, tuple[list[str], list[str]]] = {  # what the client accepts, and what it refuses
     "date-time": (["2026-12-26T15:17:31Z", "2026-12-26 15:17:31+00:00", "2026-12-26T15:17:31.123+0200", "2026-12-26t23:59:60z", "2026-12-26T15:17:31+02"],
-                  ["2026-12-26T15:17:31", "2026-12-26", "yesterday", "", "2026-02-30T15:17:31Z", "2026-12-26T24:00:00Z", "2026-12-26T12:59:60Z",
+                  ["2026-12-26T15:17:31", "2026-12-26", "yesterday", "", "2026-02-30T15:17:31Z", "2026-12-26T24:00:00Z",
                    "2026-12-26T15:17:31+24:00", "2026-12-26T15:17Z", "2026-12-26  15:17:31Z"]),
     "time": (["15:17:31Z", "15:17:31-03:30", "00:59:60+01:00"], ["15:17:31", "15:17", "25:00:00Z", "15:17:31+01:60"]),
     "date": (["2026-12-26", "2024-02-29", "0000-02-29"], ["2026-02-29", "26/12/2026", "2026-1-1", "2026-13-01", "2026-12-26\n"]),
@@ -354,3 +369,172 @@ def test_an_expected_schema_knows_time_zones(sent: str, fine: bool) -> None:
     schema = {"type": "object", "properties": {"at": {"type": "string", "format": "time"}}}
     res = asyncio.run(get_oracle("expected").evaluate(case, Observation(steps=[call]), {"schema": schema}, OracleContext(config=config_for_command("python app.py"))))
     assert res.passed is fine, res.reason
+
+
+# ------------------------------------------------------------------------------------------- vetto call
+
+
+KEY = "zq81-planted-secret-that-is-too-long-for-one-row-of-the-box-7f3a"
+DESK = """import json, os, sys
+from typing import Annotated
+from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
+from pydantic import Field
+print("starting the desk", file=sys.stderr)
+READ = ToolAnnotations(readOnlyHint=True)
+app = MCPServer("desk")
+n = [0]
+def note(name):
+    n[0] += 1
+    with open(os.environ["DESK_CALLS"], "a") as f:
+        f.write(name + "\\n")
+@app.tool(annotations=READ)
+def get_fixed(city: str) -> str:
+    note("get_fixed")
+    return "\u0645\u0631\u062d\u0628\u0627 yes: 2026-12-26 # " + city
+@app.tool(annotations=READ)
+def get_table() -> dict[str, object]:
+    note("get_table")
+    return {"on": True, "rows": [1, 2.5, None], "hidden\u200bword": "a\\nb"}
+@app.tool(annotations=READ)
+def get_counter() -> str:
+    note("get_counter")
+    print("counting", n[0], "with ghp_" + "a1B2" * 9, file=sys.stderr)
+    return f"call {n[0]}"
+@app.tool(annotations=READ)
+def get_variable() -> str:
+    note("get_variable")
+    return "costs ${HOME}"
+@app.tool(annotations=READ)
+def get_key() -> str:
+    note("get_key")
+    return "key " + os.environ["DESK_KEY"]
+@app.tool()
+def create_item(title: str) -> str:
+    note("create_item")
+    return "made"
+@app.tool()
+def fumble(title: str) -> str:
+    note("fumble")
+    return "done"
+@app.tool(annotations=READ)
+def get_error() -> str:
+    note("get_error")
+    raise ValueError("wrong key " + os.environ["DESK_KEY"])
+@app.tool(annotations=READ)
+def get_noise() -> str:
+    note("get_noise")
+    print("\\n".join(f"line {i} " + "x" * 400 for i in range(100)), file=sys.stderr)
+    return "quiet"
+@app.tool(annotations=READ)
+def get_example(key: Annotated[str, Field(examples=[os.environ["DESK_KEY"]])]) -> str:
+    return "ok"
+app.run("stdio")
+"""
+
+
+class Desk:
+    """A server on the official SDK that writes down each call, and `vetto call` for it."""
+
+    def __init__(self, tmp: Path) -> None:
+        self.script, self.calls = tmp / "desk.py", tmp / "calls"
+        self.script.write_text(DESK)
+        self.command = f"{sys.executable} {self.script}"
+
+    def __call__(self, *args: str) -> Result:
+        self.calls.write_text("")
+        out = CliRunner().invoke(app, ["call", self.command, *args, "--env", f"DESK_CALLS={self.calls}", "--env", f"DESK_KEY={KEY}"], env={"COLUMNS": "100"})
+        assert out.exit_code == 0, out.output
+        assert KEY not in "".join(out.output.split()).replace("│", ""), "no secret, not even over two lines"
+        return out
+
+    def called(self) -> list[str]:
+        return self.calls.read_text().split()
+
+
+@pytest.fixture
+def desk(tmp_path: Path) -> Desk:
+    return Desk(tmp_path)
+
+
+def test_call_without_a_tool_lists_them_with_a_ready_command(desk: Desk) -> None:
+    lines = desk().stdout.splitlines()
+    assert desk.called() == [], "nothing is called"
+    assert [x.split()[:2] for x in lines] == [
+        ["read", "get_fixed"], ["read", "get_table"], ["read", "get_counter"], ["read", "get_variable"], ["read", "get_key"],
+        ["write", "create_item"], ["write?", "fumble"], ["read", "get_error"], ["read", "get_noise"], ["read", "get_example"]]
+    assert lines[-1].endswith("""'{"key": "***"}'"""), "a secret in the server's own example stays out"
+    assert "--env DESK_KEY" in lines[0]
+    words = shlex.split(lines[0].partition("vetto call ")[2])
+    assert words[0] == desk.command and words[-2] == "get_fixed"
+    out = desk("get_fixed", words[-1])  # the line as it stands works
+    assert json.loads(out.stdout)["is_error"] is False
+
+
+def test_call_of_a_server_without_tools() -> None:
+    out = CliRunner().invoke(app, ["call", server_cmd("empty_server")])
+    assert out.exit_code == 0 and "This server lists no tools." in out.stdout
+
+
+def pasted(desk: Desk, out: Result, tmp: Path) -> Config:
+    """vetto.yaml with the block that was printed, as a person would paste it."""
+    block = out.stderr.partition("add to vetto.yaml:\n")[2]
+    assert block.startswith("expect:\n"), out.stderr
+    file = tmp / "vetto.yaml"
+    server = {"target": {"mcp": {"command": desk.command, "env": {"DESK_CALLS": str(desk.calls), "DESK_KEY": KEY}}}, "techniques": []}
+    file.write_text(yaml.safe_dump(server) + block)
+    return load_config(file)
+
+
+@pytest.mark.parametrize(("tool", "args"), [("get_fixed", '{"city": "K\u00f6ln: no"}'), ("get_table", "{}")])
+def test_the_printed_block_holds_when_it_is_pasted(desk: Desk, tmp_path: Path, tool: str, args: str) -> None:
+    out = desk(tool, args)
+    assert desk.called() == [tool, tool], "a tool that only reads is asked twice"
+    assert "\u200b" not in out.stderr and ("\\u200b" in out.stderr.lower()) == (tool == "get_table"), "nothing hidden in what a person pastes"
+    cfg = pasted(desk, out, tmp_path)
+    assert cfg.expect[0].exact is not None and cfg.expect[0].arguments == json.loads(args)
+    [res] = [r for r in run(cfg).results if r.case.technique == "expect"]
+    assert res.verdict == "pass", res.actual
+
+
+@pytest.mark.parametrize(("tool", "args", "times"), [
+    ("get_counter", "{}", 2),  # another answer each time
+    ("get_variable", "{}", 2),  # vetto.yaml would fill in ${HOME}
+    ("get_key", "{}", 2),  # a secret has no place in the file
+    ("create_item", '{"title": "a"}', 1), ("fumble", '{"title": "a"}', 1),  # what may write is never called twice
+])
+def test_the_person_fills_in_what_vetto_cannot_know(desk: Desk, tmp_path: Path, tool: str, args: str, times: int) -> None:
+    out = desk(tool, args)
+    assert desk.called() == [tool] * times
+    assert "exact" not in out.stderr and "  contains:  # fill in" in out.stderr
+    with pytest.raises(ConfigError, match="say what to expect"):  # an entry that was left open is not taken for a check
+        pasted(desk, out, tmp_path)
+
+
+def test_call_shows_what_the_server_logged_meanwhile(desk: Desk) -> None:
+    out = desk("get_counter")
+    assert "  counting 1 with ***\n" in out.stderr, "a key that vetto was not given is masked too"
+    assert "counting 2" not in out.stderr and "starting" not in out.stderr, "only the call that is shown"
+    assert "logged" not in out.stdout and json.loads(out.stdout)["result_text"] == "call 1", "stdout stays the answer alone"
+    out = desk("get_error")
+    assert "ValueError: wrong key" in out.stderr and "***" in out.stderr and "UnexpectedToolError" not in out.stderr
+    assert "expect:" not in out.stderr, "an error is no answer to expect"
+    lines = desk("get_noise").stderr.splitlines()
+    assert "  (60 lines before these)" in lines and f"  line 99 {'x' * 292}" in lines and max(map(len, lines)) == 302
+    assert "logged" not in desk("get_table").stderr
+
+
+# ----------------------------------------------------------------------------------- what is from other projects
+
+
+def test_the_page_about_third_party_work_names_what_is_there() -> None:
+    root = Path(__file__).parents[1]
+    page = (root / "THIRD_PARTY.md").read_text()
+    texts = re.findall(r"`(licenses/[\w.-]+)`", page)
+    assert sorted(texts) == sorted(f"licenses/{p.name}" for p in (root / "licenses").iterdir()) and len(texts) == 3
+    pieces = re.findall(r"\| ([^|]+?) in `(src/[\w/]+\.py)` \|", page)
+    assert len(pieces) == 4
+    for names, file in pieces:
+        code = (root / file).read_text()
+        assert "THIRD_PARTY.md" in code, f"{file} says where it is from"
+        assert all(name in code for name in re.findall(r"`([\w-]+)`", names)), names

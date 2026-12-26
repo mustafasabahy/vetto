@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import shlex
 import time
@@ -12,7 +13,7 @@ from typing import Any
 from mcp_types import MISSING_REQUIRED_CLIENT_CAPABILITY
 
 from vetto.config import MCPTargetConfig
-from vetto.core.crashlog import bare, crash
+from vetto.core.crashlog import crash
 from vetto.core.frames import Watch
 from vetto.core.ledger import answer_of, as_asked, dicts, fields_of, plain, purpose
 from vetto.core.models import (
@@ -158,14 +159,14 @@ class MCPServerTarget(Target):
         """Returns (record, server_alive_after)."""
         if method == TOOL_CALL:
             self._allow(tool, args)
-        start = self.conn.log_size()
+        start = os.path.getsize(self.conn.stderr_path)
         rec, answer = await self.conn.call(tool, args, timeout, method)
         self.crashed = None
         if method == TOOL_CALL:
             self._check_output_schema(tool, rec, answer)
             (seen := self._seen.setdefault(tool, Seen())).add(args, rec, answer)
-            if bare(rec):
-                seen.silent = args if seen.silent is None else seen.silent
+            if rec.is_error and rec.result_text == f"Error executing tool {tool}":  # all that the Python SDK says of an exception
+                seen.silent = seen.silent or args
                 if not self._parallel and (found := crash(self.conn.log_since(start), tool)):
                     self.crashed = found
                     seen.crashes.setdefault(found, args)
@@ -208,8 +209,10 @@ class MCPServerTarget(Target):
         if "wire" in case.meta:
             await self._raw(case, obs)
             return obs
-        if case.meta.get("concurrent"):
+        self._parallel = bool(case.meta.get("concurrent"))
+        if self._parallel:
             await self._execute_concurrent(case, obs)
+            self._parallel = False
             obs.duration_ms = (time.perf_counter() - t0) * 1000
             return obs
         for call in case.calls or []:
@@ -275,13 +278,9 @@ class MCPServerTarget(Target):
         async def one(i: int) -> None:
             results[i] = await self.call(calls[i].tool, dict(calls[i].arguments))
 
-        self._parallel = True
-        try:
-            async with anyio.create_task_group() as tg:
-                for i in range(len(calls)):
-                    tg.start_soon(one, i)
-        finally:
-            self._parallel = False
+        async with anyio.create_task_group() as tg:
+            for i in range(len(calls)):
+                tg.start_soon(one, i)
         for call, res in zip(calls, results, strict=True):
             assert res is not None
             obs.steps.append(StepOutcome(call=call, record=res[0], server_alive_after=res[1],

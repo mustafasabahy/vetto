@@ -630,7 +630,6 @@ class Runner:
         process that has just answered this tool's ordinary input crashes in the same way."""
         from vetto.schema.analysis import tool_probes
 
-        cli = self.cfg.target.mcp.cli() if self.cfg.target.mcp else ""
         works = {t.name: t for t in run.tools if self.octx.extra.get("baselines", {}).get(t.name, (False,))[0]
                  and (t.risk == Risk.SAFE or not self._no_writes)}
         for tool, seen in [(t, s) for t, s in target.answers().items() if s.silent is not None]:
@@ -648,7 +647,7 @@ class Runner:
                             proven = found if target.crashed and target.crashed[0] == found[0] else None
                 if proven:
                     break
-            run.results.append(silent_check(tool, seen.crashes[proven] if proven else seen.silent or {}, proven, cli))
+            run.results.append(silent_check(tool, seen.crashes[proven] if proven else seen.silent or {}, proven, self.cfg.target.mcp.cli() if self.cfg.target.mcp else ""))
 
     async def _stability(self, target: Target, surface: Surface) -> list[CaseResult]:
         """List everything on the connection the scan used, then at once on a new one."""

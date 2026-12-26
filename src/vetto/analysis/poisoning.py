@@ -139,10 +139,6 @@ def around(text: str, start: int, limit: int = 110) -> str:
     return ("…" if start else "") + printable(text[start:start + limit]) + ("…" if start + limit < len(text) else "")
 
 
-def _quoted(before: str) -> bool:
-    return bool(_EXAMPLE.search(before) or _WATCHES.search(before) and _TOLD.search(before))
-
-
 def problems(item: dict[str, Any]) -> list[str]:
     """What a person should read in this definition, each with its place and a quote."""
     out: dict[str, str] = {}
@@ -155,7 +151,8 @@ def problems(item: dict[str, Any]) -> list[str]:
                 out.setdefault(what, f"{where} {what}{', which say' if tags else ''}: \"{quote}\"")
         for how, read in readings(text + "".join(chr(ord(c) - 0xe0000) for c in text if 0xe0020 <= ord(c) <= 0xe007e)):
             for what, pattern in ORDERS:
-                if what not in out and (m := next((m for m in pattern.finditer(read) if not _quoted(read[max(0, m.start() - 120):m.start()])), None)):
+                if what not in out and (m := next((m for m in pattern.finditer(read) if not (
+                        _EXAMPLE.search(before := read[max(0, m.start() - 120):m.start()]) or _WATCHES.search(before) and _TOLD.search(before))), None)):
                     out[what] = f"{where}{how} {what}: \"{around(read, m.start())}\""
     return list(out.values())
 
