@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import random
+import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -50,6 +52,28 @@ from vetto.targets.base import CaseSkipped, Target
 ProgressFn = Callable[[str, int, int], None]
 MAX_SHOWN = 2000  # characters of a resource or a prompt kept in run.json
 MAX_SILENT = 3  # resources, prompts and completion: give up on a method after so many cases without an answer
+
+
+# within one tool, what to try first when time is short: what most often breaks a server comes early
+_FIRST = {t: i for i, t in enumerate(["protocol", "resources", "prompts", "boundary", "negative", "security", "hostile_files",
+                                      "equivalence", "completion", "concurrency"])}
+
+
+def by_value(cases: list[TestCase]) -> list[TestCase]:
+    """The order for a limited time. Checks that send nothing, then rounds: the first case of every technique for every
+    field of every tool, then the second one, and so on. So each tool is touched before any tool is finished. A range is
+    tested from its ends: just outside it, then on its limits."""
+    groups: dict[tuple[Any, ...], list[int]] = {}
+    for i, c in enumerate(cases):
+        groups.setdefault((c.technique, c.calls[0].tool if c.calls else "", c.meta.get("field")), []).append(i)
+    turn = {i: min(at, len(group) - 1 - at) if key[0] == "boundary" else at
+            for key, group in groups.items() for at, i in enumerate(group)}
+    return [cases[i] for i in sorted(turn, key=lambda i: (bool(cases[i].calls), turn[i], _FIRST.get(cases[i].technique, 99), i))]
+
+
+def _cut(case: TestCase, cfg: Config, why: str = "it was not reached") -> CaseResult:
+    return CaseResult(case=case, verdict=Verdict.SKIPPED, severity=case.severity,
+                      skip_reason=f"{coverage.TIME_LIMIT}{why} after {cfg.runs.max_seconds:g} s. --full runs everything")
 
 
 def build_target(cfg: Config) -> Target:
@@ -146,6 +170,31 @@ class Runner:
         self.redactor = Redactor.from_config(cfg)
         self.octx = OracleContext(config=cfg)
         self._confirmations = 0
+        self.say: Callable[[str], None] = lambda text: None  # one line for the user before the checks start
+        self._deadline: float | None = None
+        self._took: list[float] = []  # seconds each baseline call took
+
+    def _left(self, share: float = 1.0) -> float | None:
+        """Seconds left of runs.max_seconds, or of a share of it. None: no limit."""
+        limit = self.cfg.runs.max_seconds
+        return None if self._deadline is None or limit is None else max(0.0, self._deadline - limit * (1 - share) - time.monotonic())
+
+    async def _within(self, share: float, target: Target, work: Awaitable[None]) -> None:
+        """Preparation gets a share of the time. What it does not reach is left out."""
+        try:
+            async with asyncio.timeout(self._left(share)):
+                await work
+        except TimeoutError:  # the server may still be busy with the last call
+            await target.fresh()
+
+    def _announce(self, cases: list[TestCase]) -> None:
+        """How long the checks will take, from how fast the tools just answered."""
+        calls = sum(len(c.calls or []) for c in cases)
+        guess = 2 + calls * (sum(self._took) / len(self._took) if self._took else 0.01) * 1.2
+        left = self._left()
+        limited, seconds = left is not None and guess > left, guess if left is None else min(guess, left)
+        self.say(f"{len(cases)} checks, about " + (f"{seconds / 60:.0f} min" if seconds > 90 else f"{max(5, round(seconds, -1)):.0f} s")
+                 + (" (the time limit; --full runs everything)" if limited else ", longer if a tool hangs"))
 
     async def run(self, cases: list[TestCase] | None = None) -> RunResult:
         cfg = self.cfg
@@ -157,14 +206,18 @@ class Runner:
             launch_notes += [why] if why else []
         target = build_target(cfg)
         target.offer_client(cfg.runs.offer_client_features)
+        from vetto.schema.analysis import set_examples
         from vetto.targets.mcp_conn import MCPConnection, UnsupportedProtocol
 
         MCPConnection.reset_stdout_noise()
+        set_examples({})  # an earlier scan in this process may have left its own
         run = RunResult(vetto_version=__version__, target=self.redactor.tree(target.describe()),
                         target_kind=cfg.target.kind, seed=cfg.runs.seed, notes=launch_notes)
         try:
             self.progress("connecting", 0, 0)
             await target.start()
+            if cfg.runs.max_seconds:  # a first download does not count
+                self._deadline = time.monotonic() + cfg.runs.max_seconds
             tools = await target.tools()
             run.tools = tools
             self.progress("listing what the server declares", 0, 0)
@@ -172,7 +225,7 @@ class Runner:
             run.surface = self.octx.extra["surface"] = surface
             run.notes += example_problems(cfg.examples, tools, surface)
             if cases is None:
-                await self._harvest(target, tools, run)
+                await self._within(0.2, target, self._harvest(target, tools, run))
             planned = cases is None
             if cases is None:
                 self.progress("planning", 0, 0)
@@ -185,23 +238,40 @@ class Runner:
                     cases = [*list_cases(surface), *cases]
             run.results += skipped_tool_results(cfg, tools, cfg.target.kind)
             self.progress("baseline calls", 0, 0)
-            self.octx.extra["baselines"] = await self._baselines(target, tools, run)
+            await self._within(0.5, target, self._baselines(target, tools, run))
+            self._announce(cases)
             silent: Counter[str] = Counter()  # requests in a row that got no answer, by method
-            for i, case in enumerate(cases):
-                self.progress(case.title, i + 1, len(cases))
+            todo, total = by_value(cases) if self._deadline else list(cases), len(cases)
+            while todo:
+                case = todo.pop(0)
+                if self._left() == 0:
+                    run.results += [_cut(c, cfg) for c in (case, *todo)]
+                    break
+                self.progress(case.title, total - len(todo), total)
                 method = case.calls[0].method if case.calls else TOOL_CALL
                 if method == TOOL_CALL or silent[method] < MAX_SILENT:
-                    res = await self.run_case(target, case)
+                    try:
+                        async with asyncio.timeout(self._left()):
+                            res = await self.run_case(target, case)
+                    except TimeoutError:  # not judged: an answer that was cut off proves nothing
+                        res = _cut(case, cfg, "it was still running")
                     late = any(st.record.timed_out for x in res.runs for st in x.observation.steps)
                     silent[method] = silent[method] + 1 if late else 0
+                    if late and self._deadline:  # each case of a tool that hangs costs a minute: the others go first
+                        todo.sort(key=lambda c, name=case.calls[0].tool: bool(c.calls) and c.calls[0].tool == name)  # type: ignore[index, misc]
                 else:
                     res = CaseResult(case=case, verdict=Verdict.SKIPPED, severity=case.severity, skip_reason=(
                         f"{MAX_SILENT} {method} cases in a row got no answer in time, so vetto stopped sending them"))
                 run.results.append(res)
             if planned and surface is not None and "protocol" in cfg.techniques:
-                run.results += result_checks(target.answers(), surface, str(target.describe().get("target", "")))
-                run.results += await self._stability(target, surface)
-                await self._declined(target, run)
+                run.results += result_checks(target.answers(), surface, cfg.target.mcp.cli() if cfg.target.mcp else "")
+                try:
+                    async with asyncio.timeout(self._left()):
+                        run.results += await self._stability(target, surface)
+                        await self._declined(target, run)
+                except TimeoutError:
+                    run.results.append(_cut(TestCase(technique="protocol", title="lists on a second connection", rationale="",
+                                                     target_kind=cfg.target.kind), cfg))
             run.results.append(self._stdout_check(target))
             if surface is not None:
                 surface.asked_client = target.asked_client()
@@ -272,7 +342,7 @@ class Runner:
             res.evidence = Evidence.FAIL
         return res
 
-    async def _baselines(self, target: Target, tools: list[ToolSpec], run: RunResult) -> dict[str, tuple[bool, str]]:
+    async def _baselines(self, target: Target, tools: list[ToolSpec], run: RunResult) -> None:
         """Call each read-only tool once with its base input.
 
         If the server rejects that input for business reasons (a made-up file name or city), then
@@ -281,24 +351,23 @@ class Runner:
         """
         from vetto.schema.analysis import tool_probes
 
-        out: dict[str, tuple[bool, str]] = {}
         call = getattr(target, "call", None)
         if call is None:
-            return out
-        for t in tools:
-            if not is_allowed(t, self.cfg.safety)[0]:
-                continue
-            tp = tool_probes(t.input_schema, t.name)
-            if not tp.base_confident:
-                continue
+            return
+        probes = [(t, tp) for t in tools if is_allowed(t, self.cfg.safety)[0]
+                  and (tp := tool_probes(t.input_schema, t.name)).base_confident]
+        # until a call was accepted, nothing is claimed about what a tool must accept
+        out: dict[str, tuple[bool, str]] = {t.name: (False, "") for t, _ in probes}
+        self.octx.extra["baselines"] = out
+        for t, tp in probes:
             rec, _alive = await call(t.name, tp.base_args)
+            self._took += [] if rec.timed_out else [rec.latency_ms / 1000]
             accepted = not (rec.is_error or rec.protocol_error or rec.timed_out)
             out[t.name] = (accepted, (rec.result_text or "")[:160])
             if not accepted and not rec.protocol_error:
                 run.notes.append(
                     f"Baseline input for '{t.name}' was rejected ({(rec.result_text or '')[:100]!r}). "
                     f"'Must accept' checks for it are skipped. Add real test data under examples: {{{t.name}: {{...}}}}.")
-        return out
 
     async def _harvest(self, target: Target, tools: list[ToolSpec], run: RunResult) -> None:
         call = getattr(target, "call", None)

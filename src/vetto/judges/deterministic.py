@@ -164,8 +164,8 @@ class AcceptsValid(Oracle):
                 return self.fail(f"Valid input was rejected by '{st.call.tool}': {msg}", Severity.HIGH, step=i)
         if not checked:
             if unknown:
-                return self.skip(f"Baseline input for {unknown[0]!r} was rejected by the server, so 'must accept' "
-                                 "cannot be judged. Provide real test data in config 'examples'.")
+                return self.skip(f"vetto knows no input that {unknown[0]!r} accepts, so 'must accept' cannot be judged. "
+                                 "Provide real test data in config 'examples'.")
             return self.skip("No 'must accept' steps in this case.")
         return self.ok("Valid input accepted.")
 

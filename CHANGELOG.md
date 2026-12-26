@@ -7,6 +7,19 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- **`vetto scan` takes what you already have**: a command, an npm or PyPI package, a URL, a project folder, or the config of
+  an MCP client (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `claude_desktop_config.json`). Without an argument it
+  looks in the current folder. `--from claude-desktop | cursor | windsurf | vscode` reads the config of an app, `--server`
+  picks a server. See `docs/first-steps.md`.
+- A package, or a command from a file, is shown and confirmed before it runs. Without a terminal it needs `--yes`.
+- Missing values are asked for with hidden input. Where nobody can be asked, vetto names the repository secrets to add.
+- A server that does not start gets one cause, one fix and its last lines, never a traceback.
+- A first screen of at most 25 lines: one sentence, up to three things to fix with the reason, a command and a fix, and what
+  was checked. `--details` and `vetto show` print the rest. Without a terminal the details follow as before.
+- `vetto demo` scans a small server that comes with vetto.
+- `vetto ci` writes a GitHub workflow for your server, without any secret in it.
+- `--quick` (one minute) and `--full`, `runs.max_seconds`. `--allow-tool NAME`, `--header "Name: value"`, and `--env NAME` to
+  pass on a variable of your shell. `--sandbox auto` only says that it is not available yet.
 - **Coverage table** in the terminal, `summary.md`, `run.json` and the GitHub job summary: one row for every tool,
   resource, resource template, prompt and list the server declares, marked TESTED, SKIPPED (with the reason and the
   flag or config line that changes it) or NOT SUPPORTED YET. Subscriptions, elicitation, sampling, multi round-trip
@@ -37,6 +50,13 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The `official-servers` workflow also scans empty servers built with six releases of the Python and TypeScript SDKs.
 
 ### Changed
+- A scan on your computer stops after three minutes. What it left out is SKIPPED with that reason. In CI, and with
+  `--full`, there is no limit, as before.
+- The terminal report starts with the first screen instead of the Report Card table. The files are unchanged.
+- `add(a, b)` with two numbers, described as adding numbers, counts as a tool that reads.
+- `--allow-side-effects` and `--allow-destructive` print a warning.
+- Plain `vetto scan` in a folder with a `vetto.yaml` shows the command and asks first on a terminal. `vetto scan vetto.yaml`,
+  `-c` and `--yes` do not ask, and without a terminal it runs as before.
 - Case and finding ids from 0.2 are unchanged, so an existing `vetto.lock.json` keeps working. The new checks can add
   findings it does not list. Run `vetto lock` again to accept them.
 - The verdict reasons say how many tools were not tested.
@@ -45,6 +65,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `scripts/benchmark.py` and `scripts/zoo.yaml`. The script had not worked since the letter grades were removed.
 
 ### Fixed
+- Secrets in the arguments or the URL of a server could reach reports and repro commands. Everything in `env`, headers,
+  arguments and URLs is masked now, also in `vetto call` and in error messages. `vetto init` wrote a secret typed as part of
+  the command into `vetto.yaml`.
+- A tool name with shell characters was not quoted in the repro command.
 - A name from the server that contains `@` could mention a GitHub user or team in a job summary or comment.
 - One tool with a broken definition (`inputSchema: null`) ended the whole scan. It is a finding now, and the other
   tools are tested.

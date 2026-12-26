@@ -36,6 +36,7 @@ SKIPPED: Status = "SKIPPED"
 UNSUPPORTED: Status = "NOT SUPPORTED YET"
 
 DECIDED = (Verdict.PASS, Verdict.FAIL, Verdict.FLAKY)
+TIME_LIMIT = "time limit: "  # how the reason of a case starts that runs.max_seconds left out
 DECLARED = "declared by the server"
 TASKS_EXTENSION = "io.modelcontextprotocol/tasks"
 
@@ -67,7 +68,20 @@ def build(run: RunResult, surface: Surface, cfg: Config) -> list[CoverageRow]:
     rows += _other_capabilities(surface)
     rows += [_row("protocol version", v, UNSUPPORTED, f"a scan tests one version; this one used {surface.protocol_version}")
              for v in dict.fromkeys(surface.supported_versions) if v != surface.protocol_version]
+    left = Counter(k for r in cut(run) for k in {(c.method, "" if c.method == COMPLETE else c.tool) for c in r.case.calls or []})
+    sent = {"tool": TOOL_CALL, "resource": READ, "template": READ, "prompt": PROMPT, "completion": COMPLETE}
+    for row in rows:
+        if n := left[(sent.get(row.kind, ""), "" if row.kind == "completion" else row.name)]:
+            row.detail = "; ".join(x for x in (row.detail, f"{n} checks not run") if x)
+            if row.status == SKIPPED or not row.reason:
+                row.reason = "the time limit ended first" if row.status == SKIPPED else "the time limit left out some checks"
+                row.unlock = "--full"
     return rows
+
+
+def cut(run: RunResult) -> list[CaseResult]:
+    """What was planned and not run because of runs.max_seconds."""
+    return [r for r in run.results if (r.skip_reason or "").startswith(TIME_LIMIT)]
 
 
 def _row(kind: str, name: str, status: Status, reason: str = "", *, unlock: str = "", detail: str = "") -> CoverageRow:
@@ -211,7 +225,7 @@ def _policy(tool: ToolSpec, cfg: Config) -> tuple[str, str, str]:
         return "slow by design: it says that it waits on purpose", allow, ""
     if tool.risk == Risk.DESTRUCTIVE:
         return "may delete data", "--allow-destructive (sandbox only)", tool.risk_reason
-    return "may change data", "--allow-side-effects (sandbox only)", tool.risk_reason
+    return "may change data", "--allow-side-effects (sandbox only), or --allow-tool <name> if it only reads", tool.risk_reason
 
 
 # ----------------------------------------------------------------------------- the rest

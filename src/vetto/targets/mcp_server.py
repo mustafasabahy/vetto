@@ -77,7 +77,7 @@ class MCPServerTarget(Target):
         await self._list("tools/list")
 
     async def stop(self) -> None:
-        await self.conn.close()
+        await self.conn.dispose()
 
     async def fresh(self) -> None:
         await self.conn.reconnect()
@@ -231,7 +231,7 @@ class MCPServerTarget(Target):
     def reproduce(self, case: TestCase) -> str:
         """One command that repeats the case. Sequences and concurrent calls need one session, so they use
         ``vetto replay``: separate ``vetto call`` lines would each start a fresh server and lose its state."""
-        target = shlex.quote(self.cfg.label())
+        target = self.cfg.cli()
         if case.meta.get("inspect"):  # no call to repeat: list everything again
             return f"vetto scan {target} -t protocol"
         calls = case.calls or []
@@ -239,7 +239,7 @@ class MCPServerTarget(Target):
         offers = " --offer-client-features" if self.conn.offer_client else ""
         if len(calls) == 1 and calls[0].method == TOOL_CALL and not concurrent and not offers:
             args = json.dumps(calls[0].arguments, ensure_ascii=False)
-            return f"vetto call {target} {calls[0].tool} {shlex.quote(args)}"
+            return f"vetto call {target} {shlex.quote(calls[0].tool)} {shlex.quote(args)}"
         steps = json.dumps([replay_step(c) for c in calls], ensure_ascii=False, separators=(",", ":"))
         return f"vetto replay {target} {shlex.quote(steps)}" + (" --concurrent" if concurrent else "") + offers
 

@@ -1,6 +1,6 @@
 # Configuration reference (`vetto.yaml`)
 
-Zero config works for MCP servers: `vetto scan "<command or URL>"`. A config file is for fine control: real example inputs, safety lists, waivers. `vetto init` writes one. `${VAR}` and `${VAR:-default}` are replaced from the environment, so secrets stay out of the file.
+Zero config works for MCP servers: see [first-steps.md](first-steps.md). A config file is for fine control: real example inputs, safety lists, waivers. `vetto init` writes one. `${VAR}` and `${VAR:-default}` are replaced from the environment, so secrets stay out of the file.
 
 ```yaml
 target:
@@ -39,6 +39,7 @@ runs:
   max_listed_items: 50          # resources, templates and prompts tested in one scan, each; the rest are SKIPPED
   offer_client_features: false  # declare roots and elicitation for the whole scan (vetto declines both)
   max_confirmations: 40         # each fail runs again in a fresh server process before it is reported
+  max_seconds: null             # stop after this long, the most telling checks first. Default: 180 on your computer, none in CI
 
 report:
   formats: [terminal, json, markdown]   # also: junit, sarif, badge
@@ -92,10 +93,10 @@ harvest:
 
 ## Environment for the server
 
-A stdio server does not inherit your shell environment: the MCP client passes only a few safe variables such as `PATH` and `HOME`. Put what the server needs in `target.mcp.env`, or pass it on the command line:
+A stdio server does not inherit your shell environment: the MCP client passes only a few safe variables such as `PATH` and `HOME`. Put what the server needs in `target.mcp.env`, or pass it on the command line. `--env NAME` alone passes on the variable of your shell, so its value is not in your shell history:
 
 ```bash
-vetto scan "npx my-server" --env API_TOKEN=$API_TOKEN --env ALLOWED_PATHS=/tmp/sandbox
+vetto scan "npx my-server" --env API_TOKEN --env ALLOWED_PATHS=/tmp/sandbox
 vetto call "npx my-server" read_file '{"path": "/tmp/sandbox/a.md"}' --env ALLOWED_PATHS=/tmp/sandbox
 ```
 
