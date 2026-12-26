@@ -176,6 +176,33 @@ def example_problems(examples: dict[str, dict[str, Any]], tools: list[ToolSpec],
     return notes
 
 
+def fill_values(cfg: Config, tools: list[ToolSpec], surface: Surface | None = None) -> list[str]:
+    """Put each of cfg.values into the examples of everything that has a parameter of that name. Says where it went.
+    A tool that may write is left out, also when it may be called: it could write over the file somebody named for reading."""
+    from vetto.schema.analysis import resolve, types_of
+
+    takes: dict[str, dict[str, Any]] = {t.name: resolve(t.input_schema or {}, t.input_schema or {}).get("properties") or {} for t in tools}
+    for i in [*surface.prompts, *surface.templates] if surface else []:
+        takes.setdefault(i.id, {a["name"]: {"type": "string"} for a in i.arguments})
+    said = []
+    writes = {t.name for t in tools if t.risk != Risk.SAFE and t.name not in cfg.safety.tool_allowlist}
+    for name, value in cfg.values.items():
+        where = [n for n, fields in takes.items() if name in fields and n not in writes]
+        if not where and any(name in takes[n] for n in writes):
+            said.append(f"Only tools that may write have a parameter called '{name}', so that example is not used. Use examples: in vetto.yaml.")
+            continue
+        for n in where:
+            field = resolve(takes[n][name], next((t.input_schema or {} for t in tools if t.name == n), {}))
+            typed = value
+            if isinstance(value, str) and types_of(field) and "string" not in types_of(field):
+                with contextlib.suppress(ValueError):
+                    typed = json.loads(value)
+            cfg.examples.setdefault(n, {}).setdefault(name, typed)
+        said.append(f"The example for '{name}' is used by {', '.join(where[:4])}{f' and {len(where) - 4} more' if len(where) > 4 else ''}."
+                    if where else f"Nothing in this server has a parameter called '{name}', so that example is not used.")
+    return said
+
+
 class Runner:
     def __init__(self, cfg: Config, progress: ProgressFn | None = None) -> None:
         self.cfg = cfg
@@ -244,6 +271,9 @@ class Runner:
             self.progress("listing what the server declares", 0, 0)
             surface = await target.surface()
             run.surface = self.octx.extra["surface"] = surface
+            for line in fill_values(cfg, tools, surface):
+                self.say(line)
+                run.notes.append(line)
             run.notes += example_problems(cfg.examples, tools, surface)
             if cases is None:
                 await self._within(0.2, target, self._harvest(target, tools, run))

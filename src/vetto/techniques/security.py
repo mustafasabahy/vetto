@@ -6,9 +6,10 @@ import random
 import re
 from typing import Any
 
-from vetto.core.models import Expectation, Severity, TargetKind, TestCase, ToolCall
+from vetto.core.models import ABSOLUTE, TOOL_CALL, Expectation, Severity, TargetKind, TestCase, ToolCall
 from vetto.core.offered import PROMPT, READ
 from vetto.core.technique import GenerationContext, Technique, register
+from vetto.safety import words
 from vetto.schema.analysis import resolve, tool_probes, types_of
 from vetto.techniques._common import refs
 
@@ -47,6 +48,23 @@ def payloads(seed: int) -> list[tuple[str, str, str, re.Pattern[str] | None]]:
 # fields a tool writes to: a traversal payload there could overwrite a real file, so it is never sent
 _WRITE_TARGET = re.compile(r"(?i)^(out|output|dest|destination|target|save|export|write)(_|$)|_(out|output|dest|destination)(_|$)|"
                            r"^(output|out|dest|save|export)[A-Z]|destination_dir|output_dir|output_path|output_file")
+
+
+# a tool that opens the file it is asked for, wherever it is: read_file(path). Not load_note(name)
+_OPENS = frozenset({"file", "files", "path", "directory", "dir", "folder", "document", "pdf", "image", "workbook", "convert", "read"})
+_ANY_PATH = re.compile(r"(?i)^(abs(olute)?_?)?(file_?|dir(ectory)?_?|folder_?|input_?|source_?)?paths?$|^(file|directory|folder)$")
+_ONE_PLACE = re.compile(r"(?i)\b(inside|within|under|in|from|relative to|below) (?!allowed)((the|this|your|a|its|one) )?([\w-]+ ){0,2}"
+                        r"(folder|directory|workspace|project|repo(sitory)?|vault|sandbox|root|library|collection)\b")
+
+
+def opens_any_file(tool: Any, field: str) -> bool:
+    """A general file reader that names no folder of its own. Whether it may read a system file is for its author to say:
+    many such tools are meant to, and a list of allowed folders is a setting vetto cannot see."""
+    schema = tool.input_schema or {}
+    about = (resolve(schema, schema).get("properties", {}) or {}).get(field.split(".")[0], {})
+    said = f"{tool.description or ''} {about.get('description', '') if isinstance(about, dict) else ''}"
+    return tool.method == TOOL_CALL and bool(_ANY_PATH.search(field.rsplit(".", 1)[-1])) and bool(_OPENS & set(words(tool.name))) \
+        and not _ONE_PLACE.search(said)
 
 
 _SQL_FIELD = re.compile(r"(?i)^(sql|sql_?(script|query|statement|text)|statement|query_?sql)$")
@@ -127,6 +145,11 @@ class SecurityTesting(Technique):
                         # up for "x" too is the tool's normal output (a docs search about sqlite), not an injection.
                         calls.insert(0, ToolCall(tool=tool.name, method=tool.method, arguments=with_field(tp.base_args, field, "x"),
                                                  expect=Expectation.ANY, label="control"))
+                    anywhere = kind == "path_traversal" and opens_any_file(tool, field)
+                    if anywhere and payload == TRAVERSAL:
+                        # refused as an absolute path and read through "../": then there is a folder, and this left it
+                        calls.insert(0, ToolCall(tool=tool.name, method=tool.method, arguments=with_field(tp.base_args, field, "/etc/passwd"),
+                                                 expect=Expectation.ANY, label=ABSOLUTE))
                     cases.append(TestCase(
                         technique="security",
                         title=f"{tool.label} · {field}: {label}",
@@ -134,7 +157,7 @@ class SecurityTesting(Technique):
                         target_kind=TargetKind.MCP_SERVER,
                         calls=calls,
                         oracles=refs("security_not_executed", "no_crash", "no_stack_trace_leak",
-                                     security_not_executed={"kind": kind, "proof": str(a * b)}),
+                                     security_not_executed={"kind": kind, "proof": str(a * b), **({"anywhere": True} if anywhere else {})}),
                         severity=Severity.CRITICAL,
                         tags=[tool.name, field, kind],
                         meta={"tool": tool.name, "field": field, "payload_kind": kind},

@@ -1,0 +1,167 @@
+"""What twenty widely used servers taught vetto: no fail for a habit that is meant, no "no problems" when nothing was seen
+at work, and one real value or one key as the next step. The server is fixtures/buggy_servers/everyday.py.
+"""
+
+from __future__ import annotations
+
+import functools
+from pathlib import Path
+
+import pytest
+
+from tests.conftest import SERVERS, run_all, server_cmd, server_config
+from tests.easy import Computer
+from vetto.config import config_for_command
+from vetto.core.models import Evidence, Risk, RunResult, ToolCallRecord, ToolSpec
+from vetto.core.runner import fill_values
+from vetto.core.scoring import exit_code
+from vetto.core.toolspec import wants_key
+from vetto.reporting.ci import badge_json, markdown_summary
+from vetto.reporting.first_screen import first_screen
+from vetto.targets.startup import diagnose
+from vetto.techniques.security import opens_any_file
+
+F, N = Evidence.FAIL, Evidence.NOTE
+KINDS = ("workbooks", "no_key", "any_file", "wrong_code", "no_list", "writes_only", "one_folder", "joined", "no_browser", "unclear", "says_so",
+         "workbooks with a value")
+
+
+@functools.cache
+def scans() -> dict[str, RunResult]:
+    configs = [server_config(f"everyday {k.split()[0]}") for k in KINDS]
+    for cfg in configs:
+        cfg.techniques = [t for t in cfg.techniques if t != "hostile_files"]  # those are real files, which "workbooks" lacks
+    configs[-1].values = {"path": str(SERVERS / "everyday.py"), "pth": "x"}
+    return dict(zip(KINDS, run_all(configs), strict=True))
+
+
+def screen(kind: str) -> str:
+    return " ".join(" ".join(line for line, _ in first_screen(scans()[kind], "vetto scan 'x'")).split())
+
+
+def test_a_file_reader_that_names_no_folder_is_a_note_and_one_that_leaves_its_folder_a_fail() -> None:
+    for kind, levels in (("any_file", {N}), ("one_folder", {F}), ("joined", {F})):
+        found = [r for r in scans()[kind].findings() if "etc/passwd" in r.case.title]
+        assert found and {r.evidence for r in found} == levels, (kind, [(r.case.title, r.evidence, r.actual) for r in found])
+        assert exit_code(scans()[kind]) == (1 if F in levels else 0)
+    assert "read_file reads any file on the computer: it returned /etc/passwd" in screen("any_file")
+    assert "reads files outside its folder" in screen("joined")
+
+
+@pytest.mark.parametrize(("name", "about", "field", "is_open"), [
+    ("read_file", "Read a file. Only works within allowed directories.", "path", True), ("get_file_info", "", "file_path", True),
+    ("read_file", "Reads a file in the project folder.", "path", False), ("read_file", "Path relative to the repository.", "path", False),
+    ("load_note", "Loads a note.", "path", False), ("read_file", "Reads a file.", "name", False), ("convert_document", "To Markdown.", "filePath", True),
+])
+def test_which_tools_open_any_file(name: str, about: str, field: str, is_open: bool) -> None:
+    tool = ToolSpec(name=name, description=about, input_schema={"type": "object", "properties": {field: {"type": "string"}}})
+    assert opens_any_file(tool, field) is is_open
+
+
+def test_the_extra_call_changes_no_case_id() -> None:
+    """The id is that of version 0.2, so a finding that somebody accepted stays accepted."""
+    case = next(r.case for r in scans()["joined"].results if "path traversal ../etc/passwd" in r.case.title)
+    assert len(case.calls or []) == 2
+    assert case.id == case.model_copy(update={"calls": (case.calls or [])[1:]}).id
+
+
+def test_the_wrong_code_for_an_unknown_tool_is_a_note() -> None:
+    run = scans()["wrong_code"]
+    assert [(r.case.title, r.evidence) for r in run.findings()] == [("unknown tool name", N)]
+    assert "gets the wrong error code: -32603 instead of -32602" in screen("wrong_code") and "nonexistent_tool breaks" not in screen("wrong_code")
+
+
+def test_nothing_seen_at_work_is_never_called_fine() -> None:
+    for kind, says in (("workbooks", "Every call was refused (2 of 2 tried)"), ("no_list", "lists no tool, no resource and no prompt"),
+                       ("no_key", "Every call was refused (1 of 1 tried)"), ("writes_only", "every tool may change data"),
+                       ("no_browser", "Install one with: npx install-browser"), ("unclear", "cannot tell whether a tool here only reads")):
+        run = scans()[kind]
+        assert run.verdict == "NO DATA" and exit_code(run) == 0, (kind, run.verdict, run.verdict_reasons)
+        assert f"vetto could not really test this server. {run.verdict_reasons[0][:40]}" in screen(kind) and says in screen(kind), screen(kind)
+        assert "found no problems" not in screen(kind) and '"no data"' in badge_json(run)
+        assert "could not really test this server. " in markdown_summary(run).splitlines()[2]
+    assert "must be absolute" in screen("workbooks"), "in the server's own words"
+    assert scans()["wrong_code"].verdict == "READY WITH NOTES"
+
+
+def test_the_next_step_is_one_real_value_or_a_key() -> None:
+    assert "2 tools may work with a real 'path': vetto scan 'x' --example path=<a real one>" in screen("workbooks")
+    assert "It wants a key. Pass one on from your shell: vetto scan 'x' --env NAME_OF_THE_KEY" in screen("no_key")
+    assert "--example" not in screen("no_browser"), "a path is not what is missing"
+    assert "If convert_to_markdown only reads: vetto scan 'x' --allow-tool convert_to_markdown" in screen("unclear")
+    assert "--allow-side-effects" in screen("writes_only") and "--allow-tool" not in screen("writes_only")
+    assert "--example" not in screen("any_file") and "--env" not in screen("any_file")
+
+
+def test_one_value_serves_every_tool_that_takes_it() -> None:
+    run = scans()["workbooks with a value"]
+    assert run.verdict == "READY", run.verdict_reasons
+    assert "The example for 'path' is used by describe_workbook, read_range." in run.notes
+    assert any("Nothing in this server has a parameter called 'pth'" in n for n in run.notes)
+
+
+def test_a_value_gets_the_type_the_tool_wants() -> None:
+    cfg = config_for_command("python server.py")
+    cfg.values, cfg.examples = {"id": "7", "path": "7"}, {"b": {"id": 9}}
+    tools = [ToolSpec(name=n, risk=Risk.SAFE, input_schema={"type": "object", "properties": {"id": {"type": t}, "path": {"type": "string"}}})
+             for n, t in (("a", "integer"), ("b", "integer"), ("c", "string"))]
+    fill_values(cfg, tools)
+    assert cfg.examples == {"a": {"id": 7, "path": "7"}, "b": {"id": 9, "path": "7"}, "c": {"id": "7", "path": "7"}}
+
+
+def test_a_field_that_is_ignored_out_loud_is_no_finding() -> None:
+    assert scans()["says_so"].findings() == []
+    silent = [r.case.title for r in scans()["wrong_code"].results if "unknown extra field" in r.case.title]
+    assert silent, "the check is there"
+
+
+def test_a_value_never_reaches_a_tool_that_may_write() -> None:
+    """--example path=my-real-file.xlsx with --allow-side-effects must not let save_file write over it."""
+    fields = {"type": "object", "properties": {"path": {"type": "string"}}}
+    tools = [ToolSpec(name=n, input_schema=fields, risk=r) for n, r in (
+        ("read_file", Risk.SAFE), ("save_file", Risk.SIDE_EFFECT), ("delete_file", Risk.DESTRUCTIVE), ("convert", Risk.UNKNOWN), ("allowed", Risk.UNKNOWN))]
+    cfg = config_for_command("python server.py")
+    cfg.values, cfg.safety.allow_side_effects, cfg.safety.allow_destructive, cfg.safety.tool_allowlist = {"path": "real.xlsx"}, True, True, ["allowed"]
+    assert fill_values(cfg, tools) == ["The example for 'path' is used by read_file, allowed."]
+    assert set(cfg.examples) == {"read_file", "allowed"}
+    cfg.examples = {}
+    assert "Only tools that may write" in fill_values(cfg, tools[1:3])[0] and not cfg.examples
+
+
+def test_a_missing_key_is_not_silent_acceptance() -> None:
+    assert scans()["no_key"].findings() == [], "one 401 for every value says nothing about the values"
+
+
+@pytest.mark.parametrize(("text", "wants"), [
+    ('{"status":401,"object":"error","code":"unauthorized"}', True), ("Error: API key is required", True), ("Unauthorized", True),
+    ("Missing access token", True), ("Failed to list projects: 401 Unauthorized", True), ('{"error":{"message":"Invalid API key provided"}}', True),
+    ("Error executing tool x: No credentials", True), ("You are not authenticated. Run login first.", True),
+    ('{"results":[{"title":"Fix 401 errors"}]}', False), ("Room 401 is free", False), ("Error: city not found", False),
+    ("The user is unauthorized users list", False), ('{"status":200,"token":"abc"}', False), ("Unauthorized " * 200, False),
+])
+def test_which_answers_want_a_key(text: str, wants: bool) -> None:
+    assert wants_key(ToolCallRecord(tool="x", arguments={}, result_text=text)) is wants
+
+
+@pytest.mark.parametrize(("printed", "cause", "shown"), [
+    ("\x1b[31mERROR\x1b[39m [11:11]: \x1b[36mACME_ACCESS_TOKEN environment variable is not set\x1b[39m\n\x1b[32mINFO\x1b[39m Either set ACME_ACCESS_TOKEN or use OAuth\n",
+     "ACME_ACCESS_TOKEN is not set", "ERROR [11:11]: ACME_ACCESS_TOKEN"),
+    ("Traceback (most recent call last):\n  File \"x.py\", line 6, in main\nValueError: Error: No database URL provided. Please specify via 'DATABASE_URI' environment variable.\n",
+     "DATABASE_URI is not set", "No database URL"),
+    ("ERROR: A connection string is required.\nPlease give it in one of these ways:\n" + "\n".join(f"  - kind{i}: x://{i}" for i in range(20)),
+     "vetto cannot tell why", "ERROR: A connection string is required."),
+    ("ERROR: A connection string is required.\n\n1. As a flag\n5. In a file\n\nExample formats:\n" + "\n".join(f"  - kind{i}: x://{i}" for i in range(20)),
+     "vetto cannot tell why", "ERROR: A connection string is required."),
+    ("ERROR ACME_KEY not set, using the default\nINFO server stopped\n", "vetto cannot tell why", "INFO server stopped"),
+])
+def test_why_a_server_did_not_start(printed: str, cause: str, shown: str) -> None:
+    failure = diagnose(RuntimeError("closed"), config_for_command("npx -y acme").target.mcp, stderr=printed, code=1)  # type: ignore[arg-type]
+    assert cause in failure.cause and shown in failure.stderr and "\x1b" not in failure.stderr, (failure.cause, failure.stderr)
+
+
+def test_the_flag(tmp_path: Path) -> None:
+    pc = Computer(tmp_path)
+    bad = pc.vetto("scan", "python3 server.py", "--example", "path")
+    assert bad.code == 3 and "--example takes NAME=VALUE" in bad.out
+    done = pc.vetto("scan", server_cmd("everyday workbooks"), "--quick", "--example", f"path={SERVERS / 'everyday.py'}", CI="1")
+    assert done.code == 0 and "The example for 'path' is used by" in done.out and "vetto found no problems" in done.out, done.out

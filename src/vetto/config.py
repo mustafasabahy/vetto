@@ -165,6 +165,8 @@ class Config(_M):
     waivers: list[Waiver] = Field(default_factory=list)
     # Known-good arguments per tool, e.g. {"read_file": {"path": "README.md"}}. Used as the valid base input.
     examples: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    # A real value for every parameter of this name, in all tools, prompts and templates, e.g. {"path": "/data/a.csv"}
+    values: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("techniques")
     @classmethod

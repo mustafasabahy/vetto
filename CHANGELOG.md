@@ -85,7 +85,20 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `run.json` has `surface` (server, protocol version, capabilities, lists) and `coverage`.
 - The `official-servers` workflow also scans empty servers built with six releases of the Python and TypeScript SDKs.
 
+- `--example NAME=VALUE` (or `values:` in `vetto.yaml`) gives one real value to every parameter of that name, in
+  tools that only read. When a server
+  refused every call, the first screen says which value or key would change that.
+
 ### Changed
+- When no tool, resource or prompt was seen at work, a scan says that it could not really test the server. The verdict is
+  NO DATA instead of READY. The exit code is still 0.
+- An unknown tool that is answered with `-32603` is a note now, not a fail: the code is wrong, but nothing broke.
+- A tool that reads any file and names no folder it is limited to gets a note for `/etc/passwd`, not a fail. It stays a fail
+  when the tool refuses the plain path and `../` gets around that.
+- An answer that only says that a key is missing is no longer reported as "accepted" for every wrong input.
+- An unknown field that a tool ignores and names in its answer is no longer reported.
+- A tool whose name and annotations do not say whether it only reads is called that in the coverage table, not "may change data".
+- A server that does not start because of a missing key is recognized in more cases, such as colored log lines.
 - `vetto lock` also writes a hash of every definition into `vetto.lock.json`, and starts the server once more for it. Older lock
   files still load, and vetto 0.2 can read the new ones.
 - Invisible characters, terminal codes and GitHub workflow commands in a server's texts are shown as codes such as `\u202e` in
