@@ -181,7 +181,7 @@ class Runner:
                 if surface is not None:
                     if "protocol" in cfg.techniques:
                         allowed = [t for t in tools if is_allowed(t, cfg.safety)[0]]
-                        cases = [*definition_cases(surface), *request_cases(surface), *cases, *output_cases(allowed, cases)]
+                        cases = [*definition_cases(surface), *request_cases(surface, cfg), *cases, *output_cases(allowed, cases)]
                     cases = [*list_cases(surface), *cases]
             run.results += skipped_tool_results(cfg, tools, cfg.target.kind)
             self.progress("baseline calls", 0, 0)

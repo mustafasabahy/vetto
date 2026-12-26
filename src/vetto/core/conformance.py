@@ -15,6 +15,7 @@ import json
 import shlex
 from typing import Any
 
+from vetto.config import Config
 from vetto.core.models import (
     CaseResult,
     CaseRun,
@@ -30,7 +31,7 @@ from vetto.core.models import (
     ToolSpec,
     Verdict,
 )
-from vetto.core.offered import COMPLETE, PROMPT, READ, completion_args
+from vetto.core.offered import COMPLETE, PROMPT, READ, chosen, completion_args
 from vetto.core.surface import LISTS
 from vetto.core.toolspec import Seen
 from vetto.rules import RULES, applies, cite
@@ -49,7 +50,7 @@ def list_cases(surface: Surface) -> list[TestCase]:
                   "list_answers", {"method": m}, list=m) for m in LISTS if m in surface.lists]
 
 
-def request_cases(surface: Surface) -> list[TestCase]:
+def request_cases(surface: Surface, cfg: Config) -> list[TestCase]:
     """Pagination and capability honesty: requests a correct server refuses, or answers with nothing."""
     out = []
     for m, w in surface.lists.items():
@@ -64,7 +65,7 @@ def request_cases(surface: Surface) -> list[TestCase]:
               for cap, rule in (("resources", "CAP-RES-001"), ("prompts", "CAP-PRM-001"))]
     for method, items in ((PROMPT, surface.prompts), (READ, surface.templates)):
         probes += [("completions", "CAP-CMP-001", ToolCall(tool=i.id, method=COMPLETE, arguments=completion_args(
-            i, method, i.arguments[0]["name"], ""))) for i in items if i.arguments][:3 - len(probes)]
+            i, method, i.arguments[0]["name"], ""))) for i in chosen(items, cfg) if i.arguments][:3 - len(probes)]
     return out + [new_case("protocol", f"{cap} are not offered without the capability",
                            "Clients read the capabilities to know what to ask for.", [call],
                            refs("refuses", refuses={"rule": rule, "undeclared": cap}), tags=["spec"], meta={"timeout": 5.0})

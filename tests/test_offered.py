@@ -154,6 +154,12 @@ def test_the_denylist_covers_what_is_not_a_tool() -> None:
     assert "greet" not in {c.tool for c in steps(run, "prompts/get")}
 
 
+def test_the_denylist_covers_the_check_for_undeclared_completion() -> None:
+    cfg = offers("undeclared")
+    cfg.safety.tool_denylist = ["greet"]
+    assert {c.tool for c in steps(run_cfg(cfg), "completion/complete")} == {"note://{id}"}
+
+
 def test_a_method_that_never_answers_is_given_up_and_said() -> None:
     """Fifty resources that hang would take fifty timeouts, and more to confirm each."""
     run = run_cfg(offers("hangs", timeout_seconds=1))
