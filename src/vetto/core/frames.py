@@ -21,7 +21,7 @@ from vetto.core.surface import MODERN
 META = "io.modelcontextprotocol/"
 SPEC_CODES = {-32020: "HeaderMismatch", -32021: "MissingRequiredClientCapability", -32022: "UnsupportedProtocolVersion"}
 ASKS_FOR = {"sampling/createMessage": "sampling", "elicitation/create": "elicitation", "roots/list": "roots"}
-MAX_LINE = 32 * 1024 * 1024  # a line longer than this is not kept: the server floods its stdout
+MAX_LINE = 32 * 1024 * 1024  # a longer line is not judged, and nothing is said about it: vetto keeps no such answer
 
 
 @dataclass
@@ -67,7 +67,8 @@ class Watch:
 
     def opened(self) -> None:
         """A new connection: ids and progress tokens start over."""
-        self._rest = {True: b"", False: b""}
+        self._rest: dict[bool, list[bytes]] = {True: [], False: []}  # a line that is not complete yet, in pieces
+        self._size = {True: 0, False: 0}
         self._requests: dict[Any, dict[str, Any]] = {}
         self._answered: dict[Any, float] = {}
         self._cancelled: set[Any] = set()  # an answer to one of these has a rule of its own
@@ -87,8 +88,13 @@ class Watch:
 
     def feed(self, data: bytes, sent: bool) -> list[bytes]:
         """Take what passed in one direction. Returns the lines that are complete now."""
-        *lines, rest = (self._rest[sent] + data).split(b"\n")
-        self._rest[sent] = rest if len(rest) < MAX_LINE else b""
+        end, *more = data.split(b"\n")
+        lines: list[bytes] = []
+        for start in more:
+            lines += [b"".join([*self._rest[sent], end])] if self._size[sent] + len(end) <= MAX_LINE else []
+            self._rest[sent], self._size[sent], end = [], 0, start
+        self._size[sent] += len(end)
+        self._rest[sent].append(end if self._size[sent] <= MAX_LINE else b"")
         for line in lines:
             if line.strip():
                 (self._sent if sent else self._received)(line)

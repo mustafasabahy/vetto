@@ -42,6 +42,7 @@ PLANTED: list[tuple[str, str, dict[str, Evidence]]] = [
     ("no_jsonrpc", MID, {"RPC-MSG-001": F}),
     ("latin1", NEW, {"TR-UTF8-001": F}),
     ("id_text", OLD, {"RPC-RESP-001": F}),
+    ("result_id_text", MID, {"RPC-RESP-001": F}),  # first broken by the handshake, which has to be repeated as it was
     ("neither", MID, {"RPC-RESP-002": F}),
     ("result_and_error", NEW, {"RPC-RESP-002": F}),
     ("no_message", NEW, {"RPC-ERR-001": F, "VER-002": N}),
@@ -247,6 +248,19 @@ def test_a_message_can_arrive_in_pieces() -> None:
     assert set(w.broken) == {"PING-001"} and not w.noise
 
 
+def test_the_rest_of_a_huge_answer_is_no_noise(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A line that is too long to keep is left out as a whole, and the line after it is read again."""
+    monkeypatch.setattr("vetto.core.frames.MAX_LINE", 300)
+    for size, step in ((1000, 64), (1000, 5000), (200, 7)):
+        w = Watch()
+        huge = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"text": "x" * size}}).encode() + b"\n"
+        after = b'{"jsonrpc": "2.0", "id": 2, "result": {"pong": true}}\nDEBUG done\n'
+        w.feed(b'{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}\n{"jsonrpc": "2.0", "id": 2, "method": "ping"}\n', True)
+        lines = [line for i in range(0, len(huge + after), step) for line in w.feed((huge + after)[i:i + step], False)]
+        assert len(lines) == (2 if size > 300 else 3) and w.noise == ["DEBUG done"], (size, step)
+        assert set(w.broken) == {"PING-001"}
+
+
 def test_a_tool_that_may_change_data_is_not_called_again() -> None:
     w = Watch(NEW, {})
     meta = {"io.modelcontextprotocol/protocolVersion": NEW, "progressToken": 1}
@@ -428,7 +442,8 @@ def test_the_first_screen_explains_a_raw_message() -> None:
     [crash, rule] = scan_all([("dies_on_unknown", {}), ("answers_all", {})])
     text = " ".join(" ".join(line for line, _ in first_screen(crash)).split())
     assert "The server process ends after a request with an unknown method" in text
-    assert "handle it, and go on with the next message" in text and "Try: vetto replay " in text
+    assert "handle it, and go on with the next message" in text
+    assert "Try: vetto replay " in text or "Try: the command is long" in text  # the path of the checkout is part of it
     lines = [line for line, _ in first_screen(rule)]
     text = " ".join(" ".join(lines).split())
     assert len(lines) <= 25 and 'The MCP rules say: "The receiver MUST NOT send a response."' in text

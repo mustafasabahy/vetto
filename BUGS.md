@@ -107,6 +107,7 @@ vetto scan "python fixtures/buggy_servers/buggy_calendar.py" --timeout 3
 | `buggy_protocol no_jsonrpc` | a notification without `"jsonrpc": "2.0"` | Protocol (raw messages): `RPC-MSG-001` |
 | `buggy_protocol latin1` | a result in Latin-1 instead of UTF-8 | Protocol (raw messages): `TR-UTF8-001` |
 | `buggy_protocol id_text` | the answer to the request 1 has the id "1" | Protocol (raw messages): `RPC-RESP-001` |
+| `buggy_protocol result_id_text` | the same for results only, so the first wrong message is the answer to `initialize` | Protocol (raw messages): `RPC-RESP-001` |
 | `buggy_protocol neither` | an answer with neither a result nor an error | Protocol (raw messages): `RPC-RESP-002` |
 | `buggy_protocol result_and_error` | an answer with both | Protocol (raw messages): `RPC-RESP-002` |
 | `buggy_protocol no_message` | an error without a message | Protocol (raw messages): `RPC-ERR-001` |

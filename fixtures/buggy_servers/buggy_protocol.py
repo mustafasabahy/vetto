@@ -159,7 +159,7 @@ class Buggy(Server):
         if BUG in ("no_jsonrpc", "pretty") and message.get("method") == "notifications/progress":
             version = {} if BUG == "no_jsonrpc" else {"jsonrpc": "2.0"}
             return self.write(json.dumps({**version, **message}, indent=2 if BUG == "pretty" else None))
-        if BUG == "id_text" and "id" in message and "method" not in message:
+        if "id" in message and (BUG == "id_text" and "method" not in message or BUG == "result_id_text" and "result" in message):
             message = {**message, "id": str(message["id"])}
         if result and BUG in ("anonymous", "anonymous_discover") and ("supportedVersions" in result) == (BUG != "anonymous"):
             result.pop("_meta", None)

@@ -886,6 +886,8 @@ async def test_stack_trace_needs_an_exact_signature_in_an_error(text: str, is_er
 @pytest.mark.parametrize(("kind", "again", "verdict", "level", "confirmed"), [
     ("crash", True, Verdict.FAIL, Evidence.FAIL, True),
     ("crash", False, Verdict.FAIL, Evidence.FAIL, False),        # a dead process stays a fail, with a remark
+    ("hang", True, Verdict.FAIL, Evidence.FAIL, True),
+    ("hang", False, Verdict.FLAKY, Evidence.NOTE, False),        # a busy computer looks the same: a note
     ("internal", True, Verdict.FAIL, Evidence.FAIL, True),
     ("internal", False, Verdict.FLAKY, Evidence.NOTE, False),    # -32603 only after earlier cases: a note
 ])
@@ -912,14 +914,14 @@ async def test_a_fail_must_happen_again_in_a_fresh_process(kind: str, again: boo
 
         async def execute(self, case: TestCase) -> Observation:
             bad = not self.restarted or again
-            if kind == "crash":
-                rec = ToolCallRecord(tool="t", protocol_error="closed")
+            if kind in ("crash", "hang"):
+                rec = ToolCallRecord(tool="t", protocol_error="closed", timed_out=bad and kind == "hang")
                 return Observation(steps=[StepOutcome(call=call, record=rec, server_alive_after=not bad)])
             rec = ToolCallRecord(tool="t", protocol_error="boom" if bad else None,
                                  protocol_error_code=-32603 if bad else None)
             return Observation(steps=[StepOutcome(call=call, record=rec)])
 
-    oracle = "no_crash" if kind == "crash" else "no_unhandled_exception"
+    oracle = "no_crash" if kind != "internal" else "no_unhandled_exception"
     case = TestCase(technique="negative", title="t", rationale="r", target_kind=TargetKind.MCP_SERVER, calls=[call],
                     oracles=[OracleRef(name=oracle)])
     fake = Fake()

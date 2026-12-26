@@ -73,6 +73,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The `official-servers` workflow also scans empty servers built with six releases of the Python and TypeScript SDKs.
 
 ### Changed
+- A hang that does not happen again in a fresh server process is a note now, not a fail: a busy computer looks the same.
+  A crash stays a fail.
 - A scan on your computer stops after three minutes. What it left out is SKIPPED with that reason. In CI, and with
   `--full`, there is no limit, as before.
 - A scan of a server over stdio starts it about four more times, one after the other, for the raw messages.

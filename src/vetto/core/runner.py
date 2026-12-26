@@ -505,8 +505,10 @@ class Runner:
         if again:
             return
         first = next((o for r in res.runs[:-1] for o in r.oracle_results if o.passed is False), None)
-        if first is not None and first.oracle == "no_crash":
-            # a dead or hung process is a fact even when it needs the calls before it: it stays a fail
+        slow = any(st.record.timed_out for r in res.runs[:-1] for st in r.observation.steps)
+        if first is not None and first.oracle == "no_crash" and not slow:
+            # a dead process is a fact even when it needs the calls before it: it stays a fail. An answer that did not
+            # come in time is none: a busy computer looks the same
             res.actual = (f"{res.actual} It did not happen again with this call alone in a fresh server process, "
                           "so it may depend on earlier calls.")
             return

@@ -278,8 +278,10 @@ MESSAGES = [r.id for r in RULES.values() if r.title]  # rules for every message 
 
 def _resend(request: dict[str, Any] | None, end: dict[str, Any]) -> list[Any]:
     """A script that sends the request behind a finding again, without what vetto adds by itself."""
-    if request is None or request["method"] == "initialize":
+    if request is None:
         return [end, 1]
+    if request["method"] == "initialize":  # this very one, as the raw client would send it with an id of another type
+        return [json.dumps(request), {"method": "notifications/initialized"}, end, 1]
     step = {k: v for k, v in request.items() if k != "jsonrpc"}
     params = dict(step.get("params") or {})
     own = {k: v for k, v in (params.pop("_meta", None) or {}).items()
@@ -297,7 +299,8 @@ def message_result(rule: str, watch: Watch, s: Surface, tools: list[ToolSpec], c
         return None
     end = {"id": END, "method": "server/discover" if v == MODERN else "ping"}
     why = f"vetto checked {watch.seen[rule]} message(s)."
-    meta: dict[str, Any] = {"greet": found.greet if found else True, **({"feature": r.feature} if r.feature else {})}
+    greet = found is None or (found.greet if found.script else (found.request or {}).get("method") != "initialize")
+    meta: dict[str, Any] = {"greet": greet, **({"feature": r.feature} if r.feature else {})}
     after = watch.progressed if rule == "PROG-003" else None  # silence after the answer: somebody has to listen for it
     script = found.script or _resend(found.request, end) if found else _resend(after, end) if after else []
     tool = next((x["params"].get("name") for x in script if isinstance(x, dict) and x.get("method") == TOOL_CALL), None)
@@ -306,7 +309,7 @@ def message_result(rule: str, watch: Watch, s: Surface, tools: list[ToolSpec], c
                         severity=Severity.MEDIUM, tags=["spec"], meta={"wire": script, **meta})
     once = f" (seen once: {doubt or f'{tool!r} may change data, so vetto did not call it again'})" if r.level == Evidence.FAIL else ""
     return _result(r.title, why, "As the specification says.", found.what + once if found else None, rule=rule, version=v, oracle="wire",
-                   reproduce=raw_command(cli, script, found.greet) if found else "", **meta)
+                   reproduce=raw_command(cli, script, greet) if found else "", **meta)
 
 
 def raw_command(cli: str, script: list[Any], greet: bool) -> str:
