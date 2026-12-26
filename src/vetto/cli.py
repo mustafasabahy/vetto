@@ -792,7 +792,8 @@ def replay(
             "vetto had to end the server: it was still running 3 s after its stdin was closed." if out.closing is None else \
             f"The server ended {out.closing:.1f} s after its stdin was closed."
         if http:
-            ends = f"The server went away: {out.ended}." if out.ended else "vetto ended the session." if out.session else "There was no session to end."
+            ends = f"The server went away: {out.ended}." if out.ended else "There was no session to end." if not out.session else \
+                "vetto ended the session." if (r := out.http.get("DELETE")) and r.status < 300 else "The server did not end the session when vetto asked for it."
         for line in [*out.shown(20_000), *(f"No answer to the request {i!r}." for i in out.silent), ends]:
             console.print(printable(known(line)), markup=False, highlight=False, soft_wrap=True)
         return

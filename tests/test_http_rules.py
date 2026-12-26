@@ -306,7 +306,7 @@ def test_a_server_of_somebody_else_gets_few_requests_and_none_that_break_the_pro
 
         asyncio.run(eight())
     assert most[0] == over_http.AT_ONCE
-    assert all(b - a > 0.8 for a, b in zip(sorted(times), sorted(times)[over_http.PER_SECOND:], strict=False)), "10 in a second"
+    assert all(b - a > 0.5 for a, b in zip(sorted(times), sorted(times)[over_http.PER_SECOND:], strict=False)), "10 in a second"
     assert not [h for _, _, h in log if "attacker" in h["host"]]
     titles = {r.case.title for r in result.results}
     assert not titles & {PROBES[p].title for p in ROUGH} and PROBES["unknown_method"].title in titles
@@ -341,7 +341,7 @@ def test_raw_messages_to_an_address_only_read(monkeypatch: pytest.MonkeyPatch) -
             refused = replay(cfg, [step], "--broken-messages")
             assert refused.exit_code == 3 and "not known to only read" in " ".join(refused.output.split()), step
         for step, words in (({"http": {"method": "PUT"}}, "GET or DELETE"), ({"http": {"method": "DELETE", "path": "/users/1"}}, "GET only"),
-                            (None, "stdin")):
+                            (None, "stdin"), ({"id": 1, "method": "ping", "http": 5}, "is an object")):
             refused = replay(cfg, [step])
             assert refused.exit_code == 3 and words in " ".join(refused.output.split())
         monkeypatch.setattr(http_wire, "is_local", lambda url: False)

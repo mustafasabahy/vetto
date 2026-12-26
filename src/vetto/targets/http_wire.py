@@ -53,6 +53,8 @@ def unfit(steps: list[Any], url: str | None, broken: bool) -> str:
         if step is None:
             return "null closes stdin, and a server at an address has none."
         how = (step.get("http") or {}) if isinstance(step, dict) else {}
+        if not (isinstance(how, dict) and isinstance(how.get("headers") or {}, dict) and isinstance(how.get("path", "/"), str)):
+            return '"http" is an object, "headers" in it is one too, and "path" is a text.'
         method = str(how.get("method", "POST")).upper()
         if method not in ("POST", "GET", "DELETE") or "path" in how and method != "GET":
             return 'under "http", "method" is GET or DELETE, and "path" goes with GET only: anything else could change data.'
