@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from vetto.config import Config
+from vetto.core import inside
 from vetto.core.canary import FEATURE as ENVIRONMENT
 from vetto.core.models import (
     TOOL_CALL,
@@ -74,6 +75,7 @@ PROTOCOL = {
 SECURITY = {ENVIRONMENT: ("the selected techniques leave it out", "drop --techniques / techniques:"),
             TEXTS: ("the selected techniques leave it out", "drop --techniques / techniques:"),
             CHANGES: ("there is no lock file to compare with", "vetto lock, and from then on --baseline vetto.lock.json")}
+HINTS = {inside.FEATURE: ("no tool with one of these hints took a call", "real arguments under examples: in vetto.yaml")}  # only in vetto's own container
 
 
 def build(run: RunResult, surface: Surface, cfg: Config) -> list[CoverageRow]:
@@ -170,6 +172,7 @@ def _tool_rows(run: RunResult, surface: Surface, cfg: Config, needs_client: dict
     slow = {st.call.tool for r in run.results if r.verdict == Verdict.SKIPPED
             for x in r.runs for st in x.observation.steps if st.record.timed_out}
     specs = {t.name: t for t in reversed(run.tools)}
+    kept = {st.call.tool: st.record.refused for r in run.results for x in r.runs for st in x.observation.steps if st.record.refused}
     account = cfg.safety.sandbox == "account"
     left = {r.case.tags[0]: r.skip_reason for r in run.results if account and r.skip_reason and ("skipped" in r.case.tags or r.case.meta.get("own"))}
     times = Counter(surface.tool_names)
@@ -207,6 +210,8 @@ def _tool_rows(run: RunResult, surface: Surface, cfg: Config, needs_client: dict
         else:
             reason, unlock = _no_case(cfg)
             row = _row("tool", name, SKIPPED, reason, unlock=unlock)
+        if name in kept and (row.reason or row.status != TESTED):  # the container was the reason, and not the tool
+            row.reason, row.unlock = ("" if row.status != TESTED else f"{ONLY_ERRORS}: ") + kept[name][0], kept[name][1].partition(" leaves")[0]
         row.detail = "; ".join(notes)
         rows.append(row)
     return rows
@@ -252,7 +257,10 @@ def _policy(tool: ToolSpec, cfg: Config, playable: bool) -> tuple[str, str, str]
         return "listed in safety.tool_denylist", "remove it from safety.tool_denylist", ""
     if slow_by_design(tool):
         return "slow by design: it says that it waits on purpose", allow, ""
-    account = "--sandbox account (a test account), or " if playable else ""
+    from vetto import box
+
+    account = "--sandbox docker (a throwaway container), or " if not cfg.safety._no_box and box.offered(cfg.target.mcp) else \
+        "--sandbox account (a test account), or " if playable else ""
     if tool.risk == Risk.DESTRUCTIVE:
         return "may delete data", account + "--allow-destructive (throwaway data only)", tool.risk_reason
     if tool.risk == Risk.UNKNOWN:
@@ -287,7 +295,7 @@ def _protocol(run: RunResult, surface: Surface, cfg: Config) -> list[CoverageRow
 
 def _security(run: RunResult) -> list[CoverageRow]:
     rows = []
-    for name, (nothing, unlock) in SECURITY.items():
+    for name, (nothing, unlock) in {**SECURITY, **(HINTS if inside.tops else {})}.items():
         mine = [r for r in run.results if r.case.meta.get("feature") == name]
         done, limits = [r for r in mine if r.verdict in DECIDED], next((str(m) for r in mine if (m := r.case.meta.get("limits"))), "")
         left = next((r for r in mine if r.skip_reason), None)
@@ -305,7 +313,7 @@ def _features(surface: Surface, cfg: Config) -> list[CoverageRow]:
         + ([TASKS_EXTENSION] if isinstance(extensions, dict) and TASKS_EXTENSION in extensions else []),
     }
     asked = {*surface.asked_client, *([MRTR] if surface.asked_client and surface.protocol_version == MODERN else [])}
-    rows = []
+    rows = [_row("feature", "--sandbox docker", SKIPPED, cfg.safety._no_box)] if cfg.safety._no_box else []
     for name, why in FEATURES.items():
         if name in asked:
             rows.append(_row("feature", name, TESTED, why))

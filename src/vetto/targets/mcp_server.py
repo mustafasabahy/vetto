@@ -13,6 +13,7 @@ from typing import Any
 from mcp_types import MISSING_REQUIRED_CLIENT_CAPABILITY
 
 from vetto.config import MCPTargetConfig
+from vetto.core import inside
 from vetto.core.crashlog import crash
 from vetto.core.frames import Watch
 from vetto.core.ledger import answer_of, as_asked, dicts, fields_of, plain, purpose
@@ -159,7 +160,7 @@ class MCPServerTarget(Target):
         """Returns (record, server_alive_after)."""
         if method == TOOL_CALL:
             self._allow(tool, args)
-        start = os.path.getsize(self.conn.stderr_path)
+        start, before = os.path.getsize(self.conn.stderr_path), inside.counters() if inside.tops else []
         rec, answer = await self.conn.call(tool, args, timeout, method)
         self.crashed = None
         if method == TOOL_CALL:
@@ -184,6 +185,7 @@ class MCPServerTarget(Target):
                 async with self._restart:
                     if not await self.conn.alive():
                         await self.conn.reconnect()
+        rec.refused = inside.cause(before) if before else None
         return rec, alive
 
     def _allow(self, tool: str, args: dict[str, Any]) -> None:

@@ -22,7 +22,7 @@ from mcp.client.stdio import get_default_environment
 from vetto import __version__
 from vetto.analysis import definitions, environment, poisoning, usability
 from vetto.config import Config, ConfigError, Redactor, Scenario, sandbox_problem
-from vetto.core import canary, coverage, scenario
+from vetto.core import canary, coverage, inside, scenario
 from vetto.core.conformance import (
     declined_cases,
     definition_cases,
@@ -306,15 +306,19 @@ class Runner:
                 self.say(line)
                 run.notes.append(line)
             run.notes += example_problems(cfg.examples, tools, surface)
+            planned, hints = cases is None, dict[str, CaseResult]()
+            await self._hints(0.1, target, tools, hints, planned)  # the very first calls: what they change is still there
             if cases is None:
                 await self._within(0.2, target, self._harvest(target, tools, run))
-            planned = cases is None
             if cases is None:
                 self.progress("planning", 0, 0)
                 cases = self._cases(run)
+            await self._hints(0.3, target, tools, hints, planned)  # now with ids that exist, and nothing has written yet
             self.progress("baseline calls", 0, 0)
             await self._within(0.5, target, self._baselines(target, tools, run))
             called = await self._writes(target, run) if planned else set()
+            await self._hints(0.7, target, tools, hints, planned, twice=True)
+            run.results += hints.values()
             run.results += skipped_tool_results(cfg, [t for t in tools if t.name not in called], cfg.target.kind, self.book)
             self._announce(cases)
             silent: Counter[str] = Counter()  # requests in a row that got no answer, by method
@@ -375,6 +379,12 @@ class Runner:
         apply(run, cfg.waivers, read_lock(cfg.report.baseline) if cfg.report.baseline else None)
         score_run(run)
         return self._redact(run)
+
+    async def _hints(self, share: float, target: Target, tools: list[ToolSpec], found: dict[str, CaseResult], planned: bool, twice: bool = False) -> None:
+        if inside.tops and planned and "protocol" in self.cfg.techniques:
+            allowed, cli = [t for t in tools if is_allowed(t, self.cfg.safety)[0]], self.cfg.target.mcp.cli() if self.cfg.target.mcp else ""
+            self.progress("what tools with readOnlyHint change", 0, 0)
+            await self._within(share, target, inside.honest(self.book.call, allowed, found, cli, twice))
 
     def _cases(self, run: RunResult) -> list[TestCase]:
         cfg, surface = self.cfg, run.surface
@@ -441,7 +451,7 @@ class Runner:
     def _scenarios(self, tools: list[ToolSpec]) -> list[Scenario]:
         """The accepted ones, and on a test account the drafts of the others. Those show whether the tools work, no more."""
         accepted, taken = self.cfg.scenarios, {s.create for s in self.cfg.scenarios}
-        drafts = scenario.draft(tools) if self.book.account else []
+        drafts = scenario.draft(tools) if self.book.account or inside.tops else []
         self.book.scenarios = [*accepted, *(s.model_copy(update={"holds": ()}) for s in drafts if s.create not in taken)]
         return self.book.scenarios
 
@@ -835,6 +845,10 @@ class Runner:
                 res.severity = ref.severity or case.severity
             out.append(res)
         stamp(case, out, self.cfg.report.strict)
+        # the container of vetto kept something from the server: its error says nothing about it. What a payload proved stays true
+        if (why := next((st.record.refused for st in obs.steps if st.record.refused), None)) and not any(r.passed is False and r.oracle == "security_not_executed" for r in out) and (
+                any(r.passed is False for r in out) or any(st.record.is_error or st.record.protocol_error or st.record.timed_out for st in obs.steps)):
+            return [OracleResult(oracle="container", passed=None, reason=why[0])]
         return out
 
     def aggregate(self, case: TestCase, runs: list[CaseRun], reproduce: str) -> CaseResult:

@@ -1,39 +1,34 @@
 name: sandbox
-# Trial for phase 3b: does vetto run to the end together with a server in one container?
+# vetto scan --sandbox docker with a real Docker: ordinary servers must get no fail, nothing on the runner may change, and no
+# container may stay behind.
 on:
+  pull_request:
   push:
-    branches: [feat/docker-sandbox]
+    branches: [main, feat/docker-sandbox]
 
 permissions:
   contents: read
 
 jobs:
-  trial:
+  docker:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        server: [filesystem, sqlite]
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: filesystem
-        if: matrix.server == 'filesystem'
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+      - name: Ordinary servers
+        env:
+          VETTO_TEST_DOCKER: "1"
         run: |
-          set +e
-          bash .github/official-servers/setup.sh "$RUNNER_TEMP/work"
-          before=$(cd "$RUNNER_TEMP/work" && find . -type f -not -path '*/.git/*' | sort | xargs sha256sum | sha256sum)
-          spec=@modelcontextprotocol/server-filesystem@2.5.0
-          bash .github/sandbox/trial.sh filesystem node:24-trixie "$RUNNER_TEMP/work/fs" \
-            "npx -y -p $spec -c true" "npx -y $spec ." --example path="$RUNNER_TEMP/work/fs/README.md"
-          code=$?
-          after=$(cd "$RUNNER_TEMP/work" && find . -type f -not -path '*/.git/*' | sort | xargs sha256sum | sha256sum)
-          test "$before" = "$after" && echo "the host folder is unchanged"; exit $code
-      - name: sqlite
-        if: matrix.server == 'sqlite'
-        run: |
-          set +e
-          mkdir -p "$RUNNER_TEMP/notes" && cp fixtures/sandbox/sqlite_notes.py "$RUNNER_TEMP/notes/server.py"
-          bash .github/sandbox/trial.sh sqlite ghcr.io/astral-sh/uv:0.14.0-python3.12-trixie "$RUNNER_TEMP/notes" \
-            "uv venv -q .venv && uv pip install -q --python .venv mcp==2.3.0" "python server.py"
-          code=$?; ls -la "$RUNNER_TEMP/notes"; test ! -e "$RUNNER_TEMP/notes/notes.db" && echo "the host folder has no notes.db"; exit $code
+          { echo "| server | verdict | exit | tools tested | fails | notes | time |"; echo "|---|---|---|---|---|---|---|"; } >> "$GITHUB_STEP_SUMMARY"
+          uv run pytest -q -rA tests/test_box_docker.py -k ordinary
+          cat "$GITHUB_STEP_SUMMARY"
+      - name: Writes, hints and cleaning up
+        if: always()
+        env:
+          VETTO_TEST_DOCKER: "1"
+        run: uv run pytest -q -rA tests/test_box_docker.py -k "not ordinary"
+      - name: No container of vetto is left
+        if: always()
+        run: docker ps -a; test -z "$(docker ps -aq --filter name=vetto-box-)"

@@ -282,6 +282,7 @@ class ToolCallRecord(Model):
     timed_out: bool = False
     output_schema_error: str | None = None
     output_level: Evidence | None = Field(default=None, exclude=True)  # when the output breaks only a format, see schema/formats.py
+    refused: tuple[str, str] | None = Field(default=None, exclude=True)  # what vetto's own container kept from the server during this call
 
 
 class StepOutcome(Model):
