@@ -3,20 +3,24 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import http.server
 import json
 import threading
+from collections import Counter
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
 
 from tests.conftest import OUT, run
 from tests.easy import HttpServer
-from vetto.config import config_for_command
+from vetto.config import Config, config_for_command
 from vetto.core.frames import Watch
-from vetto.core.models import Verdict
+from vetto.core.models import Evidence, Verdict
 from vetto.targets.http import Events, is_local
 from vetto.targets.mcp_conn import MCPConnection
+from vetto.targets.mcp_server import MCPServerTarget
 from vetto.targets.startup import StartFailure
 
 STREAM = (b'event: message\r\ndata: {"a": 1}\r\n\r\n: ping\n\nid: 1\ndata:\n\nevent: endpoint\ndata: /x\n\n'
@@ -106,6 +110,9 @@ class Raw(http.server.BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         self.out(405)
 
+    tools = [("get_time", True)]
+    given: dict[str, Any] = {}  # the parameters of the call that is being answered
+
     def tool(self, ident: Any) -> None:
         self.answer(ident, {"content": [{"type": "text", "text": "noon"}]})
 
@@ -118,25 +125,33 @@ class Raw(http.server.BaseHTTPRequestHandler):
             return self.out(202)
         if m["method"] == "tools/call":
             type(self).calls += 1
+            self.given = m["params"]
             return self.tool(m["id"])
         schema = {"type": "object", "properties": {"q": {"type": "string"}}}
         known = {"initialize": {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}}, "serverInfo": {"name": "raw", "version": "1"}},
-                 "tools/list": {"tools": [{"name": "get_time", "inputSchema": schema, "annotations": {"readOnlyHint": True}}]}, "ping": {}}
+                 "tools/list": {"tools": [{"name": n, "inputSchema": schema, "annotations": {"readOnlyHint": reads}} for n, reads in self.tools]}, "ping": {}}
         if m["method"] in known:
             return self.answer(m["id"], known[m["method"]])
         self.answer(m["id"], error={"code": -32601, "message": "Method not found"})
 
 
-def scanned(kind: type[Raw], **runs: Any) -> Any:
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), type("Fresh", (kind,), {"calls": 0}))
+@contextlib.contextmanager
+def served(kind: type[Raw], **more: Any) -> Iterator[Config]:
+    """This handler on a free port of 127.0.0.1, and the config of a short scan of it."""
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), type("Fresh", (kind,), {"calls": 0, **more}))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     cfg = config_for_command(f"http://127.0.0.1:{server.server_port}/mcp")
     cfg.runs.timeout_seconds, cfg.report.output_dir = 3, str(OUT)
-    cfg.techniques = ["equivalence"]
+    cfg.techniques = ["equivalence", "protocol"]
     try:
-        return run(cfg)
+        yield cfg
     finally:
         server.shutdown()
+
+
+def scanned(kind: type[Raw], **more: Any) -> Any:
+    with served(kind, **more) as cfg:
+        return run(cfg)
 
 
 class Gateway(Raw):
@@ -163,12 +178,91 @@ def test_an_http_error_is_no_answer_of_the_server_and_no_finding() -> None:
     for result in (clean, gateway, busy):
         assert [f.case.title for f in result.findings() if f.verdict in (Verdict.FAIL, Verdict.FLAKY)] == []
     assert any("HTTP 502 came back" in (r.skip_reason or "") for r in gateway.results), "what vetto could not test is said"
-    decided = [sum(r.verdict == Verdict.PASS for r in x.results) for x in (clean, busy)]
-    assert decided[0] == decided[1] > 0, "after 429 vetto asks again, so nothing is lost"
+    decided = [sum(r.verdict == Verdict.PASS and r.case.title.startswith("get_time") for r in x.results) for x in (clean, busy)]
+    assert decided[0] == decided[1] > 0, "after 429 vetto asks a tool that reads again, so nothing about it is lost"
 
 
 def test_an_internal_error_of_the_server_is_still_found() -> None:
     assert any(f.verdict == Verdict.FAIL and "-32603" in f.actual for f in scanned(Broken).findings())
+
+
+class Limited(Raw):
+    """Counts how often each call arrives, and never lets one through."""
+
+    tools = [("get_time", True), ("create_note", False), ("sync_all", None)]
+    seen: list[str] = []
+
+    def tool(self, ident: Any) -> None:
+        self.seen.append(self.given["name"])
+        self.out(429, b"", "text/plain", Retry_After="0")
+
+
+def test_after_429_only_a_call_that_reads_is_sent_again() -> None:
+    async def call_each(cfg: Config) -> list[Any]:
+        assert cfg.target.mcp
+        async with MCPServerTarget(cfg.target.mcp, timeout=3) as target:
+            return [(await target.call(name, {}))[0] for name, _ in Limited.tools]
+
+    seen: list[str] = []
+    with served(Limited, seen=seen) as cfg:
+        records = asyncio.run(call_each(cfg))
+    assert Counter(seen) == {"get_time": 3, "create_note": 1, "sync_all": 1}, "a tool that may write is never sent twice"
+    assert all("HTTP 429 came back" in rec.refused[0] for rec in records)
+    seen.clear()
+    with served(Limited, seen=seen) as cfg:
+        cfg.safety.allow_side_effects = cfg.safety.allow_destructive = True
+        result = run(cfg)
+    tried = [r for r in result.results for x in r.runs for st in x.observation.steps if st.call.tool == "create_note"]
+    assert tried and all(r.verdict == Verdict.SKIPPED and "HTTP 429" in (r.skip_reason or "") for r in tried)
+    assert not [f for f in result.findings() if f.verdict in (Verdict.FAIL, Verdict.FLAKY)]
+
+
+class BreaksOnEmoji(Raw):
+    """HTTP 500 for one kind of input."""
+
+    def bad(self) -> bool:
+        return "🎉" in str(self.given.get("arguments", {}).get("q", ""))
+
+    def tool(self, ident: Any) -> None:
+        self.out(500, b"Internal Server Error", "text/plain") if self.bad() else super().tool(ident)
+
+
+class BreaksOnce(BreaksOnEmoji):
+    """500 for the same input only the first time."""
+
+    met: set[str] = set()
+
+    def bad(self) -> bool:
+        new = (this := json.dumps(self.given.get("arguments"))) not in self.met
+        self.met.add(this)
+        return super().bad() and new
+
+
+class BreaksAlways(Raw):
+    def tool(self, ident: Any) -> None:
+        self.out(500, b"Internal Server Error", "text/plain")
+
+
+class BreaksLater(Raw):
+    """The tool works at first. From then on it is the server that is broken, not the input."""
+
+    def tool(self, ident: Any) -> None:
+        super().tool(ident) if self.calls < 4 else self.out(500, b"Internal Server Error", "text/plain")
+
+
+class Overloaded(BreaksOnEmoji):
+    def tool(self, ident: Any) -> None:
+        self.out(503, b"", "text/plain") if self.bad() else Raw.tool(self, ident)
+
+
+def test_http_500_for_one_input_every_time_is_a_note() -> None:
+    [note] = [f for f in scanned(BreaksOnEmoji).findings() if "HTTP 500" in f.actual]
+    assert note.case.title == "get_time · no input gets HTTP 500" and note.evidence == Evidence.NOTE and "'get_time' answers HTTP 500 to {\"q\":" in note.actual
+    assert "vetto call http://127.0.0.1" in note.reproduce and "get_time" in note.reproduce
+    for kind, more in ((BreaksOnce, {"met": set()}), (BreaksAlways, {}), (BreaksLater, {}), (Overloaded, {}), (BreaksOnEmoji, {"tools": [("sync_all", False)]})):
+        result = scanned(kind, **more)
+        assert [f.actual for f in result.findings() if "HTTP 5" in f.actual] == [], kind
+        assert more.get("tools") or any("HTTP 50" in (r.skip_reason or "") for r in result.results)
 
 
 # ------------------------------------------------------------------ addresses that cannot be tested

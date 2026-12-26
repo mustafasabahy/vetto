@@ -167,7 +167,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - An HTTP error from a proxy, such as one 502 or 429, was reported as an internal error of the server (`-32603`), a fail. Now the
   case is not decided, and the report says which HTTP status came back. After a 429 vetto waits as long as `Retry-After` asks,
-  10 seconds at most, and asks again, twice.
+  10 seconds at most, and asks again, twice: only for a tool that reads, because a call that may write is never sent twice.
 - Rarely a scan did not end after Ctrl+C until it was pressed again. Ctrl+C while the report was written, or while Python
   closed its event loop, showed a traceback. Both end with exit code 130 now.
 - Secrets in the arguments or the URL of a server could reach reports and repro commands. Everything in `env`, headers,

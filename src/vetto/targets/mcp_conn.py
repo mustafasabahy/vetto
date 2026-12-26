@@ -19,6 +19,7 @@ import shutil
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from contextlib import AsyncExitStack
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -238,6 +239,7 @@ class MCPConnection:
         fd, self.stderr_path = tempfile.mkstemp(prefix="vetto-stderr-", suffix=".log")
         os.close(fd)
         self._worker: asyncio.Task[None] | None = None
+        self.reads: Callable[[str], bool] = lambda tool: False  # is this tool known to change nothing? Only then is a call ever sent again
         self._queue: asyncio.Queue[_Req | None] | None = None
         self._ready: asyncio.Future[None] | None = None
         self.handshake: Handshake | None = None
@@ -414,6 +416,7 @@ class MCPConnection:
     async def _submit(self, op: str, *args: Any, timeout: float) -> Any:
         if self._worker is None or self._worker.done():
             await self.connect()
+        once = op == "call" and not self.reads(args[0])  # 429 can come from behind the server, after half of the work
         for tries_left in (2, 1, 0):
             assert self._queue is not None
             req = _Req(op, args)
@@ -421,8 +424,8 @@ class MCPConnection:
             await self._queue.put(req)
             try:
                 return await asyncio.wait_for(asyncio.shield(req.fut), timeout)
-            except MCPError as e:  # 429: the server did nothing yet, and says when to come back
-                if http_status(e.error.code) != 429 or not tries_left:
+            except MCPError as e:
+                if http_status(e.error.code) != 429 or not tries_left or once:
                     raise
                 await asyncio.sleep(e.error.data)
 

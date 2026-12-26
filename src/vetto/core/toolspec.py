@@ -222,6 +222,9 @@ class Seen:
     mirror: tuple[str, dict[str, Any], str] | None = None
     silent: dict[str, Any] | None = None  # the arguments of the first error that says nothing, see crashlog.py
     crashes: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)  # (type, file:line) in the server's log: arguments
+    good: dict[str, Any] | None = None  # the first arguments that were accepted
+    breaks_on: dict[str, Any] | None = None  # arguments that get HTTP 500 each time, while those above work
+    tries: int = 0  # how often vetto looked for the line above
 
     def add(self, args: dict[str, Any], rec: ToolCallRecord, answer: Answer | None) -> None:
         if answer is None:
@@ -232,6 +235,7 @@ class Seen:
         if rec.is_error or wants_key(rec):
             return
         self.accepted += 1
+        self.good = args if self.good is None else self.good
         if answer.raw.get("structuredContent") is not None:
             self.structured += 1
             if self.mirror is None and (p := mirror_problem(answer.raw)):

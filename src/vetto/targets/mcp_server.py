@@ -20,6 +20,7 @@ from vetto.core.ledger import answer_of, as_asked, dicts, fields_of, plain, purp
 from vetto.core.models import (
     TOOL_CALL,
     Observation,
+    Risk,
     StepOutcome,
     Surface,
     TargetKind,
@@ -61,6 +62,7 @@ class MCPServerTarget(Target):
     def __init__(self, cfg: MCPTargetConfig, timeout: float = 20.0) -> None:
         self.cfg = cfg
         self.conn = MCPConnection(cfg, timeout=timeout)
+        self.conn.reads = lambda tool: {t.risk for t in self._tools if t.name == tool} == {Risk.SAFE}
         self.timeout = timeout
         self._restart = asyncio.Lock()  # concurrent calls that all see a dead server restart it once
         self._tools: list[ToolSpec] = []
@@ -178,6 +180,8 @@ class MCPServerTarget(Target):
                     seen.crashes.setdefault(found, args)
             if rec.protocol_error_code == MISSING_REQUIRED_CLIENT_CAPABILITY:
                 self.needs_client.add(tool)
+            if status == 500 and not self._parallel and self.conn.reads(tool):
+                await self._breaks_on(tool, args, seen, timeout)
         alive = True
         if rec.protocol_error or rec.timed_out:
             # after a timeout the server may still be busy with calls queued behind this one (a handler that
@@ -191,6 +195,16 @@ class MCPServerTarget(Target):
                     if not await self.conn.alive():
                         await self.conn.reconnect()
         return rec, alive
+
+    async def _breaks_on(self, tool: str, args: dict[str, Any], seen: Seen, timeout: float | None) -> None:
+        """HTTP 500 for this input again, while the tool works in between: then it is the input, not a proxy that had a bad moment."""
+        if seen.breaks_on is not None or seen.good in (None, args) or seen.tries == 3:
+            return
+        seen.tries += 1
+        between, _ = await self.conn.call(tool, seen.good or {}, timeout)
+        if not (between.is_error or between.protocol_error or between.timed_out):
+            again, _ = await self.conn.call(tool, args, timeout)
+            seen.breaks_on = args if http_status(again.protocol_error_code) == 500 else None
 
     def _allow(self, tool: str, args: dict[str, Any]) -> None:
         if self.refuse is not None and (why := self.refuse(tool, args)):
