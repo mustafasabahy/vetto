@@ -14,6 +14,7 @@ from collections import Counter
 from vetto.core.coverage import PLURAL, SKIPPED, TESTED, UNSUPPORTED, cut, not_declared
 from vetto.core.models import TOOL_CALL, CaseResult, Expectation, RunResult
 from vetto.reporting.clusters import Cluster, cluster_findings
+from vetto.rules import RULES
 from vetto.start import printable
 
 LINES, WIDTH = 25, 100
@@ -46,6 +47,7 @@ _PLAIN = {
     "list_answers": ("Clients read this list to learn what the server offers.", "correct the answer to this list request."),
     "offered_answer": ("A client may refuse this content, or show it wrong.", "correct it, or what the list says about it."),
     "no_unhandled_exception": (INTERNAL, "use a code of its own for a wrong value, such as -32602 (invalid params)."),
+    "wire": ("A client that sends this, or waits for the answer, cannot go on.", "handle it, and go on with the next message."),
     "result_shape": ("A client may refuse this content, or show it wrong.", "correct what the tool returns."),
 }
 
@@ -106,8 +108,9 @@ def explain(c: Cluster) -> tuple[str, str, str]:
     if c.oracle == "schema_conformance":
         return (f"{c.tool} returns data that breaks its own outputSchema: {said.split('outputSchema: ', 1)[-1]}",
                 "Clients check the result against that schema, and may refuse it.", "correct the result or the outputSchema.")
+    rule = next((o.evidence.get("rule") for r in f.runs for o in r.oracle_results if o.passed is False), None)
     if quote:
-        return said, f'The MCP rules say: "{quote.group(1)}"', "change it to follow that rule."
+        return said, f'The MCP rules say: "{quote.group(1)}"', (RULES[rule].fix if rule in RULES else "") or "change it to follow that rule."
     return said, *next((v for k, v in _SAID.items() if k in said), _PLAIN.get(c.oracle, ("", "")))
 
 

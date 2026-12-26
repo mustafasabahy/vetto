@@ -9,9 +9,12 @@ import sys
 import tempfile
 from pathlib import Path
 
+from mcp.client import stdio as sdk_stdio
+
 from vetto.config import Config, config_for_command
 from vetto.core.models import RunResult, Verdict
 from vetto.core.runner import Runner
+from vetto.targets import mcp_conn
 
 ROOT = Path(__file__).resolve().parent.parent
 SERVERS = ROOT / "fixtures" / "buggy_servers"
@@ -23,6 +26,20 @@ def server_cmd(name: str) -> str:
     """``name`` may carry arguments: "buggy_lists dies"."""
     script, *args = name.split()
     return shlex.join([sys.executable, f"{SERVERS / script}.py", *args])
+
+
+# for the servers that hang on purpose
+mcp_conn.LIST_PATIENCE, mcp_conn.HEALTH = 6.0, 2.0
+sdk_stdio.PROCESS_TERMINATION_TIMEOUT = 0.5  # type: ignore[misc]
+
+
+async def _no_raw_messages(*_a: object) -> None:
+    return None
+
+
+# The raw messages cost seconds in every scan, and only tests/test_protocol.py looks at them. It puts them back.
+RAW_MESSAGES = Runner._raw_messages
+Runner._raw_messages = _no_raw_messages  # type: ignore[assignment, method-assign]
 
 
 def run(cfg: Config) -> RunResult:

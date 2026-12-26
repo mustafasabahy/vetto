@@ -20,6 +20,7 @@ from vetto.core.models import (
 )
 from vetto.core.offered import COMPLETE, READ, answer_problem, completion_values, scheme_problem
 from vetto.core.oracle import Oracle, OracleContext, register
+from vetto.core.probes import END, PROBES
 from vetto.core.surface import LISTS
 from vetto.core.toolspec import name_problem, schema_problem
 from vetto.rules import RULES, applies, cite
@@ -39,7 +40,8 @@ def broken(oracle: Oracle, problem: str, rule: str | None, version: str, severit
     """A failure that quotes its rule. Without one for the negotiated version it is a note."""
     if rule is None or not applies(rule, version):
         return oracle.fail(f"{problem}.", severity, level=Evidence.NOTE, **({"rule": rule} if rule else {}), **evidence)
-    return oracle.fail(f"{problem}. {cite(rule, version)}", severity, level=RULES[rule].level, rule=rule,
+    sdk = f" {RULES[rule].sdk}" if RULES[rule].sdk else ""
+    return oracle.fail(f"{problem}.{sdk} {cite(rule, version)}", severity, level=RULES[rule].level, rule=rule,
                        spec=RULES[rule].url(version), **evidence)
 
 
@@ -205,3 +207,34 @@ class OfferedAnswer(Oracle):
             if found := answer_problem(method, name, r.raw or {}, params.get("mime"), bool(params.get("listed"))):
                 return broken(self, f"{subject(st.call)}: {found[1]}", found[0], version_of(ctx), Severity.MEDIUM, step=i)
         return self.ok("Every answer is well formed.")
+
+
+@register
+class Wire(Oracle):
+    """params: probe, a key of PROBES, and whatever its judge reads."""
+
+    name = "wire"
+    description = "The server handles any message as the MCP specification says, and goes on answering."
+
+    async def evaluate(self, case: TestCase, obs: Observation, params: dict[str, Any], ctx: OracleContext) -> OracleResult:
+        probe, ex, limit = PROBES[params["probe"]], obs.exchange, obs.meta["limit"]
+        if not ex.greeted:
+            return self.skip(f"The raw client got no valid answer to its first message within {limit:g} s.")
+        why, severity, level = "", Severity.CRITICAL, Evidence.FAIL
+        if probe.breaks and not probe.rules:
+            why, severity, level = f" The client broke the protocol first, so a server may give up. {probe.sdk}", Severity.LOW, Evidence.NOTE
+        if ex.ended:
+            last = next((f' Its last words: "{line.strip()[:200]}".' for line in reversed(ex.stderr.splitlines()) if line.strip()), "")
+            return self.fail(f"The server process ends after {probe.sent} ({ex.ended}).{last}{why}".strip(), severity, level=level)
+        if END in ex.silent:
+            if not ex.received():
+                return self.skip(f"The server sent nothing within {limit:g} s. Not a finding; raise --timeout to test it.")
+            return self.fail(f"The server stops answering after {probe.sent}: the next request got no answer within {limit:g} s."
+                             f"{why}".strip(), severity, level=level)
+        found = probe.judge(ex, params)
+        if isinstance(found, str):
+            return self.skip(found)
+        if found:
+            return broken(self, found[1], found[0], version_of(ctx), Severity.MEDIUM)
+        waited = sum(s for s in case.meta["wire"] if isinstance(s, (int, float)))
+        return self.ok(f"vetto waited {waited:g} s, and the server still answered." if waited else "The server still answered.")

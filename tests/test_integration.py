@@ -14,7 +14,7 @@ from vetto.reporting import write_reports
 
 
 def test_all_report_formats(tmp_path: Path) -> None:
-    result = scan_server("buggy_calendar")
+    result = scan_server("buggy_files")
     paths = write_reports(result, None, ReportConfig(
         output_dir=str(tmp_path), formats=["json", "junit", "sarif", "badge", "markdown"]))
     assert set(paths) == {"json", "junit", "sarif", "badge", "markdown"}
@@ -30,7 +30,7 @@ def test_cli_exit_codes(tmp_path: Path) -> None:
     base = [sys.executable, "-m", "vetto", "scan", "--timeout", "3", "--formats", "json", "-o", str(tmp_path)]
     ok = subprocess.run([*base[:4], server_cmd("clean_server"), *base[4:]], cwd=ROOT, capture_output=True)
     assert ok.returncode == 0, ok.stderr.decode()[-500:]
-    bad = subprocess.run([*base[:4], server_cmd("buggy_calendar"), *base[4:]], cwd=ROOT, capture_output=True)
+    bad = subprocess.run([*base[:4], server_cmd("buggy_library"), *base[4:]], cwd=ROOT, capture_output=True)
     assert bad.returncode == 1
     gone = subprocess.run([*base[:4], "definitely-not-a-command-xyz", *base[4:]], cwd=ROOT, capture_output=True)
     assert gone.returncode == 4

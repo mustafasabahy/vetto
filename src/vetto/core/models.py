@@ -292,6 +292,7 @@ class Observation(Model):
     steps: list[StepOutcome] = Field(default_factory=list)
     duration_ms: float = 0.0
     meta: dict[str, Any] = Field(default_factory=dict)
+    exchange: Any = Field(default=None, exclude=True)  # what the raw client saw, see vetto.targets.wire
 
 
 class OracleResult(Model):

@@ -130,17 +130,17 @@ def declined_cases(tools: list[ToolSpec]) -> list[TestCase]:
 
 
 def _result(title: str, rationale: str, expected: str, problem: str | None, *, rule: str | None = None, version: str = "",
-            severity: Severity = Severity.LOW, reproduce: str = "", **meta: Any) -> CaseResult:
+            severity: Severity = Severity.LOW, reproduce: str = "", oracle: str = "result_shape", **meta: Any) -> CaseResult:
     """A decided result. Every problem reported this way is a note."""
     case = new_case("protocol", title, rationale, [], [], severity=severity, tags=["spec"], meta=meta)
     res = CaseResult(case=case, verdict=Verdict.PASS, severity=severity, passes=1, total=1, expected=expected)
     if problem is None:
         return res
-    quote = cite(rule, version) if rule else ""
+    quote = f"{RULES[rule].sdk} {cite(rule, version)}".strip() if rule else ""
     res.verdict, res.passes, res.evidence, res.reproduce = Verdict.FAIL, 0, Evidence.NOTE, reproduce
     res.actual = f"{problem}." + (f" {quote}" if quote else "")
     res.runs = [CaseRun(passed=False, observation=Observation(), oracle_results=[OracleResult(
-        oracle="result_shape", passed=False, reason=res.actual, severity=severity, level=Evidence.NOTE,
+        oracle=oracle, passed=False, reason=res.actual, severity=severity, level=Evidence.NOTE,
         evidence={"rule": rule, "spec": RULES[rule].url(version)} if rule and quote else {})])]
     return res
 

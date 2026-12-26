@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Collection
 from typing import Any
 
+from vetto.core.frames import Watch
 from vetto.core.models import Observation, Surface, TargetKind, TestCase, ToolSpec
 from vetto.core.toolspec import Seen
 
@@ -33,6 +34,15 @@ class Target(ABC):
     @abstractmethod
     async def fresh(self) -> None:
         """Start over with a new server process (stdio) or a new session (http)."""
+
+    @property
+    def watch(self) -> Watch | None:
+        """Has seen every raw message so far. None: this target has none."""
+        return None
+
+    async def rehearse(self, cases: list[TestCase]) -> list[TestCase]:
+        """Play cases of the raw client together. Returns those that went well, for ``execute`` to pick up."""
+        return []
 
     async def surface(self) -> Surface | None:
         """Everything the server declares, as the current connection lists it. None: this target has none."""

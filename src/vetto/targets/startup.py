@@ -105,9 +105,9 @@ def _os_error(e: BaseException) -> OSError | None:
 
 
 def diagnose(e: BaseException, cfg: MCPTargetConfig, *, stderr: str = "", printed: list[str] | None = None,
-             code: int | None = None, refused: str = "", status: int | None = None, web_page: bool = False,
+             code: int | None = None, refused: str = "", broke: str = "", status: int | None = None, web_page: bool = False,
              waited: float | None = None) -> StartFailure:
-    """refused: the error the server answered with. waited: how long vetto waited, when it was vetto that gave up."""
+    """refused: the error the server answered with. broke: what is wrong with its answer. waited: how long vetto waited, when it was vetto that gave up."""
     if cfg.transport == "http":
         return _http(e, cfg, status, web_page, waited)
     argv, said = cfg.argv(), last_error(stderr)
@@ -146,12 +146,14 @@ def diagnose(e: BaseException, cfg: MCPTargetConfig, *, stderr: str = "", printe
     if _LOGIN.search(said):
         return StartFailure("The server wants you to log in first.", "log in the way its last lines below say, then run vetto again.",
                             stderr)
+    if broke:
+        return StartFailure(broke, "correct that answer. No client can go on without it.", stderr)
     if refused:
         return StartFailure(f"It answered the first MCP message with an error: {refused[:200]}",
                             "that text comes from the server, so look for it in the server's code or README.", stderr)
     if printed:
         end = f"and gave no answer within {waited:.0f} s" if waited else "and ended"
-        return StartFailure(f"It printed text where MCP messages belong (stdout), {end}: {printed[0]!r}",
+        return StartFailure(f"It printed text where MCP messages belong (stdout), {end}: {printed[0][:120]!r}",
                             "check that this command starts an MCP server. If it does, send that text to stderr.", stderr)
     if waited:
         return StartFailure(f"It started, but did not answer the first MCP message within {waited:.0f} s.",

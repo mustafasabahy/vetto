@@ -15,7 +15,7 @@ from tests.conftest import run as run_cfg
 from tests.conftest import scan_server, server_cmd, server_config
 from vetto.cli import app
 from vetto.config import config_for_command
-from vetto.core.coverage import DECIDED, FEATURES, SKIPPED, TESTED, UNSUPPORTED
+from vetto.core.coverage import DECIDED, FEATURES, PROTOCOL, SKIPPED, TESTED, UNSUPPORTED
 from vetto.core.models import CaseResult, Evidence, RunResult, Surface, Verdict
 from vetto.core.surface import MAX_STALE_PAGES, ListFailure, Page, walk
 from vetto.core.toolspec import mirror_problem
@@ -138,6 +138,8 @@ def test_tested_means_a_call_was_made_and_judged(server: str) -> None:
         elif row.name in ("roots", "elicitation"):
             assert run.surface and (row.name in run.surface.asked_client) == (row.status == TESTED), row
             assert row.status in (TESTED, SKIPPED), row
+        elif row.name in PROTOCOL:  # tests/test_protocol.py
+            assert row.status == SKIPPED or row.name == "subscriptions", row
         else:
             assert row.status == UNSUPPORTED, row
 

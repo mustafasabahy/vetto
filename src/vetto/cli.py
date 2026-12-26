@@ -507,6 +507,9 @@ def call(
 def replay(
     target: OneServer,
     steps: Annotated[str, typer.Argument(help='JSON list of steps: [{"tool": ..., "arguments": {...}}, ...]')],
+    raw_steps: Annotated[bool, typer.Option("--raw", help="The steps are raw messages: an object is one message, a string goes out "
+                                            "as it is, a number waits that many seconds, null closes stdin")] = False,
+    no_handshake: Annotated[bool, typer.Option("--no-handshake", help="With --raw: send nothing before the first step")] = False,
     concurrent: Annotated[bool, typer.Option("--concurrent", help="Send all steps at the same time")] = False,
     offer_client_features: Annotated[bool, typer.Option(
         "--offer-client-features", help="Declare roots (an empty list) and elicitation (always declined)")] = False,
@@ -528,16 +531,20 @@ def replay(
         raw = json.loads(steps)
         if not isinstance(raw, list) or not raw:
             raise ValueError("steps must be a non-empty JSON list")
-        calls = [ToolCall.model_validate(s) for s in raw]
+        if raw_steps and not all(s is None or isinstance(s, (dict, str, int, float)) for s in raw):
+            raise ValueError("a raw step is an object, a string, a number or null")
+        calls = [] if raw_steps else [ToolCall.model_validate(s) for s in raw]
     except (ValueError, ValidationError) as e:
         _stop(f"Invalid steps: {e}")
     if "<harvested:" in steps:
         err.print("[yellow]Some arguments are masked as <harvested:...>. Put the real ids back first.[/]")
     mcp = _one_server(target, env, header, server, yes)
+    if raw_steps and mcp.transport != "stdio":
+        _stop("--raw needs a server that is started with a command. It cannot send raw messages over HTTP yet.")
     case = TestCase(technique="replay", title="replay", rationale="", target_kind=TargetKind.MCP_SERVER,
-                    calls=calls, meta={"concurrent": concurrent})
+                    calls=calls, meta={"wire": raw, "greet": not no_handshake, "grace": 3.0} if raw_steps else {"concurrent": concurrent})
 
-    async def go() -> list[dict[str, Any]]:
+    async def go() -> Any:
         t = MCPServerTarget(mcp, timeout=timeout)
         t.offer_client(offer_client_features)
         await t.start()
@@ -545,6 +552,8 @@ def replay(
             obs = await t.execute(case)
         finally:
             await t.stop()
+        if raw_steps:
+            return obs.exchange
         return [{"step": i + 1, "tool": st.call.tool, "arguments": st.call.arguments,
                  **st.record.model_dump(mode="json", exclude={"tool", "arguments"}),
                  "server_alive_after": st.server_alive_after}
@@ -554,7 +563,15 @@ def replay(
         out = asyncio.run(go())
     except TargetUnreachable as e:
         _not_started(e, mcp)
-    console.print_json(Redactor(secrets_in(mcp)).known(json.dumps(out, ensure_ascii=False, default=str)))
+    known = Redactor(secrets_in(mcp)).known
+    if raw_steps:
+        ends = f"The server process ended by itself ({out.ended}). {out.stderr}" if out.ended else \
+            "vetto had to end the server: it was still running 3 s after its stdin was closed." if out.closing is None else \
+            f"The server ended {out.closing:.1f} s after its stdin was closed."
+        for line in [*out.shown(), *(f"No answer to the request {i!r}." for i in out.silent), ends]:
+            console.print(printable(known(line)), markup=False, highlight=False, soft_wrap=True)
+        return
+    console.print_json(known(json.dumps(out, ensure_ascii=False, default=str)))
     if any(not s["server_alive_after"] for s in out):
         console.print("[red]The server died during the sequence.[/]")
 
