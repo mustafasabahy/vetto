@@ -299,6 +299,15 @@ def _ask_and_retry(e: StartFailure, mcp: MCPTargetConfig, asked: set[str]) -> bo
     return bool(got)
 
 
+def _interrupted(e: BaseException | None) -> bool:
+    """Ctrl+C inside pydantic, or while Python closes the event loop, comes out as an error of another kind."""
+    while e is not None and not isinstance(e, KeyboardInterrupt):
+        if isinstance(e, PydanticSerializationError) and "KeyboardInterrupt" in str(e):
+            return True
+        e = e.__cause__ or e.__context__
+    return e is not None
+
+
 def _scan(cfg: Config, what: Literal["run", "diff", "plan"] = "run", lock: bool = False) -> Any:
     """Run a scan with live progress, or only compare or plan it. A server that does not start ends vetto here, with exit code 4."""
     from vetto import box
@@ -323,6 +332,10 @@ def _scan(cfg: Config, what: Literal["run", "diff", "plan"] = "run", lock: bool 
                 _stop(str(e))
             except TargetUnreachable as e:
                 failure = e
+            except RuntimeError as e:
+                if _interrupted(e):
+                    raise KeyboardInterrupt from None
+                raise
             finally:  # also after Ctrl+C
                 for line in runner.book.summary():
                     prog.console.print(Text(printable(line)), soft_wrap=True)
@@ -355,8 +368,8 @@ def _execute(cfg: Config, details: bool = False, last_words: str = "") -> int:
     run = _scan(cfg)
     try:
         paths = write_reports(run, cfg)
-    except (KeyboardInterrupt, PydanticSerializationError) as e:  # Ctrl+C inside pydantic becomes an error of its own
-        if not isinstance(e, KeyboardInterrupt) and "KeyboardInterrupt" not in str(e):
+    except (KeyboardInterrupt, PydanticSerializationError) as e:
+        if not _interrupted(e):
             raise
         _stop(f"Stopped while the report was written. What is in {cfg.report.output_dir} is not complete.", 130)
     assert cfg.target.mcp

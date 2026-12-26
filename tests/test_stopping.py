@@ -64,3 +64,23 @@ def test_ctrl_c_while_the_report_is_written(tmp_path: Path, where: str) -> None:
     said = [line for line in p.stderr.splitlines() if line.strip()]
     assert p.returncode == 130 and "Traceback" not in p.stderr and p.stdout.strip() == ""
     assert said[-1] == "Stopped while the report was written. What is in out is not complete." and len(said) == 2, said
+
+
+WHILE_THE_LOOP_CLOSES = """
+import asyncio
+def run(coro):
+    coro.close()
+    try:
+        raise KeyboardInterrupt
+    finally:
+        raise RuntimeError("Event loop stopped before Future completed.")
+asyncio.run = run
+"""
+
+
+@pytest.mark.parametrize(("where", "code"), [(WHILE_THE_LOOP_CLOSES, 130), ("import asyncio\nasyncio.run = lambda c: c.close() or 1 / 0", 1),
+                                             ("import asyncio\ndef run(c): c.close(); raise RuntimeError('a real one')\nasyncio.run = run", 1)])
+def test_ctrl_c_while_the_loop_closes_and_nothing_else_looks_like_it(tmp_path: Path, where: str, code: int) -> None:
+    p = subprocess.run([sys.executable, "-c", f"{where}\nfrom vetto.cli import app\napp()", "scan", server_cmd("clean_server"), "-o", "out"],
+                       cwd=tmp_path, env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "COLUMNS": "200"}, capture_output=True, text=True, timeout=60)
+    assert p.returncode == code and ("Traceback" in p.stderr) == (code == 1), p.stderr[-800:]
