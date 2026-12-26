@@ -93,3 +93,19 @@ def test_redactor_masks_long_values_only() -> None:
     r.add_literal("n-123456", "<harvested:id>")
     r.add_literal("7", "<harvested:id>")
     assert r.text("get n-123456 page 7") == "get <harvested:id> page 7"
+
+
+def test_scans_that_run_at_the_same_time_keep_their_own_examples() -> None:
+    import asyncio
+
+    from vetto.schema.analysis import set_examples, tool_probes
+
+    async def one(value: str) -> Any:
+        set_examples({"get_note": {"note_id": value}})
+        await asyncio.sleep(0)
+        return tool_probes({"type": "object", "properties": {"note_id": ID}, "required": ["note_id"]}, "get_note").base_args
+
+    async def both() -> list[Any]:
+        return await asyncio.gather(one("a"), one("b"))
+
+    assert asyncio.run(both()) == [{"note_id": "a"}, {"note_id": "b"}]

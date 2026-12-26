@@ -124,7 +124,7 @@ A scenario needs `--sandbox account`, or one of the other two ways. On a test ac
 What vetto does not call a fail:
 
 - **A change that shows up late.** vetto asks again for up to 5 seconds, and the report says how long it took.
-- **Another way to write the same value**: trimmed, another case, `1.0` for `1`, `$10.00` for `10`, a date in another format, more fields, another order.
+- **Another way to write the same value**: trimmed, another case, `1.0` for `1`, `$10.00` for `10`, more fields, another order. A date is not compared, because servers write one moment in many ways. Neither is a password.
 - **A field the answer does not show.** vetto compares only fields it sent, and only those the server shows. A field that was there before an update and is missing afterwards counts as lost.
 - **A list that may be cut.** If there is no way to ask for the next page, a missing item proves nothing.
 - **A step that refused.** Then the relation is SKIPPED, with the answer of the server.
