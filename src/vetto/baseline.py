@@ -19,6 +19,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
+from vetto.core.coverage import cut
 from vetto.core.models import CaseResult, RunResult, TestCase, Verdict
 
 LOCK_VERSION = 1
@@ -74,6 +75,8 @@ def apply(run: RunResult, waivers: list[Any], baseline: set[str] | None, today: 
     """Mark findings that a waiver or the baseline accepts. Adds a note for every waiver that did not apply."""
     today = today or datetime.now(UTC).date()
     stamp(run)
+    # a scan that ran out of time cannot say that something is fixed
+    partial = f"the time limit left out {len(left)} check(s), so it may not be fixed (--full runs them)" if (left := cut(run)) else ""
     by_id: dict[str, list[CaseResult]] = {}
     for r in run.results:
         if r.fingerprint:
@@ -84,6 +87,9 @@ def apply(run: RunResult, waivers: list[Any], baseline: set[str] | None, today: 
             if hits:
                 run.notes.append(f"Waiver {w.id} expired on {w.expires.isoformat()}, so the finding counts again: "
                                  f"{hits[0].case.title}.")
+            continue
+        if not hits and partial:
+            run.notes.append(f"Waiver {w.id} matched no finding, but {partial}.")
             continue
         if not hits:
             run.notes.append(f"Waiver {w.id} matched no finding. The problem may be fixed: remove the waiver.")
@@ -101,5 +107,5 @@ def apply(run: RunResult, waivers: list[Any], baseline: set[str] | None, today: 
         gone = len(baseline - set(by_id))
         known = len(baseline & set(by_id))
         run.notes.append(f"Baseline: {fresh} new finding(s), {known} already known"
-                         + (f", {gone} fixed since the baseline was written (run vetto lock to update it)." if gone
-                            else "."))
+                         + ("." if not gone else f", {gone} not seen, but {partial}." if partial else
+                            f", {gone} fixed since the baseline was written (run vetto lock to update it)."))

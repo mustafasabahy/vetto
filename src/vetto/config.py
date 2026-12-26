@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
+from collections.abc import Iterable
 from datetime import date
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote
 
 import yaml
 from pydantic import (
@@ -34,6 +37,9 @@ class MCPTargetConfig(_M):
     cwd: str | None = None
     url: str | None = None
     headers: dict[str, str] = Field(default_factory=dict)
+    # the words that name this server on a vetto command line, when it did not come from a typed command
+    _ref: str | None = PrivateAttr(default=None)
+    _secrets: dict[str, str] = PrivateAttr(default_factory=dict)  # value -> name, for values filled in from ${NAME}
 
     @model_validator(mode="after")
     def _check(self) -> MCPTargetConfig:
@@ -49,6 +55,13 @@ class MCPTargetConfig(_M):
 
     def label(self) -> str:
         return self.command if self.transport == "stdio" and self.command else (self.url or "?")
+
+    def cli(self) -> str:
+        """What to type after ``vetto call`` to reach this server again. Variables are named, their values left out."""
+        if self._ref:
+            return self._ref
+        extra = [f"--env {k}" for k in self.env] + [f"--header {shlex.quote(k + ': ...')}" for k in self.headers]
+        return " ".join([shlex.quote(self.label()), *extra])
 
 
 class TargetConfig(_M):
@@ -91,6 +104,8 @@ class RunsConfig(_M):
     offer_client_features: bool = False
     # every fail is run again in a fresh server process before it is reported; at most this many per scan
     max_confirmations: int = Field(default=40, ge=0)
+    # stop after this long, the most telling checks first; what is left is reported as SKIPPED. null: no limit
+    max_seconds: float | None = Field(default=None, gt=0)
 
 
 ReportFormat = Literal["terminal", "json", "junit", "sarif", "badge", "markdown"]
@@ -186,19 +201,88 @@ def interpolate_env(value: Any) -> Any:
 _SECRET_PATTERNS = [
     re.compile(r"sk-ant-[A-Za-z0-9_\-]{8,}"),
     re.compile(r"sk-[A-Za-z0-9]{20,}"),
-    re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),
+    re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|glpat-[\w-]{16,}|npm_[A-Za-z0-9]{30,}"),
     re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}"),
-    re.compile(r"AKIA[0-9A-Z]{16}"),
+    re.compile(r"AKIA[0-9A-Z]{16}|AIza[\w-]{30,}|[sr]k_live_[A-Za-z0-9]{10,}"),
+    re.compile(r"eyJ[\w-]{8,}\.[\w-]{8,}(\.[\w-]+)?"),
     re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-]{16,}"),
 ]
 _SECRET_KEY_HINT = re.compile(r"(?i)(key|token|secret|password|passwd|auth)")
+_SECRET_FLAG = re.compile(r"(?i)key|token|secret|pass|auth|cred|cookie|session|dsn|(^|[_-])pat$")
+_NOT_SECRET_WORD = re.compile(r"[-/.~]|.*\.(py|[cm]?[jt]s|json|ya?ml|toml|sh|exe|pem|crt)$")  # after --key: a flag or a file
+_URL_SECRET = re.compile(r"://[^/\s:@]*:([^@/\s]+)@|[?&]([\w.-]+)=([^&#\s'\"]+)")
+# variables that change which code runs: always shown before vetto runs a command
+_RUNS_CODE = re.compile(r"(?i)(PATH|NODE_OPTIONS|(LD|DYLD|UV|PIP|NPM_CONFIG)_\w+|PYTHON\w+|PERL5\w+|RUBYOPT|BASH_ENV|\w+_OPTIONS|GIT_SSH\w*)$")
+
+
+def _random(value: str) -> bool:
+    """Looks generated: long, and mixing digits with both cases, or a long hex number."""
+    return bool(re.fullmatch(r"(?=.*\d)(?=.*[a-z])(?=.*[A-Z])[\w+=-]{16,}|[0-9a-fA-F-]{32,}", value))
+
+
+def _harmless(value: str) -> bool:
+    """A path, a plain address or one lowercase word. Anything else in a server's settings counts as a secret."""
+    if re.match(r"(~|\.{0,2})/|[A-Za-z]:\\", value):
+        return not re.search(r"[+=]", value)
+    url = re.fullmatch(r"https?://[^/?#@\s]+(/[^?#@\s]*)?", value)
+    return not any(map(_random, (url.group(1) or "").split("/"))) if url else bool(re.fullmatch(r"[a-z]{1,12}", value))
+
+
+def secrets_in(mcp: MCPTargetConfig) -> dict[str, str]:
+    """Every value in a server's settings that may be a secret -> a name for it, from env, headers, arguments and
+    URLs. In doubt a value is one: a masked region name costs nothing, a leaked key does."""
+    found: dict[str, str] = {}
+
+    def add(value: str, name: str) -> None:
+        name = re.sub(r"\W+", "_", name).strip("_").upper() or "SECRET"
+        if len(value) >= 6 and value not in found:
+            found[value] = name if name not in found.values() else f"{name}_{len(found) + 1}"
+
+    def setting(name: str, value: str) -> None:
+        if _SECRET_KEY_HINT.search(name) or not (_RUNS_CODE.match(name) or _harmless(value)):
+            add(value, name)
+
+    for value, name in mcp._secrets.items():
+        setting(name, value)
+    for k, v in mcp.env.items():
+        setting(k, v)
+    for k, v in mcp.headers.items():
+        setting(k, v)
+        for part in v.split()[1:]:  # "Bearer <token>": a server may repeat only the token
+            add(part, k)
+    try:
+        words = mcp.argv() if mcp.command else []
+    except ValueError:  # unbalanced quotes
+        words = str(mcp.command).split()
+    for before, word in zip(["", *words], words, strict=False):
+        flag, eq, value = word.partition("=")
+        if eq and re.fullmatch(r"[A-Z_][A-Z0-9_]*", flag):  # docker run -e KEY=value
+            setting(flag, value)
+        elif eq and flag.startswith("-") and _SECRET_FLAG.search(flag):
+            add(value, flag)
+        elif before.startswith("-") and "=" not in before and _SECRET_FLAG.search(before) and not _NOT_SECRET_WORD.match(word):
+            add(word, before)
+        elif _random(word):
+            add(word, "SECRET")
+    for text in [*words, mcp.url or "", *mcp.env.values()]:
+        for m in _URL_SECRET.finditer(text):
+            password, key, value = m.groups()
+            if password:
+                add(password, "PASSWORD")
+            elif key and (_SECRET_FLAG.search(key) or _random(value)):
+                add(value, key)
+    return found
 
 
 class Redactor:
     """Removes secrets from anything that ends up in a report."""
 
-    def __init__(self, extra_secrets: list[str] | None = None) -> None:
-        self.literals = sorted({s for s in (extra_secrets or []) if s and len(s) >= 6}, key=len, reverse=True)
+    def __init__(self, extra_secrets: Iterable[str] | None = None) -> None:
+        given = {s for s in (extra_secrets or []) if s and len(s) >= 6}
+        # the same secret as JSON, Python, a shell and a URL write it
+        given |= {w for s in given for w in (json.dumps(s)[1:-1], json.dumps(s, ensure_ascii=False)[1:-1], repr(s)[1:-1],
+                                             s.replace("'", "'\"'\"'"), quote(s, safe=""))}
+        self.literals = sorted(given, key=len, reverse=True)
         self.masks: dict[str, str] = {}  # value -> what to show instead (harvested ids)
 
     def add_literal(self, value: str, mask: str) -> None:
@@ -209,19 +293,24 @@ class Redactor:
 
     @classmethod
     def from_config(cls, cfg: Config) -> Redactor:
-        secrets: list[str] = []
-        mcps: list[MCPTargetConfig] = [cfg.target.mcp] if cfg.target.mcp else []
-        for m in mcps:
-            secrets += [v for k, v in m.env.items() if _SECRET_KEY_HINT.search(k)]
-            secrets += [v for k, v in m.headers.items() if _SECRET_KEY_HINT.search(k)]
-        for k, v in os.environ.items():
-            if _SECRET_KEY_HINT.search(k) and len(v) >= 12:
-                secrets.append(v)
-        return cls(secrets)
+        ours = [v for k, v in os.environ.items() if _SECRET_KEY_HINT.search(k) and len(v) >= 12]
+        return cls([*(secrets_in(cfg.target.mcp) if cfg.target.mcp else []), *ours])
 
-    def text(self, s: str) -> str:
+    def known(self, s: str) -> str:
+        """Hide only the secrets vetto was given. Reports quote server text cut short, and a cut can fall inside a
+        secret, so the start of one counts too when the quote ends there."""
         for lit in self.literals:
             s = s.replace(lit, "***")
+            at = s.find(lit[:6])
+            while at >= 0:
+                end = at + len(os.path.commonprefix([lit, s[at:at + len(lit)]]))
+                if s[end:end + 1] in ("", "'", '"', "…"):
+                    s = s[:at] + "***" + s[end:]
+                at = s.find(lit[:6], at + 3)
+        return s
+
+    def text(self, s: str) -> str:
+        s = self.known(s)
         for value in sorted(self.masks, key=len, reverse=True):
             s = s.replace(value, self.masks[value])
         for pat in _SECRET_PATTERNS:

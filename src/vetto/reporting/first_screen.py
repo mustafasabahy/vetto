@@ -1,0 +1,183 @@
+"""The first screen: one sentence, at most three things to fix, and what was checked. 25 lines of plain words.
+
+Everything here says what was observed. A suggested fix is only given for what a finding really shows, and no
+sentence claims that a server is correct: vetto knows what it checked, and nothing else.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import textwrap
+from collections import Counter
+
+from vetto.core.coverage import PLURAL, SKIPPED, TESTED, UNSUPPORTED, cut, not_declared
+from vetto.core.models import TOOL_CALL, CaseResult, Expectation, RunResult
+from vetto.reporting.clusters import Cluster, cluster_findings
+from vetto.start import printable
+
+LINES, WIDTH = 25, 100
+_QUOTE = re.compile(r"\s*MCP \d{4}-\d\d-\d\d says: “(.+?)”( \([A-Z0-9-]+\))?", re.S)
+
+# what a payload or a hostile file proved: (what happened, why it matters, a fix)
+_HACKED = {
+    "path_traversal": ("reads files outside its folder: it returned a system file", "Anyone who can send it text can read files on "
+                       "this computer.", "resolve the path, and refuse everything outside the folder this tool is for."),
+    "command_injection": ("ran a shell command hidden in its input", "Anyone who can send it text can run commands on this computer.",
+                          "start programs with a list of arguments, never by building a shell command."),
+    "template_injection": ("ran code hidden in its input", "Anyone who can send it text can run code inside the server.",
+                           "treat the input as data, and never as a template or code."),
+    "sql_injection": ("answers a quote in its input with a database error", "The input may be pasted into an SQL command, and then a "
+                      "caller can change that command.", "pass values to the database as query parameters."),
+    "ssrf": ("answered with what looks like internal data", "A caller may reach addresses only the server can see.",
+             "allow only the addresses this tool needs."),
+}
+# (why it matters, a fix) for findings whose own words say what happened: by those words, else by the check
+_SAID = {"(XXE)": ("Anyone who can hand it a file can read files on this computer.", "turn off external entities in the XML parser."),
+         "XML entities": ("A tiny file can use up all the memory.", "turn off entity expansion in the XML parser."),
+         "zip slip": ("Anyone who can hand it a file can write files on this computer.", "refuse zip members whose path leaves the folder."),
+         "dropped text": ("The model works with half of the text and does not know it.", "answer with an error when something is left out."),
+         "declares the capability but": ("A client that believes it gets an error.", "add the method, or stop declaring the capability.")}
+_PLAIN = {
+    "stdout_clean": ("On this connection stdout carries the messages. Extra text can break a client.",
+                     "write logs to stderr (Python: print(..., file=sys.stderr), Node.js: console.error)."),
+    "list_answers": ("Clients read this list to learn what the server offers.", "correct the answer to this list request."),
+    "offered_answer": ("A client may refuse this content, or show it wrong.", "correct the content, or what the list says about it."),
+    "result_shape": ("A client may refuse this content, or show it wrong.", "correct what the tool returns."),
+}
+
+
+def _input(f: CaseResult) -> tuple[str, bool]:
+    """(" when nights is 0", whether the schema allows that input). Empty when the input was an ordinary one."""
+    call = next((c for c in f.case.calls or [] if c.label != "control"), None)
+    if call is None or f.case.meta.get("payload_kind"):
+        return "", False
+    allowed = call.expect != Expectation.REJECT
+    field, value = f.case.meta.get("field"), call.arguments
+    if field and "missing" in f.case.tags:
+        return f" when {field} is missing", False
+    for key in str(field or "").split("."):
+        value = value.get(key, value) if isinstance(value, dict) else value
+    if field and not isinstance(value, (dict, list)):
+        shown = json.dumps(value, ensure_ascii=False)
+        return f" when {field} is " + (shown if len(shown) <= 40 else f"{len(shown) - 2} characters long"), allowed
+    _, dot, label = f.case.title.partition(" · ")
+    return (f" ({label})" if dot else ""), allowed
+
+
+def explain(c: Cluster) -> tuple[str, str, str]:
+    """(what happened, why it matters, a fix) for one root cause, from its shortest example."""
+    f = shortest(c)
+    when, allowed = _input(f)
+    fix = "check the input first, and answer with an error (isError: true)." if not allowed else \
+        "handle this value: the tool's own schema allows it." if when else "run the line above and read what the server prints."
+    if c.oracle == "no_crash" and "hang" in f.actual:
+        return f"{c.tool} hangs{when}, and the whole server stops answering", "Every client waits until someone restarts the server.", fix
+    if c.oracle == "no_crash":
+        return f"{c.tool} kills the server{when}", "Everyone connected to the server loses it, not only this caller.", fix
+    if c.oracle == "no_unhandled_exception" and c.outcome == "fail":
+        if any(x.method != TOOL_CALL for x in f.case.calls or []):
+            return f.actual, "The client cannot tell what was wrong.", "catch the exception, and answer with an error that says what is wrong."
+        return (f"{c.tool} breaks with an internal error{when}", "The AI model cannot see what was wrong, so it cannot try again better.",
+                fix if not allowed else "catch the exception, and answer with isError: true and a short message.")
+    if c.oracle == "security_not_executed":
+        what, why, fix = _HACKED[str(f.case.meta.get("payload_kind"))]
+        return f"{c.tool} {what} (field {f.case.meta.get('field')})", why, fix
+    if c.oracle == "no_stack_trace_leak":
+        return (f"{c.tool} sends a stack trace to the caller{when}", "It shows your code and paths, and does not tell the model what to do.",
+                "catch the exception, and answer with a short message.")
+    if c.oracle == "rejects_invalid":
+        return (f"{c.tool} accepts input its own schema forbids{when}", "A wrong call looks like a success, so nobody notices the mistake.",
+                "refuse it with an error, or change the schema to allow it.")
+    if c.oracle == "accepts_valid":
+        return (f"{c.tool} refuses input its own schema allows{when}", "A model that follows the schema gets an error.",
+                "accept it, or write the limit into the schema.")
+    said, quote = _QUOTE.sub("", f.actual).strip(), _QUOTE.search(f.actual)
+    if c.oracle == "schema_conformance":
+        return (f"{c.tool} returns data that breaks its own outputSchema: {said.split('outputSchema: ', 1)[-1]}",
+                "Clients check the result against that schema, and may refuse it.", "correct the result or the outputSchema.")
+    if quote:
+        return said, f'The MCP rules say: "{quote.group(1)}"', "change it to follow that rule."
+    return said, *next((v for k, v in _SAID.items() if k in said), _PLAIN.get(c.oracle, ("", "")))
+
+
+def shortest(c: Cluster) -> CaseResult:
+    """The example to show: a fail before a note, then the one with the shortest command."""
+    return min(c.findings, key=lambda f: (f.evidence is None or f.evidence.value != c.outcome, len(f.reproduce) or 9999))
+
+
+def _some(n: int, thing: str) -> str:
+    return f"{n} {thing}{'s' * (n != 1)}"
+
+
+def verdict(run: RunResult, clusters: list[Cluster]) -> str:
+    fails = sum(c.outcome == "fail" for c in clusters)
+    notes = len(clusters) - fails
+    if run.verdict == "NO DATA":
+        text = "vetto could not check anything. " + " ".join(run.verdict_reasons)
+    elif fails:
+        text = f"vetto found {_some(fails, 'problem')} in this server" + (f", and {_some(notes, 'smaller thing')} to look at" if notes else "") + "."
+    elif notes:
+        text = f"Nothing broke. vetto noted {_some(notes, 'thing')} you may want to look at."
+    else:
+        text = "vetto found no problems in what it checked. The table says what that was."
+    if left := len(cut(run)):
+        text += f" The time limit left out {left} of {len(run.results)} checks: --full runs them all."
+    if known := len(run.suppressed_findings()):
+        text += f" {_some(known, 'known finding')} not counted."
+    return text
+
+
+def checked(run: RunResult, again: str) -> list[str]:
+    """The coverage table in a few lines; the full one names every item."""
+    out = [f"What was checked{f' (MCP {run.surface.protocol_version})' if run.surface and run.surface.protocol_version else ''}"]
+    flags: list[str] = []
+    listed = {r.kind for r in run.coverage}
+    for kind in ("tool", "resource", "template", "prompt", "completion", "list"):
+        if rows := [r for r in run.coverage if r.kind == kind]:
+            why = Counter(re.sub(r"^error handling only: the \w+ ", "", r.reason) for r in rows if r.reason)
+            flags += [r.unlock.split()[0] for r in rows if r.unlock.startswith("--allow-") and r.status == SKIPPED]
+            out.append(f"  {PLURAL[kind]:<19}{sum(r.status == TESTED for r in rows):>3} of {len(rows):<4}"
+                       + "; ".join(f"{reason} ({n})" for reason, n in why.most_common(3)))
+    if missing := [m for m in not_declared(run.surface) if m.removesuffix("s") not in listed]:
+        out.append(f"  {'not offered':<21}{', '.join(missing)}")
+    if later := ", ".join(r.name for r in run.coverage if r.kind == "feature" and r.status == UNSUPPORTED):
+        out.append(f"  {'not possible yet':<21}" + textwrap.shorten(later, WIDTH - 23, placeholder=" …"))
+    if flags and again:
+        out.append(f"To test the tools that write too, on test data only: {again} {' '.join(dict.fromkeys(flags))}")
+    return out
+
+
+def first_screen(run: RunResult, again: str = "") -> list[tuple[str, str]]:
+    """(line, style) pairs that fill at most LINES rows of a terminal WIDTH wide. Only a command may be wider: broken
+    into lines here, it could not be copied."""
+    clusters = cluster_findings(run.findings())
+    fails = [c for c in clusters if c.outcome == "fail"] or clusters
+
+    def wrap(text: str, style: str = "", indent: str = "", limit: int = 2) -> list[tuple[str, str]]:
+        return [(x, style) for x in textwrap.wrap(printable(text), WIDTH, subsequent_indent=indent, max_lines=limit,
+                                                  placeholder=" …", break_on_hyphens=False)]
+
+    def rows(lines: list[tuple[str, str]]) -> int:
+        return sum(max(1, -(-len(x) // WIDTH)) for x, _ in lines)
+
+    head = wrap(verdict(run, clusters), "bold", limit=3)
+    title, *table = checked(run, again)
+    tail = [("", ""), (title, "bold")]
+    for line in table:
+        tail += wrap(line, "", " " * 30) if line.startswith(" ") else [(printable(line), "")]
+    for shown in (3, 2, 1, 0):
+        middle: list[tuple[str, str]] = []
+        for i, c in enumerate(fails[:shown], 1):
+            what, why, fix = explain(c)
+            middle += wrap(f"{i}. {what}", "bold red" if c.outcome == "fail" else "yellow", "   ")
+            middle += wrap(f"   Why:  {why}", "", " " * 9) if why else []
+            if command := printable(shortest(c).reproduce):  # shown whole or not at all: half of one is of no use
+                middle.append(("   Try:  " + (command if len(command) <= 3 * WIDTH - 9 else "the command is long: vetto show prints it"), "green"))
+            middle += wrap(f"   Fix:  {fix}", "", " " * 9) if fix else []
+        if middle:
+            more = f" ({shown} of {len(fails)})" if len(fails) > shown else ""
+            middle = [("", ""), (("Fix these first" if fails[0].outcome == "fail" else "Worth a look") + more, "bold"), *middle]
+        if rows([*head, *middle, *tail]) <= LINES:
+            break
+    return [*head, *middle, *tail]

@@ -27,7 +27,10 @@ from typing import Any, Literal
 import anyio
 import mcp_types as types
 from mcp import Client, StdioServerParameters
+from mcp.client import stdio as sdk_stdio
 from mcp.client.stdio import stdio_client
+from mcp.client.streamable_http import streamable_http_client
+from mcp.shared._httpx_utils import create_mcp_http_client
 from mcp_types.version import KNOWN_PROTOCOL_VERSIONS
 from pydantic import ValidationError
 
@@ -36,10 +39,7 @@ from vetto.core.models import TOOL_CALL, ToolCallRecord, ToolSpec
 from vetto.core.offered import params_of, text_of
 from vetto.core.surface import ListFailure, Page
 from vetto.safety import classify
-
-
-class TargetUnreachable(Exception):
-    pass
+from vetto.targets.startup import TargetUnreachable, describe, diagnose
 
 
 class UnsupportedProtocol(TargetUnreachable):
@@ -73,10 +73,28 @@ _NOISE = _StdoutNoise()
 _stdio_logger = logging.getLogger("mcp.client.stdio")
 _stdio_logger.addHandler(_NOISE)
 _stdio_logger.propagate = False  # keep tracebacks for skipped lines out of the user's terminal
+logging.getLogger("mcp").addHandler(logging.NullHandler())  # the same for what the SDK logs about a broken server
+logging.getLogger("mcp").propagate = False
 
 
 # (method, result) pairs as the server sent them, for the request made in the current task
 _RAW: ContextVar[list[tuple[str, dict[str, Any]]] | None] = ContextVar("vetto_raw_results", default=None)
+
+# the server process started in the current task: the SDK does not say how a server ended
+_PROCESS: ContextVar[list[Any] | None] = ContextVar("vetto_process", default=None)
+_spawn = getattr(sdk_stdio, "_create_platform_compatible_process", None)
+
+
+async def _spawn_and_keep(*args: Any, **kwargs: Any) -> Any:
+    assert _spawn is not None
+    process = await _spawn(*args, **kwargs)
+    if (kept := _PROCESS.get()) is not None:
+        kept.append(process)
+    return process
+
+
+if _spawn is not None:  # another SDK version: vetto still works, without the exit code
+    sdk_stdio._create_platform_compatible_process = _spawn_and_keep  # type: ignore[assignment]
 
 
 class _TapClient(Client):
@@ -198,6 +216,12 @@ class _Req:
     fut: asyncio.Future[Any] = field(default_factory=lambda: asyncio.get_running_loop().create_future())
 
 
+def _looked_at(f: asyncio.Future[Any]) -> None:
+    """Without this asyncio prints a traceback for an answer that came after vetto stopped waiting for it."""
+    if not f.cancelled():
+        f.exception()
+
+
 class MCPConnection:
     def __init__(self, cfg: MCPTargetConfig, timeout: float = 20.0) -> None:
         self.cfg = cfg
@@ -214,6 +238,10 @@ class MCPConnection:
         # "auto" probes server/discover and falls back to initialize. Some older servers crash on
         # the probe instead of answering with an error, so connect() retries once in "legacy" mode.
         self.mode: str = "auto"
+        # npx, uvx and docker may download the server first: the first start gets time for that
+        self.start_timeout = max(timeout, 120.0) if re.search(r"^(\S*[/\\])?(npx|uvx?|bunx|docker)\b", cfg.command or "") else timeout
+        self._stderr_from = 0  # where the output of the current process starts
+        self._http: dict[str, Any] = {}  # status and content type of the last answer
 
     def _client_side(self) -> dict[str, Any]:
         """The least a client can offer: no folder at all, and "decline" to every question. No real data."""
@@ -238,24 +266,30 @@ class MCPConnection:
             params = StdioServerParameters(command=argv[0], args=argv[1:], env=dict(self.cfg.env) or None,
                                            cwd=self.cfg.cwd)
             errlog = open(self.stderr_path, "a", encoding="utf-8")  # noqa: SIM115
+            self._stderr_from = os.path.getsize(self.stderr_path)
             return stdio_client(params, errlog=errlog), errlog
         assert self.cfg.url
-        if self.cfg.headers:
-            import httpx2  # type: ignore[import-not-found]
-            from mcp.client.streamable_http import streamable_http_client
+        http = create_mcp_http_client(headers=self.cfg.headers or None)
 
-            http = httpx2.AsyncClient(headers=self.cfg.headers)
-            return streamable_http_client(self.cfg.url, http_client=http), http
-        return self.cfg.url, None
+        async def seen(response: Any) -> None:
+            self._http = {"status": response.status_code, "web_page": "text/html" in response.headers.get("content-type", "")}
+
+        http.event_hooks["response"].append(seen)
+        return streamable_http_client(self.cfg.url, http_client=http), http
 
     async def _run_worker(self, queue: asyncio.Queue[_Req | None], ready: asyncio.Future[None]) -> None:
         resource = None
         box: list[tuple[str, dict[str, Any]]] = []
+        process: list[Any] = []
+        self._http = {}
+        _PROCESS.set(process)
+        t0 = time.monotonic()
         try:
             transport, resource = self._transport()
             _RAW.set(box)
-            async with _TapClient(transport, read_timeout_seconds=self.timeout, mode=self.mode, **self._client_side()) as client:
+            async with _TapClient(transport, read_timeout_seconds=self.start_timeout, mode=self.mode, **self._client_side()) as client:
                 _RAW.set(None)
+                self.start_timeout = self.timeout  # what had to be downloaded is there now
                 self.handshake = _handshake(client, box)
                 # vetto validates outputSchema itself, so a violation becomes a finding with the
                 # raw response attached instead of an exception that hides the response.
@@ -276,11 +310,11 @@ class MCPConnection:
                     f"MCP server '{self.cfg.label()}' speaks only MCP {', '.join(versions)}, which vetto does not support "
                     "yet.", versions))
             elif not ready.done():
-                tail = self.stderr_tail(12) if self.stderr_tail(1) else ""
-                hint = import_failure_hint(tail, self.cfg.argv()[0]) if self.cfg.transport == "stdio" else None
-                ready.set_exception(TargetUnreachable(
-                    f"Could not connect to MCP server '{self.cfg.label()}': {_describe(e)}"
-                    + (f"\n{tail}" if tail else "") + (f"\n{hint}" if hint else "")))
+                ready.set_exception(diagnose(
+                    e, self.cfg, stderr=self.stderr_tail(200), printed=self.stdout_noise(),
+                    code=process[0].returncode if process else None,
+                    refused=describe(e) if isinstance(e, Exception) and _answered(e) else "", **self._http,
+                    waited=time.monotonic() - t0 if _is_timeout(e) else None))
         finally:
             # fail anything still waiting
             while not queue.empty():
@@ -346,7 +380,7 @@ class MCPConnection:
                 req.fut.set_result(result)
         except BaseException as e:  # noqa: BLE001
             if not req.fut.done():
-                req.fut.set_exception(e if isinstance(e, Exception) else ConnectionError(_describe(e)))
+                req.fut.set_exception(e if isinstance(e, Exception) else ConnectionError(describe(e)))
             if isinstance(e, (KeyboardInterrupt, SystemExit)):
                 raise
 
@@ -355,6 +389,7 @@ class MCPConnection:
             await self.connect()
         assert self._queue is not None
         req = _Req(op, args)
+        req.fut.add_done_callback(_looked_at)
         await self._queue.put(req)
         return await asyncio.wait_for(asyncio.shield(req.fut), timeout)
 
@@ -366,7 +401,7 @@ class MCPConnection:
         except TargetUnreachable as first:
             if self.mode != "auto":
                 raise
-            self.mode = "legacy"
+            self.mode, self.start_timeout = "legacy", self.timeout
             try:
                 await self._connect_once()
             except TargetUnreachable as second:
@@ -380,10 +415,12 @@ class MCPConnection:
         self._ready = asyncio.get_running_loop().create_future()
         self._worker = asyncio.create_task(self._run_worker(self._queue, self._ready))
         try:
-            await asyncio.wait_for(asyncio.shield(self._ready), max(self.timeout, 30))
+            await asyncio.wait_for(asyncio.shield(self._ready), limit := max(self.start_timeout, 30))
         except TimeoutError as e:
+            self._ready.add_done_callback(_looked_at)
+            said = self.stderr_tail(200)
             await self.close()
-            raise TargetUnreachable(f"MCP server '{self.cfg.label()}' did not complete the handshake in time.") from e
+            raise diagnose(e, self.cfg, stderr=said, printed=self.stdout_noise(), waited=limit) from e
         except TargetUnreachable:
             await self.close()
             raise
@@ -397,6 +434,9 @@ class MCPConnection:
             queue.put_nowait(None)
         try:
             await asyncio.wait_for(asyncio.shield(worker), 5)
+        except asyncio.CancelledError:  # a scan that ran out of time: the next close() waits for the process
+            self._worker = worker
+            raise
         except (TimeoutError, Exception):  # noqa: BLE001
             worker.cancel()
             with contextlib.suppress(BaseException):
@@ -412,7 +452,13 @@ class MCPConnection:
         return self
 
     async def __aexit__(self, *exc: object) -> None:
+        await self.dispose()
+
+    async def dispose(self) -> None:
+        """Close for good. What the server printed may hold secrets, so the file goes too."""
         await self.close()
+        with contextlib.suppress(OSError):
+            os.unlink(self.stderr_path)
 
     # ---------------------------------------------------------------------- calls
 
@@ -424,10 +470,10 @@ class MCPConnection:
             return page
         except Exception as e:  # noqa: BLE001
             if _answered(e):
-                raise ListFailure(_describe(e), error_code(e)) from e
+                raise ListFailure(describe(e), error_code(e)) from e
             timed_out = _is_timeout(e)
             said = f"no answer to {method} within {limit if isinstance(e, TimeoutError) else self.timeout:g}s"
-            raise ListFailure(said if timed_out else _describe(e), None, timed_out=timed_out,
+            raise ListFailure(said if timed_out else describe(e), None, timed_out=timed_out,
                               # as for a call: a server that is busy, not dead, gets as long as the request had
                               died=not await self.responds(max(5.0, self.timeout) if timed_out else 5.0)) from e
 
@@ -479,7 +525,7 @@ class MCPConnection:
             rec.protocol_error = f"no response within {limit:g}s"
         except Exception as e:  # noqa: BLE001
             rec.protocol_error_code = error_code(e)
-            rec.protocol_error = _describe(e)
+            rec.protocol_error = describe(e)
             rec.timed_out = _is_timeout(e)
         rec.latency_ms = (time.perf_counter() - t0) * 1000
         return rec, answer
@@ -495,6 +541,7 @@ class MCPConnection:
     def stderr_tail(self, n: int = 40) -> str:
         try:
             with open(self.stderr_path, encoding="utf-8", errors="replace") as f:
+                f.seek(self._stderr_from)
                 return "".join(f.readlines()[-n:])
         except OSError:
             return ""
@@ -533,7 +580,7 @@ def error_code(e: BaseException) -> int | None:
 def _is_timeout(e: BaseException) -> bool:
     """The client's own timeout: no code, or the SDK's REQUEST_TIMEOUT (-32001). An error the server sent
     (-32603 about an upstream timeout) is an answer, not silence."""
-    text = _describe(e).lower()
+    text = describe(e).lower()
     return error_code(e) in (None, types.REQUEST_TIMEOUT) and ("timed out" in text or "timeout" in text)
 
 
@@ -558,9 +605,6 @@ def unsupported_versions(e: BaseException, discovered: dict[str, Any] | None = N
         return [] if set(named) & set(KNOWN_PROTOCOL_VERSIONS) else named
     m = re.search(r"Unsupported protocol version from the server: (\S+)", str(e))
     return [m.group(1)] if isinstance(e, RuntimeError) and m else []
-
-
-_IMPORT_ERROR = re.compile(r"(ModuleNotFoundError|ImportError): (?:No module named |cannot import name )?'?([\w.]+)'?")
 
 
 _PYTHON = re.compile(r"^python(3(\.\d+)?)?$")
@@ -607,25 +651,3 @@ def resolve_interpreter(command: str, path: str | None = None, prefix: str | Non
     new = shlex.join([other, *argv[1:]])
     return new, (f"'{argv[0]}' in the server command would have started vetto's own isolated environment, so the "
                  f"server was started with {other} from your PATH instead. Give a full interpreter path to choose.")
-
-
-def import_failure_hint(stderr: str, command: str) -> str | None:
-    """Explain a server that died on an import, the usual sign of running in the wrong environment."""
-    m = _IMPORT_ERROR.search(stderr or "")
-    if not m:
-        return None
-    exe = shutil.which(command) or command
-    # a venv's python is a symlink to the base interpreter, so compare paths before resolving links
-    own = os.path.abspath(exe).startswith(os.path.abspath(sys.prefix) + os.sep)
-    where = (f"'{command}' is {exe}, which belongs to vetto's own environment ({sys.prefix}), not to your server's."
-             if own else f"'{command}' is {exe}.")
-    return (f"Hint: the server could not import '{m.group(2)}'. {where} Start the server with the interpreter "
-            "that has its dependencies, for example \"path/to/server/.venv/bin/python server.py\" or "
-            "\"uv run --directory path/to/server server.py\".")
-
-
-def _describe(e: BaseException) -> str:
-    if isinstance(e, BaseExceptionGroup):
-        return "; ".join(_describe(x) for x in e.exceptions)
-    msg = str(e) or type(e).__name__
-    return msg if type(e).__name__ in msg else f"{type(e).__name__}: {msg}"

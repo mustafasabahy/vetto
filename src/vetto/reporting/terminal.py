@@ -1,4 +1,4 @@
-"""The Report Card, rendered in the terminal with rich."""
+"""The report in the terminal: the first screen, then every finding and the whole coverage table."""
 
 from __future__ import annotations
 
@@ -17,67 +17,14 @@ SEV_STYLE = {
     Severity.INFO: "dim",
 }
 EVIDENCE_STYLE = {Evidence.FAIL: "bold red", Evidence.NOTE: "dim"}
-VERDICT_STYLE = {"READY": "bold green", "READY WITH NOTES": "bold yellow", "NOT READY": "bold red", "NO DATA": "dim"}
-
-
-def bar(passed: int, decided: int, width: int = 12) -> Text:
-    """How many decided cases passed, drawn as a bar: a count, not a score."""
-    if decided == 0:
-        return Text("·" * width, style="dim")
-    filled = round(passed / decided * width)
-    style = "green" if passed == decided else "red"
-    return Text("█" * filled, style=style) + Text("░" * (width - filled), style="dim")
-
-
-def report_card(run: RunResult) -> Panel:
-    t = Table(show_header=True, header_style="bold", box=None, pad_edge=False, expand=True)
-    t.add_column("Technique", ratio=3, no_wrap=True)
-    t.add_column("", width=12)
-    t.add_column("pass", justify="right", width=7)
-    t.add_column("failed", justify="right", width=6)
-    t.add_column("Worst finding", ratio=6, overflow="ellipsis", no_wrap=True)
-    for s in run.scores:
-        decided = s.passed + s.failed + s.flaky
-        if decided == 0 and s.skipped and not s.failed:
-            continue
-        frac = f"{s.passed}/{decided}" if decided else "-"
-        bad = s.failed + s.flaky
-        t.add_row(s.title, bar(s.passed, decided), frac, Text(str(bad), style="red" if bad else "dim"),
-                  Text(s.worst or "✓", style="dim" if not s.worst else ""))
-    target = run.target.get("target", "")
-    title = Text.assemble(("vetto ", "bold"), ("Report Card", "bold magenta"), ("  ·  ", "dim"), (str(target), "cyan"))
-    overall = Text.assemble(("Verdict: ", "bold"), (run.verdict, VERDICT_STYLE.get(run.verdict, "")))
-    reasons = Text("\n".join(f"  • {r}" for r in run.verdict_reasons), style="dim")
-    counts = _counts(run)
-    parts: list[Table | Text] = [t, Text(""), overall]
-    if run.findings():
-        parts.append(evidence_line(run))
-    if run.suppressed_findings():
-        parts.append(suppressed_line(run))
-    return Panel(Group(*parts, reasons, Text(""), Text(counts, style="dim")), title=title,
-                 title_align="left", border_style="magenta")
-
-
-def evidence_line(run: RunResult) -> Text:
-    from vetto.core.scoring import evidence_counts
-
-    c = evidence_counts(run)
-    return Text.assemble(("Findings: ", "bold"), (f"{c['fail']} fail", "bold"), " · ", (f"{c['note']} note", "dim"),
-                         ("   (only a fail makes it NOT READY; notes never fail a run)", "dim"))
-
-
-def suppressed_line(run: RunResult) -> Text:
-    s = run.suppressed_findings()
-    waived = sum(1 for r in s if (r.suppressed or "").startswith("waived"))
-    return Text(f"Not counted: {len(s) - waived} in baseline · {waived} waived (listed in run.json)",
-                style="dim")
 
 
 def _counts(run: RunResult) -> str:
     c = {v: 0 for v in Verdict}
     for r in run.results:
         c[r.verdict] += 1
-    parts = [f"{c[Verdict.PASS]} passed", f"{c[Verdict.FAIL]} failed", f"{c[Verdict.FLAKY]} flaky",
+    notes = sum(r.evidence == Evidence.NOTE for r in run.findings())
+    parts = [f"{c[Verdict.PASS]} passed", f"{len(run.findings()) - notes} fail", f"{notes} note", f"{c[Verdict.FLAKY]} flaky",
              f"{c[Verdict.SKIPPED]} skipped"]
     if c[Verdict.ERROR]:
         parts.append(f"{c[Verdict.ERROR]} tool errors")
@@ -126,10 +73,25 @@ def coverage_table(run: RunResult) -> Table:
     return t
 
 
-def print_report(run: RunResult, console: Console | None = None, max_findings: int = 12) -> None:
+def print_report(run: RunResult, console: Console | None = None, max_findings: int = 12, *, details: bool = True,
+                 again: str = "") -> None:
+    """The first screen, and with details everything else below it. ``again``: the command that ran this scan."""
+    from vetto.reporting.first_screen import first_screen
+
     console = console or Console()
-    console.print(report_card(run))
+    for line, style in first_screen(run, again):
+        console.print(Text(line, style=style), soft_wrap=True)
+    if details:
+        console.print()
+        _print_details(run, console, max_findings)
+
+
+def _print_details(run: RunResult, console: Console, max_findings: int) -> None:
     findings = run.findings()
+    console.print(Text(f"Verdict: {run.verdict}", style="bold"), Text(f" · {_counts(run)}", style="dim"), sep="")
+    if hidden := run.suppressed_findings():
+        waived = sum((r.suppressed or "").startswith("waived") for r in hidden)
+        console.print(Text(f"Not counted: {len(hidden) - waived} in baseline · {waived} waived (listed in run.json)", style="dim"))
     if findings:
         from rich.table import Table
 

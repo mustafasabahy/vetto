@@ -87,6 +87,20 @@ def _action_words(ws: list[str], *, trust_reads: bool = False) -> list[tuple[str
     return out
 
 
+# add(a, b), "Add two numbers": arithmetic, not an entry in a list. Everything has to say so, or it stays a possible write.
+_MATH = frozenset({"add", "sum", "plus", "subtract", "minus", "multiply", "times", "divide", "modulo", "power", "two", "numbers"})
+_OPERAND = re.compile(r"(?i)[a-z]|(num(ber)?|n|x|value)?_?(\d|one|two|a|b)|first|second|left|right")
+_NUMBERS = frozenset({"number", "numbers", "integer", "integers", "sum", "product", "difference", "quotient"})
+
+
+def _arithmetic(tool: ToolSpec, ws: list[str]) -> bool:
+    fields = tool.input_schema.get("properties") or {}
+    said = {w for part in re.findall(r"[A-Za-z]+", tool.description or "") for w in words(part)}
+    return (set(ws) <= _MATH and len(fields) >= 2
+            and all(_OPERAND.fullmatch(k) and isinstance(v, dict) and v.get("type") in ("integer", "number") for k, v in fields.items())
+            and bool(said & _NUMBERS) and not (said - _forms("add")) & (_DESTRUCTIVE_FORMS | _SIDE_EFFECT_FORMS))
+
+
 def _is(verbs: tuple[str, ...], forms: frozenset[str], candidates: list[tuple[str, bool]]) -> bool:
     return any(w in forms if any_form else w in verbs for w, any_form in candidates)
 
@@ -106,6 +120,8 @@ def classify(tool: ToolSpec) -> tuple[Risk, str]:
     candidates = _action_words(ws)
     if _is(_DESTRUCTIVE, _DESTRUCTIVE_FORMS, candidates):
         return Risk.DESTRUCTIVE, f"name '{name}' suggests deletion"
+    if tool.read_only_hint is None and _arithmetic(tool, ws):
+        return Risk.SAFE, f"name '{name}', its number arguments and its description suggest plain arithmetic"
     if _is(_SIDE_EFFECT, _SIDE_EFFECT_FORMS, candidates) or _PHRASE.search(" ".join(ws)):
         return Risk.SIDE_EFFECT, f"name '{name}' suggests a write or an action"
     if tool.read_only_hint is False:

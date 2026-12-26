@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import shlex
 import shutil
 import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, NoReturn
 
 import typer
 import yaml
@@ -23,18 +25,26 @@ from rich.progress import (
     SpinnerColumn,
     TextColumn,
     TimeElapsedColumn,
+    TimeRemainingColumn,
 )
 from rich.table import Table
+from rich.text import Text
 
 from vetto import __version__
 from vetto.config import (
     ALL_TECHNIQUES,
     Config,
     ConfigError,
-    config_for_command,
+    MCPTargetConfig,
+    Redactor,
+    TargetConfig,
     format_validation_error,
     load_config,
+    secrets_in,
 )
+from vetto.core.models import RunResult
+from vetto.start import DEMO, SOURCES, Server, find, printable
+from vetto.targets.startup import StartFailure, TargetUnreachable
 
 app = typer.Typer(add_completion=False, no_args_is_help=True, rich_markup_mode="rich",
                   help="Contract tests for MCP servers, generated from each tool's own JSON Schema. A finding is a "
@@ -43,6 +53,7 @@ console = Console()
 err = Console(stderr=True)
 
 EXIT_OK, EXIT_FINDINGS, EXIT_INTERNAL, EXIT_CONFIG, EXIT_UNREACHABLE = 0, 1, 2, 3, 4
+QUICK_SECONDS, DEFAULT_SECONDS = 50.0, 180.0  # --quick is one minute with starting and stopping the server
 
 
 def _version(v: bool) -> None:
@@ -63,64 +74,191 @@ def parse_env(pairs: list[str] | None) -> dict[str, str]:
     env: dict[str, str] = {}
     for pair in pairs or []:
         key, sep, value = pair.partition("=")
-        if not sep or not key.strip():
-            raise typer.BadParameter(f"expected KEY=VALUE, got {pair!r}", param_hint="--env")
+        if not sep and pair in os.environ:
+            value = os.environ[pair]
+        elif not sep or not key.strip():  # not repeated here: it may be a secret in the wrong place
+            raise typer.BadParameter("expected KEY=VALUE, or KEY alone for a variable that is set in your shell",
+                                     param_hint="--env")
         env[key.strip()] = value
     return env
 
 
-def _resolve_config(target: str | None, config: Path | None, **flags: Any) -> Config:
+def parse_headers(lines: list[str] | None) -> dict[str, str]:
+    pairs = [line.partition(":") for line in lines or []]
+    if any(not sep or not name.strip() for name, sep, _ in pairs):
+        raise typer.BadParameter('expected "Name: value"', param_hint="--header")
+    return {name.strip(): value.strip() for name, _, value in pairs}
+
+
+def _say(text: str, style: str = "") -> None:
+    """One message on stderr. The text may come from a file or a server, so nothing in it is markup or a control code."""
+    err.print(Text("\n".join(map(printable, text.split("\n"))), style=style), soft_wrap=True)
+
+
+def _stop(why: str, code: int = EXIT_CONFIG) -> NoReturn:
+    _say(why if code != EXIT_CONFIG else f"Config error: {why}", "red")
+    raise typer.Exit(code)
+
+
+def _ask_hidden(name: str, why: str = "") -> str:
+    name = printable(name)
+    _say(f"{name} has no value." + (f" {printable(why)}." if why else ""))
+    return str(typer.prompt(f"{name} (hidden, not saved; Enter to go on without it)", default="", hide_input=True,
+                            show_default=False, err=True))
+
+
+def _no_value(names: list[str]) -> str:
+    """What to do about missing values where nobody can be asked."""
+    from vetto.workflow import secret_name
+
+    lines = "".join(f"\n        {n}: ${{{{ secrets.{secret_name(n)} }}}}" for n in names)
+    return (f"No value for {', '.join(names)}.\n  Here: set it in your shell and add {' '.join(f'--env {n}' for n in names)}"
+            f" (or --env {names[0]}= to go on without it).\n  In GitHub Actions: add the repository secret(s) "
+            f"{', '.join(map(secret_name, names))} (Settings > Secrets and variables > Actions), and to the step:\n      env:{lines}")
+
+
+def _choose(servers: list[Server], name: str | None, yes: bool, given: dict[str, str], run: bool) -> MCPTargetConfig:
+    """The one server to use. Nothing vetto worked out itself, or read from a file, runs without a yes."""
+    if name:
+        named = [s for s in servers if s.name == name]
+        servers = named or _stop(f"no server is called {name}. There is: {', '.join(printable(s.name) for s in servers)}")
+    can_ask = sys.stdin.isatty()
+    several = len(servers) > 1
+    if several and not can_ask:
+        unknown = all(s.name.startswith(("pypi:", "npm:")) for s in servers)  # a word that starts nothing here: exit 4, as before
+        _stop(("Nothing was started. " if unknown else "") + "More than one server is possible. Name one with --server: "
+              + ", ".join(printable(s.name) for s in servers), EXIT_UNREACHABLE if unknown else EXIT_CONFIG)
+    pick = servers[0]
+    if several or (pick.asks and run and not pick.problem):
+        for i, s in enumerate(servers, 1):
+            _say(f"  {i}  {printable(s.name)}\n     {s.shown()}")
+        if several:
+            n = typer.prompt("Which one should vetto run? Its number, or Enter for none" if run else "Which one? Its number",
+                             default="", show_default=False, err=True)
+            if not (n.isdigit() and 1 <= int(n) <= len(servers)):
+                _stop("nothing was started.")
+            pick = servers[int(n) - 1]
+        elif not yes and not can_ask:
+            _stop("vetto does not run a command you did not type without asking first, and there is no terminal to ask in. "
+                  "Read the command above, then add --yes.")
+        elif not yes and not typer.confirm("vetto will run this on your computer. Go on?", default=False, err=True):
+            _stop("nothing was started.")
+    if pick.fill and given:
+        pick = pick.fill(given)
+    if pick.missing and run:
+        if not can_ask:
+            _stop(_no_value(list(pick.missing)))
+        assert pick.fill
+        pick = pick.fill({**given, **{k: _ask_hidden(k, why) for k, why in pick.missing.items()}})
+    if pick.mcp is None:
+        _stop(f"{printable(pick.name)}: {pick.shown()}")
+    return pick.mcp
+
+
+def _resolve_config(target: str | None, config: Path | None, *, source: str | None = None, server: str | None = None,
+                    yes: bool = False, run: bool = True, **flags: Any) -> Config:
+    given = parse_env(flags.get("env"))
     try:
+        if config is None and target and target.endswith((".yaml", ".yml")) and Path(target).exists():
+            config = Path(target)
+        elif config is None and not target and not source and Path("vetto.yaml").exists():
+            config = Path("vetto.yaml")
         if config is not None:
             cfg = load_config(config)
-        elif target and (target.endswith((".yaml", ".yml")) and Path(target).exists()):
-            cfg = load_config(target)
-        elif target:
-            cfg = config_for_command(target)
-        elif Path("vetto.yaml").exists():
-            cfg = load_config("vetto.yaml")
+            if (mcp := cfg.target.mcp) and (mcp.env or mcp.headers or mcp.cwd):
+                mcp._ref = shlex.quote(str(config))
         else:
-            err.print("[red]No target.[/] Pass a command/URL, a config file, or run [bold]vetto init[/].")
-            raise typer.Exit(EXIT_CONFIG)
+            note, servers = find(target, source)
+            if note:
+                _say(f"{target}: {note}." if target else f"Found {note}.", "dim")
+            cfg = Config(target=TargetConfig(mcp=_choose(servers, server, yes, given, run)))
     except ConfigError as e:
-        # Escape so brackets in the message are not read as Rich markup.
-        err.print(f"[red]Config error:[/] {escape(str(e))}")
-        raise typer.Exit(EXIT_CONFIG) from e
-    if flags.get("env") and cfg.target.mcp is not None:
-        cfg.target.mcp.env = {**cfg.target.mcp.env, **parse_env(flags["env"])}
+        _stop(str(e))
+    assert cfg.target.mcp
+    cfg.target.mcp.env = {**cfg.target.mcp.env, **{k: v for k, v in given.items() if v or k in cfg.target.mcp.env}}
+    cfg.target.mcp.headers = {**cfg.target.mcp.headers, **parse_headers(flags.get("header"))}
     if flags.get("techniques"):
         cfg.techniques = [t.strip() for t in flags["techniques"].split(",") if t.strip()]
     for key in ("allow_side_effects", "allow_destructive"):
         if flags.get(key):
             setattr(cfg.safety, key, True)
-    if flags.get("timeout"):
-        cfg.runs.timeout_seconds = flags["timeout"]
-    if flags.get("seed") is not None:
-        cfg.runs.seed = flags["seed"]
-    if flags.get("output"):
-        cfg.report.output_dir = str(flags["output"])
-    if flags.get("fail_on"):
-        cfg.report.fail_on = flags["fail_on"]
-    if flags.get("strict"):
-        cfg.report.strict = True
-    if flags.get("baseline"):
-        cfg.report.baseline = str(flags["baseline"])
-    if flags.get("formats"):
-        cfg.report.formats = [f.strip() for f in flags["formats"].split(",")]  # type: ignore[misc]
+    cfg.safety.tool_allowlist += flags.get("allow_tool") or []
+    for section, key, value in ((cfg.runs, "timeout_seconds", flags.get("timeout")), (cfg.runs, "seed", flags.get("seed")),
+                                (cfg.report, "output_dir", flags.get("output") and str(flags["output"])),
+                                (cfg.report, "fail_on", flags.get("fail_on")), (cfg.report, "strict", flags.get("strict") or None),
+                                (cfg.report, "baseline", flags.get("baseline") and str(flags["baseline"])),
+                                (cfg.report, "formats", flags.get("formats") and [f.strip() for f in flags["formats"].split(",")])):
+        if value is not None:
+            setattr(section, key, value)
     try:  # flags are set after loading, so check the result once more: a typo must not scan, then crash or pass
         Config.model_validate(cfg.model_dump())
     except ValidationError as e:
-        err.print(f"[red]Config error:[/] {escape(format_validation_error(e))}")
-        raise typer.Exit(EXIT_CONFIG) from e
+        _stop(format_validation_error(e))
     return cfg
 
 
-def _execute(cfg: Config) -> int:
+def _failed(mcp: MCPTargetConfig) -> str:
+    return "vetto could not connect." if mcp.transport == "http" else "The server did not start."
+
+
+def _not_started(e: TargetUnreachable, mcp: MCPTargetConfig) -> NoReturn:
+    """One cause, one fix and the server's last lines. Never a traceback, never a secret."""
+    hide = Redactor(secrets_in(mcp)).text
+    if isinstance(e, StartFailure):
+        _say(f"{_failed(mcp)} {printable(hide(e.cause))}", "bold red")
+        _say(f"Fix: {printable(hide(e.fix))}")
+        if e.stderr:
+            _say("The last lines it printed:\n" + "\n".join(f"  {printable(hide(x))}" for x in e.stderr.splitlines()), "dim")
+        if e.missing and not sys.stdin.isatty():
+            _say(_no_value(e.missing))
+    else:
+        _say(f"vetto could not test this server: {printable(hide(str(e)))}", "bold red")
+    raise typer.Exit(EXIT_UNREACHABLE)
+
+
+def _ask_and_retry(e: StartFailure, mcp: MCPTargetConfig, asked: set[str]) -> bool:
+    """Ask for what the server itself said it lacks, once for each name. True when there is something new to try."""
+    names = [n for n in (["Authorization"] if e.login else e.missing) if n not in asked]
+    if not names or not sys.stdin.isatty():
+        return False
+    _say(f"{_failed(mcp)} {printable(e.cause)}")
+    asked.update(names)
+    got = {n: v for n in names if (v := _ask_hidden("Your token" if e.login else n))}
+    if e.login:
+        mcp.headers |= {n: f"Bearer {v}" for n, v in got.items()}
+    else:
+        mcp.env |= got
+    return bool(got)
+
+
+def _scan(cfg: Config) -> RunResult:
+    """Run a scan with live progress. A server that does not start ends vetto here, with exit code 4."""
     from vetto.core.runner import Runner
+
+    assert cfg.target.mcp
+    asked: set[str] = set()
+    while True:
+        with Progress(SpinnerColumn(), TextColumn("[bold]{task.description}"), BarColumn(), MofNCompleteColumn(),
+                      TimeElapsedColumn(), TextColumn("left:"), TimeRemainingColumn(), console=err, transient=True) as prog:
+            task = prog.add_task("starting", total=None)
+
+            def progress(msg: str, i: int, n: int, prog: Progress = prog, task: Any = task) -> None:
+                prog.update(task, description=escape(printable(msg[:60])), completed=i, total=n or None)
+
+            runner = Runner(cfg, progress)
+            runner.say = lambda text, prog=prog: prog.console.print(Text(text, style="dim"))  # type: ignore[misc]
+            try:
+                return asyncio.run(runner.run())
+            except TargetUnreachable as e:
+                failure = e
+        if not (isinstance(failure, StartFailure) and _ask_and_retry(failure, cfg.target.mcp, asked)):
+            _not_started(failure, cfg.target.mcp)
+
+
+def _execute(cfg: Config, details: bool = False) -> int:
     from vetto.core.scoring import exit_code
     from vetto.reporting import write_reports
     from vetto.reporting.terminal import print_report
-    from vetto.targets.mcp_conn import TargetUnreachable
 
     if cfg.report.baseline:
         from vetto.baseline import LockError, read_lock
@@ -128,38 +266,35 @@ def _execute(cfg: Config) -> int:
         try:
             read_lock(cfg.report.baseline)
         except LockError as e:
-            err.print(f"[red]Config error:[/] {escape(str(e))}")
-            return EXIT_CONFIG
-
-    with Progress(SpinnerColumn(), TextColumn("[bold]{task.description}"), BarColumn(), MofNCompleteColumn(),
-                  TimeElapsedColumn(), console=err, transient=True) as prog:
-        task = prog.add_task("starting", total=None)
-
-        def progress(msg: str, i: int, n: int) -> None:
-            prog.update(task, description=msg[:60], completed=i, total=n or None)
-
-        try:
-            run = asyncio.run(Runner(cfg, progress).run())
-        except TargetUnreachable as e:
-            prog.stop()
-            err.print(f"[red]Target unreachable:[/] {escape(str(e))}")
-            return EXIT_UNREACHABLE
+            _stop(str(e))
+    run = _scan(cfg)
     paths = write_reports(run, cfg)
     if "terminal" in cfg.report.formats:
-        print_report(run, console)
+        assert cfg.target.mcp
+        # on a terminal the first screen has to stay in view; a log keeps everything
+        print_report(run, console, details=details or not console.is_terminal, again=f"vetto scan {cfg.target.mcp.cli()}")
     for kind, p in paths.items():
         console.print(f"[dim]{kind}:[/] {p}")
+    if "json" in paths and console.is_terminal and not details:
+        console.print(f"Every finding in full: [bold]vetto show[/]{'' if cfg.report.output_dir == 'vetto-report' else ' ' + escape(paths['json'])}")
     if run.surface is not None and run.surface.unsupported:
         err.print(f"[red]Nothing was tested:[/] {escape(run.surface.unsupported)}")
         return EXIT_UNREACHABLE  # a green run would claim something about a server vetto could not talk to
     return exit_code(run, cfg.report.fail_on)
 
 
-Target = Annotated[str | None, typer.Argument(help="MCP server command (quoted), http(s) URL, or vetto.yaml")]
+Target = Annotated[str | None, typer.Argument(
+    help="What you have: a command (quoted), an npm or PyPI package, a URL, a folder, .mcp.json or another client config, "
+         "or vetto.yaml. Without it, vetto looks in the current folder.")]
+ServerOpt = Annotated[str | None, typer.Option("--server", help="Which server, when a config or a folder has more than one")]
+FromOpt = Annotated[str | None, typer.Option("--from", help=f"Read the servers of an app on this computer: {', '.join(SOURCES)}")]
+YesOpt = Annotated[bool, typer.Option("--yes", "-y", help="Run a package, or a command from a file, without asking")]
+HeaderOpt = Annotated[list[str] | None, typer.Option("--header", help='"Name: value" for an http server, repeatable')]
+AllowToolOpt = Annotated[list[str] | None, typer.Option("--allow-tool", help="Also call this tool, repeatable: for one that only reads")]
 ConfigOpt = Annotated[Path | None, typer.Option("--config", "-c", help="Path to vetto.yaml")]
 EnvOpt = Annotated[list[str] | None, typer.Option(
-    "--env", "-e", help="KEY=VALUE for the server process, repeatable. A stdio server does not inherit your shell "
-                        "environment, so pass what it needs here.")]
+    "--env", "-e", help="KEY=VALUE for the server process, or KEY alone to pass on the one in your shell. Repeatable. "
+                        "A stdio server gets nothing else from your shell.")]
 BaselineOpt = Annotated[Path | None, typer.Option(
     "--baseline", help="vetto.lock.json from 'vetto lock': findings listed there do not fail the run")]
 TechOpt = Annotated[str | None, typer.Option("--techniques", "-t", help=f"Comma list. Default: all ({','.join(ALL_TECHNIQUES)})")]
@@ -182,13 +317,76 @@ def scan(
         "--strict", help="Input the schema clearly forbids that was accepted is a fail, not a note")] = False,
     env: EnvOpt = None,
     baseline: BaselineOpt = None,
+    server: ServerOpt = None,
+    source: FromOpt = None,
+    yes: YesOpt = False,
+    header: HeaderOpt = None,
+    allow_tool: AllowToolOpt = None,
+    quick: Annotated[bool, typer.Option("--quick", help="One minute at most: the most telling checks of each tool")] = False,
+    full: Annotated[bool, typer.Option("--full", help="Every check, however long it takes (the default in CI)")] = False,
+    details: Annotated[bool, typer.Option("--details", help="Print every finding, not only the first screen")] = False,
+    sandbox: Annotated[str | None, typer.Option("--sandbox", help="auto: not available yet, the scan stays read-only")] = None,
 ) -> None:
-    """Generate test cases from the server's own contract, run them, and print the report."""
-    cfg = _resolve_config(target, config, env=env, techniques=techniques, allow_side_effects=allow_side_effects,
-                          allow_destructive=allow_destructive, timeout=timeout, seed=seed,
-                          output=output, formats=formats, fail_on=fail_on, strict=strict,
+    """Test a server: a command, a package, a URL, a folder or a client config. Read-only unless you say otherwise."""
+    cfg = _resolve_config(target, config, source=source, server=server, yes=yes, env=env, header=header, techniques=techniques,
+                          allow_side_effects=allow_side_effects, allow_destructive=allow_destructive, allow_tool=allow_tool,
+                          timeout=timeout, seed=seed, output=output, formats=formats, fail_on=fail_on, strict=strict,
                           baseline=baseline)
-    raise typer.Exit(_execute(cfg))
+    if quick and full:
+        _stop("--quick and --full exclude each other.")
+    if quick or full:
+        cfg.runs.max_seconds = QUICK_SECONDS if quick else None
+    elif "max_seconds" not in cfg.runs.model_fields_set and not os.environ.get("CI"):
+        cfg.runs.max_seconds = DEFAULT_SECONDS
+    if sandbox:
+        _say("vetto cannot start servers in a sandbox yet, so tools that write are not tested. This scan stays read-only.", "yellow")
+    if cfg.safety.allow_side_effects or cfg.safety.allow_destructive:
+        _say("Warning: vetto will call tools that write" + (" and delete" if cfg.safety.allow_destructive else "")
+             + ", for real. Use a server with test data only.", "bold yellow")
+    raise typer.Exit(_execute(cfg, details))
+
+
+@app.command()
+def demo() -> None:
+    """See what vetto does, on a small server with mistakes made on purpose. Needs nothing, writes nothing."""
+    cfg = _resolve_config(DEMO, None)
+    cfg.runs.max_seconds, cfg.report.formats = QUICK_SECONDS, ["terminal"]
+    _say("This is a small hotel server that comes with vetto. Its mistakes were made on purpose.")
+    _execute(cfg)
+    _say('\nNow yours: vetto scan "<the command that starts it, a package name, a URL, a folder or .mcp.json>"', "bold")
+
+
+@app.command()
+def show(path: Annotated[Path, typer.Argument(help="A run.json")] = Path("vetto-report/run.json")) -> None:
+    """Print every finding of the last scan in full."""
+    from vetto.reporting.terminal import print_report
+
+    try:
+        run = RunResult.model_validate_json(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        _stop(f"{path} is not the run.json of a scan. Run vetto scan first.")
+    print_report(run, console, details=True)
+
+
+@app.command()
+def ci(target: Target = None, config: ConfigOpt = None, server: ServerOpt = None, source: FromOpt = None, env: EnvOpt = None,
+       yes: Annotated[bool, typer.Option("--yes", "-y", help="Replace the workflow file when there is one")] = False) -> None:
+    """Write .github/workflows/vetto.yml for this server. Starts nothing and commits nothing."""
+    from vetto.workflow import PATH, Unsuitable, build
+
+    cfg = _resolve_config(target, config, source=source, server=server, env=env, run=False)
+    assert cfg.target.mcp
+    try:
+        text, steps = build(cfg.target.mcp)
+    except Unsuitable as e:
+        _stop(str(e))
+    if PATH.exists() and not yes and not (sys.stdin.isatty() and typer.confirm(f"{PATH} exists. Replace it?", err=True)):
+        _stop(f"{PATH} exists, and was left as it was. Add --yes to replace it.")
+    PATH.parent.mkdir(parents=True, exist_ok=True)
+    PATH.write_text(text, encoding="utf-8")
+    _say(f"Wrote {PATH}. Nothing was committed. Next:", "green")
+    for i, step in enumerate(steps, 1):
+        _say(f"  {i}. {step}")
 
 
 @app.command()
@@ -199,21 +397,20 @@ def lock(
     env: EnvOpt = None,
     allow_side_effects: Annotated[bool, typer.Option("--allow-side-effects")] = False,
     allow_destructive: Annotated[bool, typer.Option("--allow-destructive")] = False,
+    server: ServerOpt = None,
+    source: FromOpt = None,
+    yes: YesOpt = False,
+    header: HeaderOpt = None,
+    allow_tool: AllowToolOpt = None,
 ) -> None:
     """Scan, then save today's findings as the baseline. Later runs with --baseline fail only on new ones."""
     from vetto.baseline import write_lock
-    from vetto.core.runner import Runner
-    from vetto.targets.mcp_conn import TargetUnreachable
 
-    cfg = _resolve_config(target, config, env=env, allow_side_effects=allow_side_effects,
-                          allow_destructive=allow_destructive)
-    cfg.report.baseline = None  # a lock records everything found now, whatever the old baseline said
-    try:
-        with console.status("scanning"):
-            result = asyncio.run(Runner(cfg).run())
-    except TargetUnreachable as e:
-        err.print(f"[red]Target unreachable:[/] {escape(str(e))}")
-        raise typer.Exit(EXIT_UNREACHABLE) from e
+    cfg = _resolve_config(target, config, source=source, server=server, yes=yes, env=env, header=header, allow_tool=allow_tool,
+                          allow_side_effects=allow_side_effects, allow_destructive=allow_destructive)
+    # a lock records everything found now, whatever the old baseline said and however long it takes
+    cfg.report.baseline = cfg.runs.max_seconds = None
+    result = _scan(cfg)
     if result.surface is not None and result.surface.unsupported:
         err.print(f"[red]Nothing was tested, so no baseline was written:[/] {escape(result.surface.unsupported)}")
         raise typer.Exit(EXIT_UNREACHABLE)
@@ -221,6 +418,16 @@ def lock(
     waived = len(result.suppressed_findings())
     console.print(f"[green]Wrote {n} finding(s)[/] to {out}" + (f" ({waived} of them waived)" if waived else "")
                   + f". Commit it, then run: vetto scan --baseline {out}")
+
+
+def _one_server(target: str, env: list[str] | None, header: list[str] | None, server: str | None, yes: bool) -> MCPTargetConfig:
+    from vetto.targets.mcp_conn import resolve_interpreter
+
+    mcp = _resolve_config(target, None, server=server, yes=yes, env=env, header=header).target.mcp
+    assert mcp
+    if mcp.command:
+        mcp.command, _ = resolve_interpreter(mcp.command)
+    return mcp
 
 
 @app.command()
@@ -239,53 +446,54 @@ def techniques() -> None:
 
 @app.command()
 def call(
-    target: Annotated[str, typer.Argument(help="MCP server command or URL")],
+    target: Annotated[str, typer.Argument(help="MCP server: anything vetto scan takes")],
     tool: Annotated[str, typer.Argument(help="Tool name")],
     arguments: Annotated[str, typer.Argument(help="JSON arguments")] = "{}",
     timeout: Annotated[float, typer.Option()] = 20,
     env: EnvOpt = None,
+    header: HeaderOpt = None,
+    server: ServerOpt = None,
+    yes: YesOpt = False,
 ) -> None:
     """Call one tool once and show exactly what came back (used by 'Reproduce' lines)."""
-    from vetto.targets.mcp_conn import MCPConnection, TargetUnreachable
+    from vetto.targets.mcp_conn import MCPConnection
 
-    cfg = config_for_command(target).target.mcp
-    assert cfg
-    cfg.env = parse_env(env)
+    mcp = _one_server(target, env, header, server, yes)
+    hide = Redactor(secrets_in(mcp)).known
 
     async def go() -> None:
-        async with MCPConnection(cfg, timeout=timeout) as conn:
+        async with MCPConnection(mcp, timeout=timeout) as conn:
             rec, _ = await conn.call(tool, json.loads(arguments))
             alive = await conn.alive()
-            console.print_json(json.dumps({**rec.model_dump(mode="json"), "server_alive_after": alive}, ensure_ascii=False))
+            console.print_json(hide(json.dumps({**rec.model_dump(mode="json"), "server_alive_after": alive}, ensure_ascii=False)))
             if not alive:
-                console.print("[red]server died[/]\n" + conn.stderr_tail())
+                console.print(Text("server died", style="red"), Text("\n" + hide(conn.stderr_tail())))
 
     try:
         asyncio.run(go())
     except TargetUnreachable as e:
-        err.print(f"[red]{escape(str(e))}[/]")
-        raise typer.Exit(EXIT_UNREACHABLE) from e
+        _not_started(e, mcp)
 
 
 @app.command()
 def replay(
-    target: Annotated[str, typer.Argument(help="MCP server command or URL")],
+    target: Annotated[str, typer.Argument(help="MCP server: anything vetto scan takes")],
     steps: Annotated[str, typer.Argument(help='JSON list of steps: [{"tool": ..., "arguments": {...}}, ...]')],
     concurrent: Annotated[bool, typer.Option("--concurrent", help="Send all steps at the same time")] = False,
     offer_client_features: Annotated[bool, typer.Option(
         "--offer-client-features", help="Declare roots (an empty list) and elicitation (always declined)")] = False,
     timeout: Annotated[float, typer.Option()] = 20,
     env: EnvOpt = None,
+    header: HeaderOpt = None,
+    server: ServerOpt = None,
+    yes: YesOpt = False,
 ) -> None:
     """Run a sequence of requests in one session, as a finding's 'Reproduce' line prints it.
 
     A step with "capture_as" keeps the id the response returned; a later step's "use_captures" maps an
     argument to that id, so create, then read, then delete acts on the same item.
     """
-    from pydantic import ValidationError
-
     from vetto.core.models import TargetKind, TestCase, ToolCall
-    from vetto.targets.mcp_conn import TargetUnreachable
     from vetto.targets.mcp_server import MCPServerTarget
 
     try:
@@ -298,14 +506,12 @@ def replay(
         raise typer.Exit(EXIT_CONFIG) from e
     if "<harvested:" in steps:
         err.print("[yellow]Some arguments are masked as <harvested:...>. Put the real ids back first.[/]")
-    cfg = config_for_command(target).target.mcp
-    assert cfg
-    cfg.env = parse_env(env)
+    mcp = _one_server(target, env, header, server, yes)
     case = TestCase(technique="replay", title="replay", rationale="", target_kind=TargetKind.MCP_SERVER,
                     calls=calls, meta={"concurrent": concurrent})
 
     async def go() -> list[dict[str, Any]]:
-        t = MCPServerTarget(cfg, timeout=timeout)
+        t = MCPServerTarget(mcp, timeout=timeout)
         t.offer_client(offer_client_features)
         await t.start()
         try:
@@ -320,9 +526,8 @@ def replay(
     try:
         out = asyncio.run(go())
     except TargetUnreachable as e:
-        err.print(f"[red]{escape(str(e))}[/]")
-        raise typer.Exit(EXIT_UNREACHABLE) from e
-    console.print_json(json.dumps(out, ensure_ascii=False, default=str))
+        _not_started(e, mcp)
+    console.print_json(Redactor(secrets_in(mcp)).known(json.dumps(out, ensure_ascii=False, default=str)))
     if any(not s["server_alive_after"] for s in out):
         console.print("[red]The server died during the sequence.[/]")
 
@@ -404,7 +609,11 @@ def init(path: Annotated[Path, typer.Option("--path")] = Path("vetto.yaml")) -> 
         raise typer.Exit()
     cmd = typer.prompt("Command that starts your MCP server (or its http URL)", default="python server.py")
     transport = "http" if cmd.startswith("http") else "stdio"
-    mcp = {"transport": transport, ("url" if transport == "http" else "command"): cmd}
+    where = "url" if transport == "http" else "command"
+    for value, name in secrets_in(MCPTargetConfig.model_validate({"transport": transport, where: cmd})).items():
+        cmd = cmd.replace(value, f"${{{name}}}")  # a secret never goes into the file
+        console.print(f"[yellow]Kept a secret out of {path}: set {name} in your shell before you scan.[/]")
+    mcp = {"transport": transport, where: cmd}
     data: dict[str, Any] = {"target": {"kind": "mcp_server", "mcp": mcp}}
     side = typer.confirm("Is this a sandbox where tools may create/change data?", default=False)
     data["safety"] = {"allow_side_effects": side, "allow_destructive": False}

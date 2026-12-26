@@ -184,14 +184,16 @@ def test_security_payloads_use_a_per_run_canary_and_reach_nested_fields() -> Non
     assert with_field({"q": "x", "options": {"mode": 1}}, "options.path", "P") == {"q": "x", "options": {"mode": 1, "path": "P"}}
 
 
-def test_import_failure_hint_names_the_module_and_the_interpreter() -> None:
+def test_a_missing_module_is_named_with_the_interpreter_that_lacks_it() -> None:
     import sys
 
-    from vetto.targets.mcp_conn import import_failure_hint
+    from vetto.config import MCPTargetConfig
+    from vetto.targets.startup import diagnose
 
-    hint = import_failure_hint("Traceback ...\nModuleNotFoundError: No module named 'mcp.server.fastmcp'", sys.executable)
-    assert hint and "mcp.server.fastmcp" in hint and sys.executable in hint
-    assert import_failure_hint("Server listening", sys.executable) is None
+    cfg = MCPTargetConfig(command=f"{sys.executable} server.py")
+    hint = diagnose(RuntimeError("closed"), cfg, stderr="Traceback ...\nModuleNotFoundError: No module named 'mcp.server.fastmcp'")
+    assert "'mcp.server.fastmcp'" in hint.cause and "vetto's own Python" in hint.cause and "server.py" in hint.fix
+    assert "package" not in diagnose(RuntimeError("closed"), cfg, stderr="Server listening").cause
 
 
 def test_server_gets_only_declared_env(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:

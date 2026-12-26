@@ -145,13 +145,13 @@ def _result(title: str, rationale: str, expected: str, problem: str | None, *, r
     return res
 
 
-def result_checks(seen: dict[str, Seen], surface: Surface, target: str) -> list[CaseResult]:
+def result_checks(seen: dict[str, Seen], surface: Surface, server: str) -> list[CaseResult]:
     """One decided result per tool that answered, from everything it answered during the scan."""
     v = surface.protocol_version
     known = set(surface.tool_names)
 
     def call(tool: str, args: dict[str, Any]) -> str:
-        return f"vetto call {shlex.quote(target)} {shlex.quote(tool)} {shlex.quote(json.dumps(args, ensure_ascii=False))}"
+        return f"vetto call {server} {shlex.quote(tool)} {shlex.quote(json.dumps(args, ensure_ascii=False))}"
 
     out = []
     for tool, s in seen.items():
