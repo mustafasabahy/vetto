@@ -240,7 +240,7 @@ Checked against the pages above (fetched 2026-12-26). Files: `proposal-haiku.md`
 
 ## Decisions
 
-- Engine line cap raised from 5,500 to 9,000 lines (rules and fixtures excluded), decided 2026-12-26; the 3-month stop rule stays.
+- Engine line cap raised from 5,500 to 9,000 lines (rules and fixtures excluded), decided 2026-12-26, and from 9,000 to 15,000 on 2026-12-26, because phases 1a, 1b and 1.5 averaged about 1,100 lines each and six phases remain; the 3-month stop rule stays.
 - Phase 1a rules are live in `src/vetto/rules.py`; `tests/test_spec_rules.py` fails when a quote, keyword, version or page there differs from this file.
 - Phase 1b rules are live too. `RES-LIST-001` and `PRM-LIST-001` are a NOTE although the text says MUST NOT, for the same reason as `TOOLS-LIST-001`: lists may change over time, and two snapshots cannot tell the two apart. `RES-URI-001` judges only the scheme.
 - `RES-ERR-001` is looser than the text: on versions before 2026-07-28 vetto also accepts `-32602` and the code `0`, which version 1 of the official Python SDK sends for every such server.
