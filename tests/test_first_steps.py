@@ -411,7 +411,7 @@ def test_no_secret_reaches_a_file_or_the_screen(pc: Computer) -> None:
     said = pc.vetto("scan", ".mcp.json", "--yes", "--details", "--formats", "terminal,json,junit,sarif,badge,markdown", "--timeout", "3").out
     repro = re.findall(r"vetto (?:call|replay) .*", said)
     assert "get_boom" in said and repro, said
-    pc.write("ci.json", {"mcpServers": {"w": {**server, "command": "python", "args": ["server.py", *server["args"][1:]]}}})
+    pc.write("ci.json", {"mcpServers": {"w": {**server, "command": "python", "args": ["server.py", *server["args"][1:-1]]}}})
     said += pc.vetto("lock", ".mcp.json", "--yes").out + pc.vetto("ci", "ci.json").out + pc.vetto("show").out
     said += pc.vetto("call", ".mcp.json", "get_all", '{"q": "x"}', "--yes").out + pc.vetto("call", ".mcp.json", "get_die", '{"q": ""}', "--yes").out
     said += pc.vetto("replay", ".mcp.json", '[{"tool": "get_boom", "arguments": {"q": "x"}}]', "--yes").out

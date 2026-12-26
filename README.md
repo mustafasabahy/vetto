@@ -4,53 +4,74 @@
 
 Website: [vetto.testbot.online](https://vetto.testbot.online)
 
+## Quick start
+
+Give vetto the one thing you already have. No config file, nothing to install first except [uv](https://docs.astral.sh/uv/):
+
+```bash
+uvx --from git+https://github.com/mustafasabahy/vetto vetto scan .mcp.json
+```
+
+> This needs vetto 0.3, which is **not released yet**, so the command above runs it from this repository. The version on PyPI is 0.2.0, and it takes only a command or a URL.
+
+In place of `.mcp.json` you can give:
+
+| What you have | What you type |
+|---|---|
+| the command that starts the server | `vetto scan "python server.py"` |
+| its URL | `vetto scan http://localhost:8000/mcp` |
+| an npm package | `vetto scan @your-org/your-mcp` (or `npm:your-mcp`) |
+| a PyPI package | `vetto scan pypi:your-mcp` |
+| a project folder | `vetto scan ./my-server` (package.json `bin`, pyproject `[project.scripts]`, or `server.py`) |
+| the config of an MCP client | `vetto scan .mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json` or `claude_desktop_config.json` |
+| a server in an app on your computer | `vetto scan --from claude-desktop` (or `cursor`, `windsurf`, `vscode`) |
+| nothing yet | `vetto demo` scans a small server that comes with vetto |
+
+A command you typed runs at once. A package, or a command that comes from a file, is shown first, and vetto asks before it runs it. vetto only calls tools that read. More in [docs/first-steps.md](https://github.com/mustafasabahy/vetto/blob/main/docs/first-steps.md).
+
+To keep it: `uv tool install git+https://github.com/mustafasabahy/vetto`, then `vetto scan ...`. (`pip install vetto` gives you 0.2.0.)
+
+This is what you see, from one of the servers in the [bug zoo](https://github.com/mustafasabahy/vetto/blob/main/BUGS.md) that vetto's own tests scan on every commit:
+
+```
+$ vetto scan "python buggy_calendar.py"
+
+vetto found 3 problems in this server, and 1 smaller thing to look at.
+
+Fix these first
+1. check_availability hangs when nights is 30, and the whole server stops answering
+   Why:  Every client waits until someone restarts the server.
+   Try:  vetto call 'python buggy_calendar.py' check_availability '{"start_date": "2026-03-15", "nights": 30}'
+   Fix:  handle this value: the tool's own schema allows it.
+2. check_availability kills the server when nights is 0
+   Why:  Everyone connected to the server loses it, not only this caller.
+   Try:  vetto call 'python buggy_calendar.py' check_availability '{"start_date": "2026-03-15", "nights": 0}'
+   Fix:  check the input first, and answer with an error (isError: true).
+3. check_availability breaks with an internal error (empty arguments {})
+   Why:  The AI model cannot see what was wrong, so it cannot try again better.
+   Try:  vetto call 'python buggy_calendar.py' check_availability '{}'
+   Fix:  check the input first, and answer with an error (isError: true).
+
+What was checked (MCP 2026-07-28)
+  tools                2 of 2
+  lists                1 of 1
+  not offered          resources, prompts
+  not possible yet     subscriptions, sampling, multi round-trip requests (MRTR), tasks, OAuth login
+```
+
+`vetto show` prints every finding in full, and the whole coverage table.
+
+## How it works
+
 vetto reads your tools' own contract (their JSON Schemas and annotations) and turns it into tests: boundary values, equivalence classes, negative inputs, harmless injection payloads, hostile files and concurrent calls. It runs them and reports only what it can show: the server crashed, hung, answered with a raw exception, broke the protocol or its own `outputSchema`, or ran a payload. Each finding comes with a one-line command that reproduces it. There are no letter grades: a grade averages away the one crash that matters.
 
 You don't write test cases. The techniques write them, and ID harvesting feeds `get_*` tools real identifiers from your own `list_*` tools, so they are tested with things that exist.
 
 Every finding is a **fail** or a **note**. A fail is an observed fact: a crash, a hang that a health check confirms, a raw exception, a broken `outputSchema`, an executed payload. Before it is reported, the call runs again in a fresh server process, and the report says whether it happened again. Only a fail fails your CI. How vetto checks itself: [docs/precision.md](https://github.com/mustafasabahy/vetto/blob/main/docs/precision.md).
 
-```bash
-uv tool install git+https://github.com/mustafasabahy/vetto
-vetto scan "python my_mcp_server.py"
-```
-
-To run it once without installing: `uvx --from git+https://github.com/mustafasabahy/vetto vetto scan "python my_mcp_server.py"`. From version 0.2.0, `pip install vetto` and `uv tool install vetto` work too.
-
-vetto never calls a model. Every verdict is a rule applied to what the server returned, so the same server gives the same result every time.
-
-vetto starts a stdio server with the command you give it. Use the interpreter that has the server's dependencies (`path/to/server/.venv/bin/python server.py`, or `uv run --directory path/to/server server.py`). When vetto runs from `uvx`, `uv tool` or `pipx`, a bare `python` would be vetto's own isolated environment, so vetto takes the next `python` on your PATH instead and says so in the run notes.
+vetto never calls a model. Every verdict is a rule applied to what the server returned.
 
 <!-- demo GIF: record with `vhs demo/demo.tape` -->
-
-```
-╭─ vetto Report Card  ·  python buggy_calendar.py ─────────────────────────────────────╮
-│ Technique                           pass  failed  Worst finding                      │
-│ Protocol           ████████████    15/15       0  ✓                                  │
-│ Boundary Value A…  █████░░░░░░░     5/13       8  [critical] check_availability · n… │
-│ Equivalence Part…  █████░░░░░░░     5/11       6  [high] check_availability · night… │
-│ Negative & Robus…  █████░░░░░░░     5/10       5  [medium] check_availability · sta… │
-│ Concurrency        ████████████      2/2       0  ✓                                  │
-│                                                                                      │
-│ Verdict: NOT READY                                                                   │
-│ Findings: 13 fail · 6 note                                                           │
-╰──────────────────────────────────────────────────────────────────────────────────────╯
-Root causes: 4 behind 19 finding(s)
- critical fail  check_availability  Hangs and stops answering             nights: max (30)
- critical fail  check_availability  Server process crashes                nights: min-1 (0)
- medium fail    check_availability  Unhandled exception instead of a
-                                    clean tool error                 11   month 13, Arabic / RTL text, emoji …
- high note      check_availability  Accepts invalid input silently    6   nights: max+1 (31), 2026-02-30, month 00 …
-
-#1 · boundary · vf-d93a105c9dc7
-    CRITICAL  fail  check_availability · nights: max (30)
-    Upper boundary: maximum is 30, must be accepted.
-    Happened again in a fresh server process.
-    Actual:    'check_availability' hangs and stopped answering health checks.
-    Reproduce: vetto call 'python buggy_calendar.py' check_availability '{"start_date": "2026-03-15", "nights": 30}'
-```
-
-That output is real (shortened). It comes from one of the servers in the [bug zoo](https://github.com/mustafasabahy/vetto/blob/main/BUGS.md), which vetto's own test suite runs on every commit.
 
 A finding that needs several steps gets one `vetto replay` line instead. It runs every step in a single session, so the server keeps its state, which separate `vetto call` lines would lose. Concurrent findings replay with `--concurrent`.
 
@@ -75,7 +96,7 @@ Each technique has a page in [docs/techniques](https://github.com/mustafasabahy/
 
 ### What it does not test yet
 
-vetto has no checks for subscriptions, change notifications, sampling, tasks or OAuth login. When a tool asks the user a question or asks for a folder, vetto only declines, so what the tool does with a real answer is not tested. Every report says so: it ends with a coverage table that has one row for each thing your server declares, marked TESTED, SKIPPED (with the flag or config line that changes it) or NOT SUPPORTED YET.
+vetto has no checks for subscriptions, change notifications, sampling, tasks or OAuth login. When a tool asks the user a question or asks for a folder, vetto only declines, so what the tool does with a real answer is not tested. Every report says so: it ends with a coverage table that has one row for each thing your server declares, marked TESTED, SKIPPED (with the flag or config line that changes it) or NOT SUPPORTED YET. The first screen shows it in a few lines, `vetto show` in full:
 
 ```
 Coverage: what this run tested and what it did not · MCP 2026-07-28
@@ -108,36 +129,27 @@ Accepting input the schema forbids is a **note**: many servers coerce `"5"` to `
 
 Every finding comes with what was expected, what actually happened, a reproduce command and a stable id (`vf-...`) for baselines and waivers. Findings that share a tool, a failing check and a message are grouped into **root causes**, because nineteen symptoms are often four bugs.
 
-## Quick start
-
-### Check your setup
+## Options you may need
 
 ```bash
-vetto doctor    # checks Python, uv, node and npx, and prints what is missing
-vetto schema    # prints the JSON Schema of vetto.yaml, for editor autocomplete
-```
-
-Only Python 3.12 or newer is required. `node` and `npx` are needed to scan servers written in JavaScript.
-
-### Test an MCP server
-
-```bash
-vetto scan "python my_server.py"          # stdio
-vetto scan "npx -y @my/mcp-server"        # anything you can launch
-vetto scan https://localhost:8000/mcp     # streamable HTTP
-```
-
-By default vetto only calls tools that are read-only (by annotation, or by name when there are no annotations). To test tools that write or delete, run against a sandbox and say so:
-
-```bash
-vetto scan "python my_server.py" --allow-side-effects --allow-destructive
+vetto scan "python my_server.py" --quick              # one minute at most; the default is about three
+vetto scan "python my_server.py" --full               # every check, however long it takes (the default in CI)
+vetto scan "npx -y my-server" --env API_KEY           # pass on one variable of your shell
+vetto scan https://host/mcp --header "Authorization: Bearer $TOKEN"
+vetto scan "python my_server.py" --allow-tool add     # also call one tool that vetto took for a write
+vetto scan "python my_server.py" --allow-side-effects --allow-destructive   # all of them: only with test data
+vetto doctor                                          # is everything there that vetto may need?
 ```
 
 Reports land in `vetto-report/`: `run.json` and `summary.md` by default; add `junit`, `sarif` or `badge` with `--formats`.
 
+vetto starts a stdio server with the command you give it. Use the interpreter that has the server's dependencies (`path/to/server/.venv/bin/python server.py`, or `uv run --directory path/to/server server.py`). When vetto runs from `uvx`, `uv tool` or `pipx`, a bare `python` would be vetto's own isolated environment, so vetto takes the next `python` on your PATH instead and says so in the run notes.
+
 Full reference: [docs/config.md](https://github.com/mustafasabahy/vetto/blob/main/docs/config.md).
 
 ## In CI
+
+`vetto ci .mcp.json` (new in 0.3) writes `.github/workflows/vetto.yml` for your server, with `${{ secrets.NAME }}` wherever a value belongs, and tells you which repository secrets to add. It commits nothing. By hand it is:
 
 ```yaml
 - uses: mustafasabahy/vetto@v0
@@ -164,7 +176,7 @@ A waiver that no longer matches anything is reported, so stale ones get cleaned 
 
 Badge: the `badge` format writes a [shields.io endpoint](https://shields.io/badges/endpoint-badge) file that reads `contract: passing`, or how many fails there are.
 
-Exit codes: `0` passed, `1` a fail at or above `fail-on` (default `low`), `2` internal error, `3` config error, `4` target unreachable, or it speaks no protocol version vetto supports.
+Exit codes: `0` passed, `1` a fail at or above `fail-on` (default `low`), `2` internal error, `3` config error, `4` the server did not start or answer (vetto prints one cause and one fix), or it speaks no protocol version vetto supports.
 
 ## Safety
 
@@ -172,8 +184,10 @@ vetto is built to be pointed at real systems, so it is careful by default:
 
 - Tools that may write or delete are **never called** unless you allow it. Risk comes from MCP annotations first, then from the tool name.
 - Security payloads are harmless proofs (`expr A \* B` with random numbers, reading `/etc/passwd`), never destructive commands, and only go to tools you allowed.
-- Secrets from your config and environment are redacted from every report.
-- A stdio server gets only the environment variables you pass with `--env`, not your whole shell.
+- A package, or a command from a config file, is shown and confirmed before it runs. Without a terminal it needs `--yes`.
+- The configs in your home folder are read only when you name the app with `--from`.
+- Secrets in `env`, headers, arguments and URLs are kept out of every report, repro line and error message.
+- A stdio server gets only the environment variables from its config and those you pass with `--env`, not your whole shell.
 
 Found a security issue in someone else's server with vetto? Please read [responsible disclosure](https://github.com/mustafasabahy/vetto/blob/main/docs/responsible-disclosure.md) first.
 Found a security issue in vetto itself? See [SECURITY.md](https://github.com/mustafasabahy/vetto/blob/main/SECURITY.md).

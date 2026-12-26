@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -32,12 +33,12 @@ def workflow(pc: Computer) -> tuple[dict, dict, str]:
 
 
 def test_ci_writes_a_workflow_that_gives_the_server_the_same_settings(pc: Computer, monkeypatch: pytest.MonkeyPatch) -> None:
-    secrets = {"key": "an \"odd\" \\ 1", "GITHUB_TOKEN": "ghp_" + "a1B2" * 6, "Authorization": "Bearer abcdef123456"}
+    secrets = {"key": "it's \"odd\" $HOME \\ 1", "GITHUB_TOKEN": "ghp_" + "a1B2" * 6, "Authorization": "Bearer abcdef123456"}
     pc.write(".mcp.json", {"mcpServers": {
         "w": {"command": "npx", "args": ["-y", "@acme/w", "--key", secrets["key"], "a b"], "env": {"GITHUB_TOKEN": secrets["GITHUB_TOKEN"], "PLACE": "cairo"}},
         "web": {"type": "http", "url": "https://mcp.acme.example/mcp", "headers": {"Authorization": secrets["Authorization"]}}}})
     done = pc.vetto("ci", ".mcp.json", "--server", "w")
-    assert done.code == 0 and "KEY, MCP_GITHUB_TOKEN" in done.out and "Nothing was committed" in done.out, done.out
+    assert done.code == 0 and "MCP_GITHUB_TOKEN, KEY" in done.out and "Nothing was committed" in done.out, done.out
     job, action, config = workflow(pc)
     assert job["env"] == {"KEY": "${{ secrets.KEY }}", "GITHUB_TOKEN": "${{ secrets.MCP_GITHUB_TOKEN }}"}
     assert not [s for s in secrets.values() if s in pc.files().replace((pc.folder / ".mcp.json").read_text(), "")]
@@ -45,8 +46,11 @@ def test_ci_writes_a_workflow_that_gives_the_server_the_same_settings(pc: Comput
     monkeypatch.setenv("GITHUB_TOKEN", secrets["GITHUB_TOKEN"])
     pc.write("made.yaml", config)
     mcp = load_config(pc.folder / "made.yaml").target.mcp
-    assert mcp and mcp.env == {"GITHUB_TOKEN": secrets["GITHUB_TOKEN"], "PLACE": "cairo"}
-    assert mcp.argv()[:4] == ["npx", "-y", "@acme/w", "--key"] and mcp.argv()[-1] == "a b"
+    assert mcp and mcp.env == {"GITHUB_TOKEN": secrets["GITHUB_TOKEN"], "PLACE": "cairo", "VETTO_KEY": secrets["key"]}
+    assert secrets["key"] not in mcp.label(), "0.2.0 writes the command into run.json"
+    pc.program("npx", code='for a in "$@"; do echo "$a"; done')
+    ran = subprocess.run(mcp.argv(), env={**mcp.env, "PATH": pc.env["PATH"]}, capture_output=True, text=True, check=True)
+    assert ran.stdout.splitlines() == ["-y", "@acme/w", "--key", secrets["key"], "a b"]
     inputs = yaml.safe_load((ROOT / "action.yml").read_text())["inputs"]
     assert set(action["with"]) <= set(inputs) and "baseline" not in action["with"]
     assert not any("allow" in str(v) for v in action["with"].values()), "read-only"
@@ -61,7 +65,8 @@ def test_ci_writes_a_workflow_that_gives_the_server_the_same_settings(pc: Comput
 
 
 @pytest.mark.parametrize(("target", "says"), [("vetto:demo", "Name your own server"), ("/Users/me/x/server.py --a", "only on this computer"),
-                                              ("python server.py '${{ github.token }}'", "GitHub would run")])
+                                              ("python server.py '${{ github.token }}'", "GitHub would run"),
+                                              ("https://mcp.acme.example/mcp?token=abc123def", "Send it as a header")])
 def test_ci_refuses_what_cannot_work_there(pc: Computer, target: str, says: str) -> None:
     done = pc.vetto("ci", target)
     assert done.code == 3 and says in done.out and pc.files() == "", done.out

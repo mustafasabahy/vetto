@@ -239,7 +239,7 @@ class MCPConnection:
         # the probe instead of answering with an error, so connect() retries once in "legacy" mode.
         self.mode: str = "auto"
         # npx, uvx and docker may download the server first: the first start gets time for that
-        self.start_timeout = max(timeout, 120.0) if re.search(r"^(\S*[/\\])?(npx|uvx?|bunx|docker)\b", cfg.command or "") else timeout
+        self.start_timeout = max(timeout, 120.0) if re.search(r"(^|[\s/\\])(npx|uvx?|bunx|docker)\s", cfg.command or "") else timeout
         self._stderr_from = 0  # where the output of the current process starts
         self._http: dict[str, Any] = {}  # status and content type of the last answer
 

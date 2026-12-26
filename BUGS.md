@@ -112,6 +112,10 @@ vetto scan "python fixtures/buggy_servers/buggy_calendar.py" --timeout 3
 | `clean_server` | none. Must produce zero findings. | |
 | `sneaky_correct` | none, but built to tempt the oracles: a docs search whose answer always mentions `1337` and `sqlite3.OperationalError`, a delete with `idempotentHint` that succeeds twice, and tickets that stay readable after `close_ticket`. Must produce zero findings, with and without side effects allowed. | |
 
+`leaky` repeats every secret it is given in answers, errors, stdout, stderr and a crash. The test for it looks for those secrets in everything vetto prints and writes. `http_server` is a correct server over HTTP, with or without a token. `fixtures/broken_servers/broken.py` does not start, in one way for each cause that vetto explains (see [docs/first-steps.md](docs/first-steps.md)): it must never give a finding.
+
+`src/vetto/demo_server.py` is what `vetto demo` scans. Its three bugs are listed at its top.
+
 `buggy_lists`, `buggy_definitions`, `buggy_blocks`, `buggy_sessions`, `buggy_offers`, `buggy_asker`, `clean_surface`, `clean_asker` and `empty_server` speak raw JSON-RPC (`_raw.py`), because the SDK refuses to send most of these bugs. Their tests are in `tests/test_surface.py` and `tests/test_offered.py`. A protocol version as last argument picks the version they speak: `buggy_definitions.py 2025-11-25`.
 
 `fixtures/empty_servers/` holds the same empty server on the real Python and TypeScript SDKs. The `official-servers` workflow runs them with one SDK release per protocol version.

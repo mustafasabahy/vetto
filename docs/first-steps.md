@@ -1,0 +1,56 @@
+# First steps
+
+`vetto scan` takes the one thing you already have. This page says what it does with it, what it asks you, and what it does when the server does not start. It describes vetto 0.3, which is not released yet: run it with `uvx --from git+https://github.com/mustafasabahy/vetto vetto ...`.
+
+## What you can give it
+
+vetto prints what it took your word as. It goes through this list and stops at the first line that fits:
+
+1. `npm:NAME`, `pypi:NAME` or `@scope/name` is a package. It runs as `npx -y NAME` or `uvx NAME`. Arguments go behind it: `vetto scan "@acme/files /tmp"`.
+2. `http://` and `https://` are the address of a server.
+3. Several words are a command.
+4. One word that is a program on your PATH is that program. For a folder of the same name write `./name`.
+5. A folder: the `bin` of its `package.json`, the `[project.scripts]` of its `pyproject.toml`, else its `server.py`, else a client config in it.
+6. A file: a client config (`.json`), a `vetto.yaml`, or a script.
+7. Any other single word may be a package. The same name can be a different package on PyPI and on npm, so vetto shows both and lets you choose.
+
+`vetto scan` without anything looks in the current folder only: `vetto.yaml`, then the project files and client configs above.
+
+Client configs are `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json` and `claude_desktop_config.json`. Comments are fine, and `${VAR}`, `${VAR:-default}`, `${env:VAR}`, `${input:id}` and `${workspaceFolder}` are filled in. If there is more than one server, choose one from the list or name it with `--server`.
+
+`--from claude-desktop`, `--from cursor`, `--from windsurf` and `--from vscode` read the config that app keeps in your home folder. Without `--from`, vetto never opens it.
+
+## What vetto asks
+
+| When | The question | Without a terminal |
+|---|---|---|
+| a package, a folder, or one server in a config | it shows the exact command: run it? | needs `--yes` |
+| more than one server is possible | which one? (choosing is the yes) | needs `--server NAME` |
+| the config leaves a value open, or the server says that a variable is not set | the value, hidden; Enter goes on without it | stops, and names the repository secrets to add |
+| an http server answers 401 or 403 | your token, hidden | stops, and names `--header` |
+| `vetto ci` finds a workflow file | replace it? | needs `--yes` |
+
+A command you typed yourself is never questioned. What you type into a hidden question stays in memory: it is in no file, no report and no repro line.
+
+## When the server does not start
+
+That is never a finding. vetto prints one cause, one thing to do, and the last lines the server printed, and exits with code 4:
+
+```
+The server did not start. The server says that WEATHER_API_KEY is not set.
+Fix: give it a value: --env WEATHER_API_KEY=<value>
+The last lines it printed:
+  Error: WEATHER_API_KEY is not set
+```
+
+It knows these causes: command not found, missing file, missing Python or Node.js package, unknown npm or PyPI package, missing variable, missing key, login needed, text on stdout where messages belong, no answer in time, and for an address: login needed (401, 403), nothing at this path (404), a server error, a web page, nothing answers, an unknown host. If it is none of these, vetto says that it cannot tell.
+
+## How long it takes
+
+vetto prints what it expects before the checks start. By default it stops after three minutes, with `--quick` after one. `--full` has no limit, and neither has a run in CI. `runs.max_seconds` in `vetto.yaml` sets your own.
+
+With a limit, every tool gets its most telling checks before any tool gets all of them. What was left out is SKIPPED with that reason, in the report and in the coverage table, and a check that was cut off in the middle is never a finding. With a baseline, a finding that was not looked for is not reported as fixed.
+
+## Tools that write
+
+By default vetto calls only tools that read. It goes by the annotations first, then by the name. When it takes a harmless tool for a write, `--allow-tool NAME` adds that one. `add(a, b)` with two numbers, described as adding numbers, counts as reading. `--sandbox auto`, which will start the server in a container so that writes can be tested safely, does not work yet and says so.

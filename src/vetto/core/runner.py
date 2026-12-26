@@ -195,7 +195,7 @@ class Runner:
         limited = left is not None and guess > left
         seconds = left if limited and left is not None else guess
         self.say(f"{len(cases)} checks, about " + (f"{seconds / 60:.0f} min" if seconds > 90 else f"{max(5, round(seconds, -1)):.0f} s")
-                 + (" (the time limit; --full runs everything)" if limited else ""))
+                 + (" (the time limit; --full runs everything)" if limited else ", longer if a tool hangs"))
 
     async def run(self, cases: list[TestCase] | None = None) -> RunResult:
         cfg = self.cfg

@@ -88,12 +88,10 @@ def build(mcp: MCPTargetConfig) -> tuple[str, list[str]]:
     """(the workflow, what the user has to do next)."""
     names = secrets_in(mcp)
 
-    def hide(value: Any) -> Any:
-        if isinstance(value, dict):
-            return {k: hide(v) for k, v in value.items()}
+    def hide(value: str) -> str:
         for secret in sorted(names, key=len, reverse=True):
             value = value.replace(secret, f"${{{names[secret]}}}")
-        return value  # a list of words is hidden before it is joined: quoting changes how a secret looks
+        return value
 
     here = str(Path.cwd())
     argv = [("." + a[len(here):] if a.startswith(here + "/") else a) for a in mcp.argv()] if mcp.command else []
@@ -103,18 +101,25 @@ def build(mcp: MCPTargetConfig) -> tuple[str, list[str]]:
         raise Unsuitable("the demo server is only for a first look. Name your own server.")
     if away := next((a for a in argv if re.match(r"/(Users|home|private|tmp|var)/|[A-Za-z]:\\", a)), None):
         raise Unsuitable(f"the command uses {away}, which exists only on this computer. Use a path inside the repository.")
-    if any("'" in s and s in a for s in names for a in argv):
-        raise Unsuitable("a secret in the arguments contains a quote, which a command line cannot carry. Pass it as a variable (env).")
-    server: dict[str, Any] = {"transport": mcp.transport, **({"command": shlex.join(map(hide, argv))} if argv else {"url": hide(mcp.url)})}
-    server |= {k: hide(v) for k, v in (("env", mcp.env), ("headers", mcp.headers), ("cwd", mcp.cwd)) if v}
+    if hide(mcp.url or "") != (mcp.url or ""):
+        raise Unsuitable("the URL holds a secret, and the released Action (0.2.0) writes the URL into its report. Send it as a header.")
+    env, command = {k: hide(v) for k, v in mcp.env.items()}, shlex.join(argv)
+    if any(s in a for s in names for a in argv):
+        # 0.2.0 also writes the command into its report, so a shell fills these in from the server's environment
+        parts = re.compile("(" + "|".join(map(re.escape, sorted(names, key=len, reverse=True))) + ")")
+        words = ["".join(f'"$VETTO_{names[x]}"' if x in names else shlex.quote(x) for x in parts.split(a) if x) or "''" for a in argv]
+        env |= {f"VETTO_{names[x]}": f"${{{names[x]}}}" for a in argv for x in parts.findall(a)}
+        command = f"sh -c {shlex.quote('exec ' + ' '.join(words))}"
+    server: dict[str, Any] = {"transport": mcp.transport, **({"command": command} if argv else {"url": mcp.url})}
+    server |= {k: v for k, v in (("env", env), ("headers", {k: hide(v) for k, v in mcp.headers.items()}), ("cwd", mcp.cwd)) if v}
     # JSON is YAML, and it keeps every value on one line whatever is in it
     config = json.dumps({"target": {"mcp": server}}, indent=2)
     if "${{" in config:
         raise Unsuitable("the server's settings contain ${{, which GitHub would run as an expression.")
     wanted = list(dict.fromkeys(re.findall(r"\$\{([A-Za-z_]\w*)\}", config)))
-    env = "".join(f"      {n}: ${{{{ secrets.{secret_name(n)} }}}}\n" for n in wanted)
+    given = "".join(f"      {n}: ${{{{ secrets.{secret_name(n)} }}}}\n" for n in wanted)
     text = TEMPLATE.format(
-        env=f"    env:  # a pull request from a fork gets no secrets\n{env}" if env else "", setup=_setup(argv), action=ACTION,
+        env=f"    env:  # a pull request from a fork gets no secrets\n{given}" if given else "", setup=_setup(argv), action=ACTION,
         config="\n".join(" " * 10 + line for line in config.splitlines()),
         baseline=f"          baseline: {LOCK}" if LOCK.exists() else
         f"          # baseline: {LOCK}  # remove the # after you ran vetto lock: then only new findings fail the job")

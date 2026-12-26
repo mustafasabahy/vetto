@@ -8,7 +8,7 @@ A report that only lists findings hides what was never tried. So every report en
 | **SKIPPED** | Not tested in this run. The row says why, and the one flag or `vetto.yaml` line that changes it. |
 | **NOT SUPPORTED YET** | vetto has no check for it. |
 
-It is in the terminal, in `summary.md` (so also in the GitHub job summary) and in `run.json` under `coverage`, where each item has its own row. The terminal and `summary.md` put items with the same status and reason on one line. There is no percentage and no grade: "80% covered" would hide which 20% was not.
+The first screen of a scan shows it in a few lines: how many of each kind were tested, and why the others were not. The full table is in the terminal with `--details` or `vetto show`, in `summary.md` (so also in the GitHub job summary) and in `run.json` under `coverage`, where each item has its own row. The terminal and `summary.md` put items with the same status and reason on one line. There is no percentage and no grade: "80% covered" would hide which 20% was not.
 
 ## What gets a row
 
@@ -26,11 +26,12 @@ Capabilities a server does not declare have no row. The line under the table nam
 
 | Reason | What changes it |
 |---|---|
-| may change data | `--allow-side-effects`, against a sandbox |
+| may change data | `--allow-side-effects`, against a sandbox, or `--allow-tool <name>` if it only reads |
 | may delete data | `--allow-destructive`, against a sandbox |
 | slow by design | `safety.tool_allowlist: ["name"]` |
 | listed in `safety.tool_denylist` | remove it from the list |
 | no answer in time | `--timeout <seconds>` |
+| the time limit ended first, or left out some checks | `--full` |
 | no case for it in the selected techniques | drop `--techniques` |
 | one scan tests 50 resources, templates or prompts at most | `runs.max_listed_items: <number>` |
 | no tool that was called asked for it (roots, elicitation) | before 2026-07-28: `runs.offer_client_features: true` |

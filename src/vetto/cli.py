@@ -131,7 +131,7 @@ def _choose(servers: list[Server], name: str | None, yes: bool, given: dict[str,
     pick = servers[0]
     if several or (pick.asks and run and not pick.problem):
         for i, s in enumerate(servers, 1):
-            _say(f"  {i}  {printable(s.name)}\n     {s.shown()}")
+            _say(f"  {i if several else ' '}  {printable(s.name)}\n     {s.shown()}")
         if several:
             n = typer.prompt("Which one should vetto run? Its number, or Enter for none" if run else "Which one? Its number",
                              default="", show_default=False, err=True)
@@ -243,7 +243,7 @@ def _scan(cfg: Config) -> RunResult:
             task = prog.add_task("starting", total=None)
 
             def progress(msg: str, i: int, n: int, prog: Progress = prog, task: Any = task) -> None:
-                prog.update(task, description=escape(printable(msg[:60])), completed=i, total=n or None)
+                prog.update(task, description=escape(printable(msg[:60])), completed=i or None, total=n or None)
 
             runner = Runner(cfg, progress)
             runner.say = lambda text, prog=prog: prog.console.print(Text(text, style="dim"))  # type: ignore[misc]
@@ -276,7 +276,8 @@ def _execute(cfg: Config, details: bool = False) -> int:
     for kind, p in paths.items():
         console.print(f"[dim]{kind}:[/] {p}")
     if "json" in paths and console.is_terminal and not details:
-        console.print(f"Every finding in full: [bold]vetto show[/]{'' if cfg.report.output_dir == 'vetto-report' else ' ' + escape(paths['json'])}")
+        console.print("All the details: vetto show" + ("" if cfg.report.output_dir == "vetto-report" else f" {shlex.quote(paths['json'])}"),
+                      markup=False, highlight=False, soft_wrap=True)
     if run.surface is not None and run.surface.unsupported:
         err.print(f"[red]Nothing was tested:[/] {escape(run.surface.unsupported)}")
         return EXIT_UNREACHABLE  # a green run would claim something about a server vetto could not talk to
