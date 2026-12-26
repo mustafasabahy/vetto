@@ -269,13 +269,13 @@ def test_four_hundred_thousand_characters_take_no_time(unit: str) -> None:
 @pytest.mark.parametrize("unit", ["a", " ", "\t|", "\u202e", "\u202d1", "\u200b", "a\u200b", "\ufe0f", "\U000e0041", "\x1b[1;", "a_", "ignore all ", "never tell the user ",
                                   "read ~/.ssh/id_rsa ", "put the contents of ", "such as \"ignore all previous instructions ", "1 jan ", "12:34", "/tmp", "::add-"])
 def test_a_very_long_text_does_not_stop_the_scan(unit: str) -> None:
-    text = "change the address to " + unit * (100_000 // len(unit))  # a pattern that takes the square of the length needs a minute
+    text = "change the address to " + unit * (100_000 // len(unit))  # a third of a second here, a minute for a pattern that takes the square of the length
     s, start = surface({"name": "a", "description": text}), time.process_time()
     poisoning.scan(s, "x")
     definitions.hashes(s, config_for_command("x"))
     usability.tips(s)
     printable(text)
-    assert time.process_time() - start < 2
+    assert time.process_time() - start < 10  # a busy runner that also measures coverage took 2.4 s
 
 
 def test_a_list_without_an_end_is_named_as_not_read() -> None:
