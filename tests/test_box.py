@@ -472,7 +472,7 @@ def closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     from vetto.core import inside
     from vetto.core.runner import Runner
 
-    def go(server: str, *args: str, counters: Any = None) -> Any:
+    def go(server: str, *args: str, counters: Any = None, env: dict[str, str] | None = None) -> Any:
         monkeypatch.chdir(tmp_path)
         shutil.copy(ROOT / "fixtures/sandbox" / server, tmp_path / "server.py")
         monkeypatch.setattr("vetto.config.in_box", lambda: True)
@@ -480,6 +480,8 @@ def closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
         monkeypatch.setattr(inside, "counters", counters or (lambda: [0, 0, 0]))
         cfg = config_for_command(shlex.join([sys.executable, str(tmp_path / "server.py"), *args]))
         cfg.safety.sandbox, cfg.report.output_dir = "docker", "vetto-report"
+        cfg.target.mcp.env = env or {}
+        cfg.techniques = ["protocol", "boundary"]
         return asyncio.run(Runner(cfg).run())
 
     return go
@@ -508,15 +510,47 @@ def test_a_log_a_cache_and_a_counter_are_ordinary(closed: Any) -> None:
 
 
 def test_an_error_that_the_container_caused_is_not_the_servers(closed: Any) -> None:
-    """The counter of the kernel moves with every call, as it does when a tool looks for the network."""
-    at = iter(range(10**6))
-    run = closed("ordinary.py", "network", counters=lambda: [next(at), 0, 0])
-    rows = {r.name: r for r in run.coverage if r.kind == "tool"}
-    assert rows["add"].status == "TESTED" and not [f for f in run.findings() if f.evidence == "fail"]
+    """A proxy that nobody listens at cuts the network off, here as in a container. The counter of the kernel makes the difference."""
     from vetto.reporting.first_screen import first_screen
 
-    offline = [r for r in rows.values() if r.unlock == "--network"]
-    assert not offline or "--network" in " ".join(x for x, _ in first_screen(run, "vetto scan x --sandbox docker"))
+    def blamed(run: Any) -> set[str]:
+        return {f.case.title.partition(" ")[0] for f in run.findings()} - {"add"}
+
+    at = iter(range(10**6))
+    env = {"https_proxy": "http://127.0.0.1:9"}
+    run = closed("ordinary.py", "network", counters=lambda: [next(at), 0, 0], env=env)
+    rows = {r.name: r for r in run.coverage if r.kind == "tool"}
+    assert not blamed(run) and rows["add"].status == "TESTED"
+    assert {n for n, r in rows.items() if r.unlock == "--network" and "the container has none" in r.reason} == {"get_page_length", "save_page"}
+    assert "2 tools wanted the network" in " ".join(x for x, _ in first_screen(run, "vetto scan x --sandbox docker"))
+    assert blamed(closed("ordinary.py", "network", env=env)) == {"get_page_length", "save_page"}  # without the counter it is their own error
+
+
+def test_a_check_does_not_judge_what_the_container_caused() -> None:
+    """An internal error counts as a fail. Not when the container cut the tool off, except for what a payload proved."""
+    import asyncio
+
+    from vetto.core.models import (
+        Observation,
+        OracleRef,
+        StepOutcome,
+        TargetKind,
+        TestCase,
+        ToolCall,
+        ToolCallRecord,
+    )
+    from vetto.core.runner import Runner
+
+    def judged(refused: tuple[str, str] | None, *oracles: str, text: str = "") -> dict[str, bool | None]:
+        case = TestCase(technique="protocol", title="t", rationale="", target_kind=TargetKind.MCP_SERVER, oracles=[OracleRef(name=o, params={"kind": "command_injection"}) for o in oracles])
+        rec = ToolCallRecord(tool="t", result_text=text, protocol_error="internal", protocol_error_code=-32603, refused=refused)
+        seen = asyncio.run(Runner(config_for_command("python x.py")).evaluate(case, Observation(steps=[StepOutcome(call=ToolCall(tool="t"), record=rec)])))
+        return {r.oracle: r.passed for r in seen}
+
+    why = ("it tried to reach the network", "--network")
+    assert judged(None, "no_unhandled_exception") == {"no_unhandled_exception": False}
+    assert judged(why, "no_unhandled_exception") == {"container": None}
+    assert judged(why, "security_not_executed", text="uid=65534(nobody)")["security_not_executed"] is False
 
 
 @pytest.mark.parametrize(("text", "args", "why"), [
