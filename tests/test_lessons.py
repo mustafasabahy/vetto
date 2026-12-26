@@ -428,6 +428,11 @@ def get_noise() -> str:
     print("\\n".join(f"line {i} " + "x" * 400 for i in range(100)), file=sys.stderr)
     return "quiet"
 @app.tool(annotations=READ)
+def get_lost() -> str:
+    note("get_lost")
+    print("no way back", file=sys.stderr, flush=True)
+    os._exit(3)
+@app.tool(annotations=READ)
 def get_example(key: Annotated[str, Field(examples=[os.environ["DESK_KEY"]])]) -> str:
     return "ok"
 app.run("stdio")
@@ -463,7 +468,8 @@ def test_call_without_a_tool_lists_them_with_a_ready_command(desk: Desk) -> None
     assert desk.called() == [], "nothing is called"
     assert [x.split()[:2] for x in lines] == [
         ["read", "get_fixed"], ["read", "get_table"], ["read", "get_counter"], ["read", "get_variable"], ["read", "get_key"],
-        ["write", "create_item"], ["write?", "fumble"], ["read", "get_error"], ["read", "get_noise"], ["read", "get_example"]]
+        ["write", "create_item"], ["write?", "fumble"], ["read", "get_error"], ["read", "get_noise"], ["read", "get_lost"],
+        ["read", "get_example"]]
     assert lines[-1].endswith("""'{"key": "***"}'"""), "a secret in the server's own example stays out"
     assert "--env DESK_KEY" in lines[0]
     words = shlex.split(lines[0].partition("vetto call ")[2])
@@ -554,6 +560,19 @@ def test_call_shows_what_the_server_logged_meanwhile(desk: Desk) -> None:
     lines = desk("get_noise").stderr.splitlines()
     assert "  (60 lines before these)" in lines and f"  line 99 {'x' * 292}" in lines and max(map(len, lines)) == 302
     assert "logged" not in desk("get_table").stderr
+
+
+def test_call_of_a_tool_that_ends_the_server_still_prints_only_json_on_stdout(desk: Desk) -> None:
+    out = desk("get_lost")
+    assert json.loads(out.stdout)["server_alive_after"] is False
+    assert "server died" in out.stderr and "no way back" in out.stderr and "expect:" not in out.stderr
+
+
+@pytest.mark.parametrize("typed", ["{title: x}", "", "[1]", "null", '"x"', "{'a': 1}"])
+def test_arguments_that_are_no_json_object_get_one_sentence_and_start_nothing(typed: str) -> None:
+    out = CliRunner().invoke(app, ["call", "no-such-program-here", "get_price", typed])
+    assert out.exit_code == 3 and out.stdout == "" and isinstance(out.exception, SystemExit)
+    assert out.stderr.startswith("Config error: the arguments have to be a JSON object in single quotes") and typed in out.stderr
 
 
 # ----------------------------------------------------------------------------------- what is from other projects

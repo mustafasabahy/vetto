@@ -76,6 +76,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   is no `raise`, and again in a new process. New oracle `hidden_error`. See `docs/oracles.md`.
 - **`vetto call` without a tool name lists the tools**, each with a line that calls it. After a call it also shows what the server
   logged meanwhile and a block for `expect:`, both on stderr. For that block a tool that only reads is called twice.
+  Arguments that are no JSON object get one sentence instead of a traceback, and nothing is started.
 - `THIRD_PARTY.md` and `licenses/`: what vetto took from other open-source projects.
 - **`vetto diff`**: which tools, resources and prompts are new, gone or described in another way since `vetto lock`. It calls no
   tool. `vetto scan --baseline` compares too. A note, and **a fail only with `--fail-on-change`** (`report.fail_on_change`). New

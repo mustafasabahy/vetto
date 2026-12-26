@@ -607,6 +607,12 @@ def call(
     from vetto import workbench
     from vetto.targets.mcp_server import MCPServerTarget
 
+    try:
+        given = json.loads(arguments)
+    except ValueError:
+        given = None
+    if not isinstance(given, dict):
+        _stop(f"the arguments have to be a JSON object in single quotes, such as '{{\"city\": \"Cairo\"}}'. vetto got: {arguments}")
     mcp = _one_server(target, env, header, server, yes)
     hide = Redactor(secrets_in(mcp))
 
@@ -619,11 +625,11 @@ def call(
                     _out(hide.text(line))
                 return
             start = os.path.getsize(conn.stderr_path)
-            rec, _ = await conn.call(tool, json.loads(arguments))
+            rec, _ = await conn.call(tool, given)
             alive, log = await conn.alive(), workbench.log_lines(conn.log_since(start), hide)
             console.print_json(hide.known(json.dumps({**rec.model_dump(mode="json"), "server_alive_after": alive}, ensure_ascii=False)))
             if not alive:
-                console.print(Text("server died", style="red"), Text("\n" + hide.known(conn.stderr_tail())))
+                err.print(Text("server died", style="red"), Text("\n" + hide.known(conn.stderr_tail())))
             elif log:
                 err.print(Text("What the server logged during this call:\n" + "\n".join(f"  {printable(x)}" for x in log), style="dim"), soft_wrap=True)
             if alive and not (rec.is_error or rec.protocol_error or rec.timed_out):
