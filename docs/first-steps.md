@@ -67,7 +67,7 @@ By default vetto calls only tools that read. It goes by the annotations first, t
 A tool that opens a workbook refuses `example`, and then only its error handling was tested. The first screen says so and names the parameter most of these tools need. Give one real value, and vetto uses it for every parameter of that name, in tools that only read. A tool that may write never gets it, so it cannot write over your file:
 
 ```bash
-vetto scan "uvx excel-mcp-server stdio" --example path=/data/report.xlsx
+vetto scan "uvx my-excel-server" --example path=/data/report.xlsx
 ```
 
 For another value per tool, use `examples:` in `vetto.yaml` ([config](config.md)). If the server wants a key, pass it on from your shell with `--env NAME`.

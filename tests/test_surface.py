@@ -81,6 +81,11 @@ def test_clean_controls_have_no_findings(server: str, version: str) -> None:
     assert run.surface.handshake == ("server/discover" if version == "2026-07-28" else "initialize")
 
 
+def test_a_list_gets_more_time_than_a_call() -> None:
+    run = run_cfg(server_config("clean_surface slow_list", timeout_seconds=1))
+    assert run.findings() == [] and not [r for r in run.coverage if r.kind == "list" and r.status != TESTED]
+
+
 def test_a_tool_that_asks_the_user_is_not_judged() -> None:
     run = scan_server("clean_asker")
     assert run.findings() == [], [f"{f.case.title}: {f.actual}" for f in run.findings()]

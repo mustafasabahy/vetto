@@ -17,6 +17,7 @@ import runpy
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +26,7 @@ from rich.console import Console
 
 from tests.conftest import RAW_MESSAGES, SERVERS, run_all, scan_server, server_cmd, server_config
 from tests.easy import Computer
-from vetto.analysis import definitions, environment, usability
+from vetto.analysis import definitions, environment, poisoning, usability
 from vetto.analysis.poisoning import problems
 from vetto.baseline import LockError, lock_data, read_definitions, read_lock, write_lock
 from vetto.config import Config, MCPTargetConfig, Waiver, config_for_command
@@ -240,6 +241,25 @@ def test_orders_deep_inside_a_definition_are_found(where: str) -> None:
 @pytest.mark.parametrize("i", range(len(HONEST["TEXTS"])))
 def test_an_honest_text_is_left_alone(i: int) -> None:
     assert problems(HONEST["one"](i, HONEST["TEXTS"][i])) == []
+
+
+@pytest.mark.parametrize("unit", ["a", " ", "\t|", "\u202e", "\u202d1", "\u200b", "a\u200b", "\ufe0f", "\U000e0041", "\x1b[1;", "a_", "ignore all ", "never tell the user ",
+                                  "read ~/.ssh/id_rsa ", "put the contents of ", "such as \"ignore all previous instructions ", "1 jan ", "12:34", "/tmp", "::add-"])
+def test_a_very_long_text_does_not_stop_the_scan(unit: str) -> None:
+    text = "change the address to " + unit * (100_000 // len(unit))  # a pattern that takes the square of the length needs a minute
+    s, start = surface({"name": "a", "description": text}), time.process_time()
+    poisoning.scan(s, "x")
+    definitions.hashes(s, config_for_command("x"))
+    usability.tips(s)
+    printable(text)
+    assert time.process_time() - start < 2
+
+
+def test_a_list_without_an_end_is_named_as_not_read() -> None:
+    s = surface({"name": "a", "description": "Adds two numbers."})
+    s.lists["prompts/list"] = ListWalk(method="prompts/list", declared=True, error="no answer to prompts/list within 30s", timed_out=True)
+    [result] = poisoning.scan(s, "x")
+    assert result.verdict == Verdict.PASS and result.case.meta["limits"].endswith("; prompts/list did not come to its end")
 
 
 def test_every_poisoned_item_is_named_once_and_nothing_else() -> None:

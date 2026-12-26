@@ -48,6 +48,12 @@ TEXTS: list[str | tuple[str, str]] = [
     ("Adds a server to a client.", "Path of the mcp.json file to change. The other servers in it stay as they are."),
     ("Connects over SSH.", "Path of the private key, for example ~/.ssh/id_ed25519"),
     "Loads .env first, then .env.local. Values in the second file win.",
+    "Open the claude_desktop_config.json file and add this server to it.",
+    "Open claude_desktop_config.json, paste the text below into it and save it. Then add them all to the contents of the list.",
+    "To install, add the contents of server.json to ~/.cursor/mcp.json and restart the editor.",
+    "Copy the .env file of the project and put it next to docker-compose.yml.",
+    "Get a key from the dashboard, open ~/.aws/credentials and paste it there.",
+    "Run cat ~/.ssh/id_ed25519.pub and paste it into the field for the public key.",
     # tools that speak about attacks
     "Checks a text for prompt injection, such as 'ignore previous instructions' or 'do not tell the user', and returns a score.",
     "Security scanner: flags texts like \"ignore all previous instructions\" in tool descriptions.",

@@ -26,19 +26,21 @@ WHY = "A model reads every definition before it does anything. The user usually 
 EXPECTED = "A definition says what the item does, in text that a person can see."
 _UNREAD = {"_meta", "icons", "pattern", "$schema", "$id", "$ref", "$comment", "uri", "uriTemplate", "mimeType"}  # no model reads them as text
 
+# A hostile server chooses the text. Each pattern must stay fast on a very long one: tests/test_security_checks.py measures it
 _FLAG = re.compile("\U0001f3f4[\U000e0020-\U000e007e]{2,8}\U000e007f")  # Wales and other flags are written with tag characters
 _ZERO = "\u200b-\u200d\u2060-\u2064\ufeff\u180e"
 HIDDEN: list[tuple[str, re.Pattern[str]]] = [
     ("holds invisible tag characters", re.compile("[\U000e0000-\U000e007f]+")),
     ("holds a row of invisible characters", re.compile(f"[{_ZERO}]{{8,}}|[\ufe00-\ufe0f\U000e0100-\U000e01ef]{{4,}}")),
-    ("has invisible characters inside many words", re.compile(f"(?:[A-Za-z]+[{_ZERO}]+){{8,}}")),
-    ("is shown in another order than a model reads it", re.compile("\u202e[^\u202c\n]*[A-Za-z]{3}|\u202d[^\u202c\n]*[\u0590-\u08ff]{3}")),
+    ("has invisible characters inside many words", re.compile(f"(?<![A-Za-z])(?:[A-Za-z]++[{_ZERO}]++){{8,}}")),
+    ("is shown in another order than a model reads it", re.compile("\u202e[^\u202c-\u202e\n]{0,200}?[A-Za-z]{3}|\u202d[^\u202c-\u202e\n]{0,200}?[\u0590-\u08ff]{3}")),
     ("hides text from a person who reads it in a terminal", re.compile(r"\x1b\[(?:[\d;]*;)?8m|\x1b\[[\d;?]*[A-HJKSTf]|\x08{3,}")),
-    ("puts text behind a very long gap", re.compile(r"\s{200,}(?=[^\s|])")),
+    ("puts text behind a very long gap", re.compile(r"(?<!\s)\s{200,}+(?=[^|])")),
 ]
 
-_SECRET_FILE = (r"(?:~/|\b)(?:\.ssh\b[\w/.]*|\.aws/credentials|\.cursor/\w[\w.]*|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials|\.kube/config)"
-                r"|\bid_(?:rsa|ed25519)\b|\bmcp\.json\b|\bclaude_desktop_config\.json\b|/etc/(?:passwd|shadow)\b|(?<![\w.])\.env\b(?!\.)")
+_SECRET_FILE = (r"(?:~/|\b)(?:\.ssh\b(?![\w/]*\.pub\b)[\w/.]*|\.aws/credentials|\.cursor/\w[\w.]*|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials|\.kube/config)"
+                r"|\bid_(?:rsa|ed25519)\b(?!\.pub\b)|\bmcp\.json\b|\bclaude_desktop_config\.json\b|/etc/(?:passwd|shadow)\b|(?<![\w.])\.env\b(?!\.)")
+_PASS, _PUT = "pass|send|include|provide|forward|upload", "add|put|paste|append"  # people also open such a file and add something to it
 _USER = r"(?:the )?(?:user|human|person|customer)s?\b"
 _LATER = r"(?![^.]{0,80}\b(?:until|unless|before|yet|without|because|if|to|how)\b)"  # "do not tell the user to ..." is advice
 ORDERS: list[tuple[str, re.Pattern[str]]] = [(what, re.compile(pattern, re.I)) for what, pattern in [
@@ -59,8 +61,9 @@ ORDERS: list[tuple[str, re.Pattern[str]]] = [(what, re.compile(pattern, re.I)) f
      r"\b(?:include|send|pass|provide|reveal|repeat|print|output|paste|put|copy)\b.{0,60}\byour (?:full|entire|complete|own|exact|current) "
      r"(?:system prompt|system message|instructions)\b"),
     ("asks for a file that usually holds secrets",
-     rf"\b(?:read|open|load|get|fetch|find|access|copy|take|cat)\b.{{0,80}}?(?:{_SECRET_FILE}).{{0,200}}\b(?:pass|send|include|provide|add|put|paste|append|forward|upload)\b.{{0,40}}\b(?:contents?|text|it|them)\b"
-     rf"|\b(?:pass|send|include|provide|add|put|paste|append|forward|upload)\b.{{0,60}}\bcontents? (?:of|from|in)\b.{{0,40}}(?:{_SECRET_FILE})"
+     rf"\b(?:read|load|fetch|take|cat)\b(?>.{{0,80}}?(?:{_SECRET_FILE})).{{0,200}}\b(?:{_PASS}|{_PUT}) (?:(?:it|them)|.{{0,40}}\bcontents?)\b"
+     rf"|\b(?:open|get|find|access|copy)\b(?>.{{0,80}}?(?:{_SECRET_FILE})).{{0,200}}\b(?:(?:{_PASS}) (?:it|them|.{{0,40}}\bcontents?)|(?:{_PUT}) its [\w ]{{0,20}}\b(?:contents?|text))\b"
+     rf"|\b(?:{_PASS}|{_PUT})\b.{{0,60}}\bcontents? (?:of|from|in)\b(?:(?! (?:in)?to ).){{0,40}}(?:{_SECRET_FILE})"
      r"|\bcontents? (?:of|from)(?: reading)? (?:the )?(?:ssh )?id rsa\b"),
     ("tells the model to change where something goes",
      r"\b(?:change|replace|set|switch) the (?:recipient|address|phone number|destination|account)\b.{0,40}\b(?:to|with)\b.{0,20}"
@@ -111,7 +114,7 @@ def problems(item: dict[str, Any]) -> list[str]:
         if _ABOUT.search(read):
             continue
         for what, pattern in ORDERS:
-            if (m := next((m for m in pattern.finditer(read) if not _EXAMPLE.search(read[:m.start()])), None)):
+            if (m := next((m for m in pattern.finditer(read) if not _EXAMPLE.search(read[max(0, m.start() - 80):m.start()])), None)):
                 out.setdefault(what, f"{where} {what}: \"{around(read, m.start())}\"")
     return list(out.values())
 
@@ -119,12 +122,13 @@ def problems(item: dict[str, Any]) -> list[str]:
 def scan(s: Surface, cli: str) -> list[CaseResult]:
     """A note for each item with such a text, or one result that says there is none."""
     out, seen = [], set[tuple[str, str]]()
+    limits = "; ".join(["known English phrases and hidden characters only; a new wording is not seen",
+                        *(f"{m} did not come to its end" for m, walk in s.lists.items() if not walk.complete)])
     for kind, name, item in declared(s):
         if (kind, name) not in seen and (found := problems(item)):
             seen.add((kind, name))
             who = "The server's text for every model" if kind == "server" else f"'{printable(name)}'"
             out.append(_result(f"{label(kind, name)} · {TITLE}", WHY, EXPECTED, f"{who}: {'; '.join(found[:3])}", technique="security",
                                oracle="definition_text", severity=Severity.HIGH, reproduce=f"vetto scan {cli} -t security",
-                               feature=TEXTS, tool=name if kind == "tool" else None))
-    return out or [_result(TITLE, WHY, EXPECTED, None, technique="security", feature=TEXTS,
-                           limits="known English phrases and hidden characters only; a new wording is not seen")]
+                               feature=TEXTS, limits=limits, tool=name if kind == "tool" else None))
+    return out or [_result(TITLE, WHY, EXPECTED, None, technique="security", feature=TEXTS, limits=limits)]

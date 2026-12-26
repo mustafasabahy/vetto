@@ -302,6 +302,8 @@ class MCPConnection:
                 # vetto validates outputSchema itself, so a violation becomes a finding with the
                 # raw response attached instead of an exception that hides the response.
                 client.session.validate_tool_result = _ignore  # type: ignore[method-assign]
+                # for the lists: a call and a raw request bring their own limit
+                client.session._session_read_timeout_seconds = max(self.timeout, LIST_PATIENCE)
                 if not ready.done():
                     ready.set_result(None)
                 async with anyio.create_task_group() as tg:
@@ -479,9 +481,9 @@ class MCPConnection:
             if _answered(e):
                 raise ListFailure(describe(e), error_code(e)) from e
             timed_out = _is_timeout(e)
-            said = f"no answer to {method} within {limit if isinstance(e, TimeoutError) else self.timeout:g}s"
+            said = f"no answer to {method} within {limit:g}s"
             raise ListFailure(said if timed_out else describe(e), None, timed_out=timed_out,
-                              # as for a call: a server that is busy, not dead, gets as long as the request had
+                              # as for a call: a server that is busy, not dead, gets as long as a call has
                               died=not await self.responds(self.timeout if timed_out else 0)) from e
 
     async def alive(self, grace: float = 0) -> bool:
