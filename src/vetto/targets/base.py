@@ -12,6 +12,7 @@ from vetto.core.toolspec import Seen
 class Target(ABC):
     kind: TargetKind
     needs_client: Collection[str] = ()  # tools that asked for something only a client can offer
+    crashed: tuple[str, str] | None = None  # (type, file:line) when the server's log shows that the last tool call hid a crash
     refuse: Callable[[str, dict[str, Any]], str] | None = None  # why a tool call must not go out, or "". None: nothing is watched
 
     @abstractmethod

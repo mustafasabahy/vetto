@@ -68,6 +68,8 @@ _PLAIN = {
     "relation": ("vetto.yaml accepts this rule for these tools, and the server breaks it.",
                  "run the line above and read the answers, or take the rule out of vetto.yaml."),
     "expected": ("vetto.yaml says what this call has to return.", "correct the tool, or the example under expect: in vetto.yaml."),
+    "hidden_error": ("The AI model cannot see what was wrong, so it cannot try again better.",
+                     "handle this value, or raise ToolError(\"the reason\") (Python SDK): the model reads that text."),
     "result_shape": ("A client may refuse this content, or show it wrong.", "correct what the tool returns."),
 }
 

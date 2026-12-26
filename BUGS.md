@@ -33,6 +33,11 @@ vetto scan "python fixtures/buggy_servers/buggy_calendar.py" --timeout 3
 | `buggy_profile` | 1. `check_name` counts UTF-16 units, so 10 emoji are "too long" for `maxLength: 10` and 2 emoji pass `minLength: 3` | Boundary (Unicode lengths) |
 | | 2. `preview_bio` counts UTF-8 bytes, so 20 Arabic letters are "too long" for `maxLength: 20` | Boundary (Unicode lengths) |
 | | 3. `preview_status` counts visible characters, so combining accents slip past `maxLength: 10` and fall short of `minLength: 4` | Boundary (Unicode lengths) |
+| `hidden_crash` | 1. `get_share` divides by zero, and the model is only told "Error executing tool get_share" | Protocol (hidden crash) |
+| | 2. `get_summary` hands a date to `json.dumps`, a `TypeError` raised inside Python's own library | Protocol (hidden crash) |
+| | 3. `get_title` calls a method of `None` (`AttributeError`) | Protocol (hidden crash) |
+| | 4. `get_total` uses a variable that was never set (`UnboundLocalError`) | Protocol (hidden crash) |
+| | 5. `get_fruit`, `get_page`, `get_colour`, `get_note` and three more answer the same bare sentence, on purpose or for a reason vetto cannot know: a note, never a fail | Protocol (hidden crash) |
 | `buggy_slots` | 1. `check_duration` rounds 59 minutes down to 45 instead of rejecting it (`multipleOf: 15`) | Boundary (multipleOf) |
 | | 2. `check_price` checks `price % 0.1` in floating point, so the valid price 0.3 is rejected | Boundary (multipleOf, decimal step) |
 | `buggy_contacts` | 1. `check_email` uses a home-made pattern that rejects the valid address `qa.tester+vetto@example.com` | Equivalence (email) |

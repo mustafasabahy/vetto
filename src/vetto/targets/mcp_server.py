@@ -12,6 +12,7 @@ from typing import Any
 from mcp_types import MISSING_REQUIRED_CLIENT_CAPABILITY
 
 from vetto.config import MCPTargetConfig
+from vetto.core.crashlog import bare, crash
 from vetto.core.frames import Watch
 from vetto.core.ledger import answer_of, as_asked, dicts, fields_of, plain, purpose
 from vetto.core.models import (
@@ -65,6 +66,7 @@ class MCPServerTarget(Target):
         self.needs_client: set[str] = set()
         self._limit = min(timeout, 10.0)  # for each answer to the raw client
         self._rehearsed: dict[str, Exchange] = {}
+        self._parallel = False  # calls are running side by side, so a line in the log may belong to any of them
 
     @property
     def watch(self) -> Watch:
@@ -156,10 +158,17 @@ class MCPServerTarget(Target):
         """Returns (record, server_alive_after)."""
         if method == TOOL_CALL:
             self._allow(tool, args)
+        start = self.conn.log_size()
         rec, answer = await self.conn.call(tool, args, timeout, method)
+        self.crashed = None
         if method == TOOL_CALL:
             self._check_output_schema(tool, rec, answer)
-            self._seen.setdefault(tool, Seen()).add(args, rec, answer)
+            (seen := self._seen.setdefault(tool, Seen())).add(args, rec, answer)
+            if bare(rec):
+                seen.silent = args if seen.silent is None else seen.silent
+                if not self._parallel and (found := crash(self.conn.log_since(start), tool)):
+                    self.crashed = found
+                    seen.crashes.setdefault(found, args)
             if rec.protocol_error_code == MISSING_REQUIRED_CLIENT_CAPABILITY:
                 self.needs_client.add(tool)
         alive = True
@@ -268,9 +277,13 @@ class MCPServerTarget(Target):
         async def one(i: int) -> None:
             results[i] = await self.call(calls[i].tool, dict(calls[i].arguments))
 
-        async with anyio.create_task_group() as tg:
-            for i in range(len(calls)):
-                tg.start_soon(one, i)
+        self._parallel = True
+        try:
+            async with anyio.create_task_group() as tg:
+                for i in range(len(calls)):
+                    tg.start_soon(one, i)
+        finally:
+            self._parallel = False
         for call, res in zip(calls, results, strict=True):
             assert res is not None
             obs.steps.append(StepOutcome(call=call, record=res[0], server_alive_after=res[1],

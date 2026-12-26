@@ -11,7 +11,7 @@ import binascii
 import copy
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import jsonschema
@@ -220,6 +220,8 @@ class Seen:
     structured: int = 0  # accepted results with structuredContent
     content: tuple[str, dict[str, Any], str] | None = None  # first problem: (problem, arguments, response text)
     mirror: tuple[str, dict[str, Any], str] | None = None
+    silent: dict[str, Any] | None = None  # the arguments of the first error that says nothing, see crashlog.py
+    crashes: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)  # (type, file:line) in the server's log: arguments
 
     def add(self, args: dict[str, Any], rec: ToolCallRecord, answer: Answer | None) -> None:
         if answer is None:
