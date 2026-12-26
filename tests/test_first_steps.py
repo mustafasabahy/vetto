@@ -449,6 +449,23 @@ def test_demo_needs_nothing_and_leaves_nothing(pc: Computer) -> None:
     assert '"server_alive_after": false' in pc.vetto("call", "vetto:demo", "check_room", '{"nights": 0}').out
 
 
+@pytest.mark.parametrize(("prefix", "told"), [("/home/x/.cache/uv/archive-v0/X2oS5", True), ("/home/x/.cache/uv/environments-v2/ab", True),
+                                              ("/home/x/.local/share/uv/tools/vetto", False), ("/home/x/project/.venv", False)])
+def test_who_ran_uvx_is_told_that_there_is_no_vetto_command(prefix: str, told: bool, monkeypatch: pytest.MonkeyPatch,
+                                                            capsys: pytest.CaptureFixture[str]) -> None:
+    from rich.console import Console
+
+    from vetto import cli
+
+    cfg = cli._resolve_config("vetto:demo", None)
+    cfg.report.formats = ["terminal"]
+    monkeypatch.setattr(cli, "console", Console(force_terminal=True, width=100))
+    monkeypatch.setattr(cli, "_scan", lambda cfg: cli.RunResult(vetto_version="0", target={}, target_kind="mcp_server", seed=1))
+    monkeypatch.setattr(cli.sys, "prefix", prefix)
+    cli._execute(cfg)
+    assert ('uvx installs no "vetto" command' in " ".join(capsys.readouterr().err.split())) == told
+
+
 def test_shutil_which_finds_the_stand_ins(pc: Computer) -> None:
     assert shutil.which("npx", path=pc.env["PATH"]) is None, "these tests must not reach the real npx"
     pc.program("npx")

@@ -14,6 +14,8 @@ uvx --from git+https://github.com/mustafasabahy/vetto vetto scan .mcp.json
 
 > This needs vetto 0.3, which is **not released yet**, so the command above runs it from this repository. The version on PyPI is 0.2.0, and it takes only a command or a URL.
 
+`uvx` runs vetto once and installs no `vetto` command. To type only `vetto`, as in the rest of this page, install it once: `uv tool install git+https://github.com/mustafasabahy/vetto`. (`pip install vetto` gives you 0.2.0.)
+
 In place of `.mcp.json` you can give:
 
 | What you have | What you type |
@@ -28,8 +30,6 @@ In place of `.mcp.json` you can give:
 | nothing yet | `vetto demo` scans a small server that comes with vetto |
 
 A command you typed runs at once. A package, or a command that comes from a file, is shown first, and vetto asks before it runs it. vetto only calls tools that read. More in [docs/first-steps.md](https://github.com/mustafasabahy/vetto/blob/main/docs/first-steps.md).
-
-To keep it: `uv tool install git+https://github.com/mustafasabahy/vetto`, then `vetto scan ...`. (`pip install vetto` gives you 0.2.0.)
 
 This is what you see, from one of the servers in the [bug zoo](https://github.com/mustafasabahy/vetto/blob/main/BUGS.md) that vetto's own tests scan on every commit:
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -278,6 +279,8 @@ def _execute(cfg: Config, details: bool = False) -> int:
     if "json" in paths and console.is_terminal and not details:
         console.print("All the details: vetto show" + ("" if cfg.report.output_dir == "vetto-report" else f" {shlex.quote(paths['json'])}"),
                       markup=False, highlight=False, soft_wrap=True)
+    if console.is_terminal and re.search(r"[/\\](archive|environments)-v\d+[/\\]", sys.prefix):  # uvx: gone after this run
+        _say('uvx installs no "vetto" command. To run one of these lines, type what you typed now up to "vetto" in its place.', "dim")
     if run.surface is not None and run.surface.unsupported:
         err.print(f"[red]Nothing was tested:[/] {escape(run.surface.unsupported)}")
         return EXIT_UNREACHABLE  # a green run would claim something about a server vetto could not talk to
