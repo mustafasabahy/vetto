@@ -38,6 +38,11 @@ vetto scan "python fixtures/buggy_servers/buggy_calendar.py" --timeout 3
 | | 3. `get_title` calls a method of `None` (`AttributeError`) | Protocol (hidden crash) |
 | | 4. `get_total` uses a variable that was never set (`UnboundLocalError`) | Protocol (hidden crash) |
 | | 5. `get_fruit`, `get_page`, `get_colour`, `get_note` and three more answer the same bare sentence, on purpose or for a reason vetto cannot know: a note, never a fail | Protocol (hidden crash) |
+| `odd_formats` | 1. `get_start` returns a `date-time` without a time zone: the official TypeScript client refuses the answer | Protocol (schema conformance) |
+| | 2. `get_shift` returns a `time` without a time zone | Protocol (schema conformance) |
+| | 3. `get_links` returns a relative link as `uri` | Protocol (schema conformance) |
+| | 4. `get_visit` returns a `date-time` without a time zone in a field that may be null | Protocol (schema conformance) |
+| | 5. `get_row` returns a `date-time` with a space in place of the `T`: a note, because that client takes it | Protocol (schema conformance) |
 | `buggy_slots` | 1. `check_duration` rounds 59 minutes down to 45 instead of rejecting it (`multipleOf: 15`) | Boundary (multipleOf) |
 | | 2. `check_price` checks `price % 0.1` in floating point, so the valid price 0.3 is rejected | Boundary (multipleOf, decimal step) |
 | `buggy_contacts` | 1. `check_email` uses a home-made pattern that rejects the valid address `qa.tester+vetto@example.com` | Equivalence (email) |

@@ -34,7 +34,7 @@ Every finding has a severity (how bad it would be) and one of two outcomes.
 
 | Outcome | Meaning | Examples |
 |---|---|---|
-| **fail** | An observed fact, seen again in a fresh server process. | The process died. A call and a health check both got no answer. JSON-RPC `-32603` for a call of a tool that exists. An exact stack trace signature (`Traceback (most recent call last)`, `at f (file.js:1:2)`) in an error. Output that breaks the tool's own `outputSchema`. Non-protocol output on stdout. A MUST of the negotiated MCP version is broken, and the finding quotes it ([spec-rules.md](spec-rules.md)). The run's canary product, `/etc/passwd` content or `uid=` came back from a payload. Entity content or a file outside the folder from a hostile file. The random value that vetto put into the server's environment came back. A tool of a Python server crashed and told the model nothing ([when](#an-error-that-hides-a-crash)). With `--fail-on-change` only: a definition is not as it was in the lock file. |
+| **fail** | An observed fact, seen again in a fresh server process. | The process died. A call and a health check both got no answer. JSON-RPC `-32603` for a call of a tool that exists. An exact stack trace signature (`Traceback (most recent call last)`, `at f (file.js:1:2)`) in an error. Output that breaks the tool's own `outputSchema` ([only a format](#output-that-breaks-only-a-format) counts when the official TypeScript client refuses it). Non-protocol output on stdout. A MUST of the negotiated MCP version is broken, and the finding quotes it ([spec-rules.md](spec-rules.md)). The run's canary product, `/etc/passwd` content or `uid=` came back from a payload. Entity content or a file outside the folder from a hostile file. The random value that vetto put into the server's environment came back. A tool of a Python server crashed and told the model nothing ([when](#an-error-that-hides-a-crash)). With `--fail-on-change` only: a definition is not as it was in the lock file. |
 | **note** | Worth knowing; never fails a run. | Input the tool's own schema forbids was accepted (a fail with `--strict` when the violation is clear: out of range, wrong type, missing field). Valid input was rejected, so the tool was not really covered. A readable error sent as a JSON-RPC error instead of `isError`. An unknown tool answered with `-32603` instead of `-32602`. `/etc/passwd` from a tool that names no folder it is limited to ([why](techniques/security.md)). An error that reads like SQL. A SHOULD of the MCP specification is not followed. An error says nothing but `Error executing tool NAME`. A description hides text or gives the model orders. A definition changed since the lock file. A fail that did not happen again in a fresh process. |
 
 What was not tested at all is in the [coverage table](coverage.md).
@@ -64,5 +64,16 @@ It is a **fail** only when all of this holds:
 - in a new process the ordinary input works first, and then the same call crashes with the same type.
 
 Everything else stays a note: `ValueError`, `KeyError`, `IndexError`, errors of a library, and a log that is missing, cut or silenced. The finding names the type of the exception and the line of the server's code. It never shows the traceback or a value from it.
+
+## Output that breaks only a format
+
+JSON Schema leaves it to each client whether a `format` such as `date-time` counts. The official TypeScript client (SDK 1.32.3) checks formats and refuses the whole answer when one is wrong. The official Python client accepts the same answer. So a server can look fine in one client and be useless in another. The most common case is a Python `datetime.now()` without a time zone: write `datetime.now(timezone.utc)`.
+
+When nothing but a format is wrong, vetto asks what the TypeScript client does:
+
+- **fail**: the client refuses such a value. That was tried for `date-time`, `time`, `date`, `email`, `uri`, `uuid`, `ipv4`, `duration` and `hostname`, and a test compares vetto's rules with the real client.
+- **note**: any other value that breaks its format. `2026-12-26 15:17:31+00:00`, with a space, is one: the rules want a `T`, and the client takes it.
+
+The finding names the field, the value and the client. It quotes no rule, because MCP does not say that a format counts.
 
 The outcome of each oracle is set in `src/vetto/core/evidence.py`. An oracle can turn one branch into a note with `self.fail(..., level=Evidence.NOTE)`. A test fails if an oracle has none. Reports from earlier versions load: proven becomes fail, likely and advice become notes.

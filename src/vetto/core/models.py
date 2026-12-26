@@ -281,6 +281,7 @@ class ToolCallRecord(Model):
     latency_ms: float = 0.0
     timed_out: bool = False
     output_schema_error: str | None = None
+    output_level: Evidence | None = Field(default=None, exclude=True)  # when the output breaks only a format, see schema/formats.py
 
 
 class StepOutcome(Model):

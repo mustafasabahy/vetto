@@ -196,11 +196,9 @@ class MCPServerTarget(Target):
         if rec.structured is None and "structuredContent" not in (answer.raw if answer else {}):
             rec.output_schema_error = "tool declares an outputSchema but returned no structuredContent"
             return
-        from vetto.schema.analysis import is_valid
+        from vetto.schema.formats import output_problem
 
-        ok, why = is_valid(rec.structured, spec.output_schema)
-        if not ok:
-            rec.output_schema_error = why
+        rec.output_schema_error, rec.output_level = output_problem(rec.structured, spec.output_schema)
 
     async def execute(self, case: TestCase) -> Observation:
         obs = Observation()

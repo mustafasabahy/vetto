@@ -3,11 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import os
+import random
+import shutil
+import subprocess
+import sys
 import textwrap
+from pathlib import Path
 
 import pytest
+from mcp import Client, StdioServerParameters
+from mcp.client.stdio import stdio_client
 
-from tests.conftest import SERVERS, run, server_cmd
+from tests.conftest import ROOT, SERVERS, run, server_cmd
 from vetto.config import MCPTargetConfig, config_for_command
 from vetto.core import runner
 from vetto.core.crashlog import crash
@@ -23,6 +32,7 @@ from vetto.core.models import (
     ToolSpec,
 )
 from vetto.core.toolspec import Seen
+from vetto.schema.formats import ACCEPTS, CLIENT, output_problem
 from vetto.targets.mcp_server import MCPServerTarget
 
 SOURCE = (SERVERS / "hidden_crash.py").read_text().splitlines()
@@ -215,3 +225,132 @@ def test_a_hidden_crash_needs_every_proof(worked: bool, server: Replayed, level:
     assert [x.evidence for x in result.results] == [level]
     assert ("app.py:7" in result.results[0].actual) == (level == Evidence.FAIL)
     assert """get_a '{"n": 9}'""" in result.results[0].reproduce
+
+
+# ------------------------------------------------------------------------------------------- only a format
+
+
+SDK_FOLDER = Path(os.environ.get("VETTO_TS_SDK", "")) / "node_modules/@modelcontextprotocol/sdk"
+with_typescript = pytest.mark.skipif(not (os.environ.get("VETTO_TS_SDK") and SDK_FOLDER.is_dir() and shutil.which("node")),
+                                     reason="needs node, and VETTO_TS_SDK: a folder with @modelcontextprotocol/sdk installed")
+REFUSED = {  # tool: (where, the text in its answer, what to do)
+    "get_start": ("'at'", "2026-12-26T12:30:15", "datetime.now(timezone.utc) instead of datetime.now()"),
+    "get_shift": ("'ends'", "17:45:00", "as in 17:45:00Z"),
+    "get_links": ("'links[1]'", "/b", "return a valid uri"),
+    "get_visit": ("'last'", "2026-12-26T12:30:15", "datetime.now(timezone.utc) instead of datetime.now()"),
+}
+FORMATS: dict[str, tuple[list[str], list[str]]] = {  # what the client accepts, and what it refuses
+    "date-time": (["2026-12-26T15:17:31Z", "2026-12-26 15:17:31+00:00", "2026-12-26T15:17:31.123+0200", "2026-12-26t23:59:60z", "2026-12-26T15:17:31+02"],
+                  ["2026-12-26T15:17:31", "2026-12-26", "yesterday", "", "2026-02-30T15:17:31Z", "2026-12-26T24:00:00Z", "2026-12-26T12:59:60Z",
+                   "2026-12-26T15:17:31+24:00", "2026-12-26T15:17Z", "2026-12-26  15:17:31Z"]),
+    "time": (["15:17:31Z", "15:17:31-03:30", "00:59:60+01:00"], ["15:17:31", "15:17", "25:00:00Z", "15:17:31+01:60"]),
+    "date": (["2026-12-26", "2024-02-29", "0000-02-29"], ["2026-02-29", "26/12/2026", "2026-1-1", "2026-13-01", "2026-12-26\n"]),
+    "email": (["ann@example.com", "a.b+c@x.example"], ["a@b", "a b@c.example", "\u00fc@example.com", "a..b@c.example", ""]),
+    "uri": (["https://example.com/a?b=c#d", "urn:x:y", "mailto:a@b.example", "notes://1", "https://example.com/%20"],
+            ["/a", "a/b", "example.com", "https://example.com/a b", "https://example.com/\u00e9", "https://example.com/%zz", ""]),
+    "uuid": (["123e4567-e89b-12d3-a456-426614174000", "urn:uuid:123e4567-e89b-12d3-a456-426614174000"], ["123", "123e4567e89b12d3a456426614174000"]),
+    "ipv4": (["1.2.3.4", "255.255.255.255"], ["1.2.3.256", "1.2.3", "01.2.3.4"]),
+    "duration": (["P1D", "PT36H", "P1W", "P1Y2M3DT4H5M6S"], ["P", "PT", "1 day", "PT1.5S", "P1W1D", "P1D\n"]),
+    "hostname": (["localhost", "a.example.", "a" * 63], ["a_b", "-a", "a" * 64, ".".join(["a" * 60] * 5), "a b"]),
+}
+
+
+def test_formats_the_typescript_client_refuses() -> None:
+    assert set(ACCEPTS) == set(FORMATS)
+    for name, (fine, refused) in FORMATS.items():
+        assert [v for v in fine if not ACCEPTS[name](v)] == [], name
+        assert [v for v in refused if ACCEPTS[name](v)] == [], name
+
+
+@with_typescript
+def test_the_typescript_client_agrees_about_formats() -> None:
+    cases = [(name, v) for name, lists in FORMATS.items() for values in lists for v in values]
+    alphabets = {"date-time": "0123456789-:TZ+. ", "time": "0123456789:Z+-.", "duration": "PYMDTHSW0123..", "email": "ab.@-+ ", "hostname": "ab-._",
+                 "ipv4": "012.5", "uri": "a:/?#%2[]@ \u00e9"}
+    chance = random.Random(7)  # noqa: S311
+    cases += [(name, "".join(chance.choices(letters, k=chance.randint(1, 14)))) for name, letters in alphabets.items() for _ in range(400)]
+    assert json.loads((SDK_FOLDER / "package.json").read_text())["version"] == CLIENT
+    out = subprocess.run(["node", ROOT / "tests/data/typescript_client.mjs", SDK_FOLDER, "formats", json.dumps(cases)], capture_output=True, text=True, check=True)
+    said = dict(zip(cases, json.loads(out.stdout), strict=True))
+    assert [c for c, accepted in said.items() if accepted and not ACCEPTS[c[0]](c[1])] == [], "vetto says refused, and the client accepts it"
+    assert [c for c, accepted in said.items() if not accepted and c[0] != "uri" and ACCEPTS[c[0]](c[1])] == []
+
+
+def test_output_that_breaks_only_a_format() -> None:
+    result = scan("odd_formats")
+    found = {r.case.title.partition(" · ")[0]: r for r in result.findings()}
+    assert {t: r.evidence for t, r in found.items()} == {**dict.fromkeys(REFUSED, Evidence.FAIL), "get_row": Evidence.NOTE}
+    for tool, (where, value, fix) in REFUSED.items():
+        text, sent = found[tool].actual, found[tool].runs[0].observation.steps[0].record.structured
+        assert f"{where} is '{value}'" in text and value in json.dumps(sent), "the value the server sent"
+        assert f"TypeScript client (SDK {CLIENT}) refuses the whole answer, and the Python client accepts it" in text and fix in text
+        assert "MUST" not in text and found[tool].confirmed
+    assert "'at' is '2026-12-26 12:30:15+00:00'" in found["get_row"].actual and "refuses" not in found["get_row"].actual
+
+
+def test_the_python_client_accepts_what_only_breaks_a_format() -> None:
+    async def answers() -> list[bool]:
+        params = StdioServerParameters(command=sys.executable, args=[str(SERVERS / "odd_formats.py")])
+        async with Client(stdio_client(params)) as client:
+            await client.list_tools()  # it checks an answer against the schema it has seen
+            return [(await client.call_tool(tool, {})).structured_content is not None for tool in REFUSED]
+
+    assert asyncio.run(answers()) == [True] * len(REFUSED)
+
+
+@with_typescript
+def test_the_typescript_client_refuses_these_answers() -> None:
+    tools = [*REFUSED, "get_row", "get_good_start", "get_good_shift", "get_no_visit", "get_shade"]
+    out = subprocess.run(["node", ROOT / "tests/data/typescript_client.mjs", SDK_FOLDER, "calls", sys.executable,
+                          json.dumps([str(SERVERS / "odd_formats.py")]), json.dumps(tools)], capture_output=True, text=True, check=True)
+    said = json.loads(out.stdout)
+    assert {t for t, error in said.items() if error} == set(REFUSED)
+    assert all("does not match the tool's output schema" in said[t] for t in REFUSED)
+
+
+DATE = {"type": "string", "format": "date"}
+
+
+@pytest.mark.parametrize(("data", "field", "level", "says"), [
+    ("2026-12-26", DATE, None, None),
+    ("26/12", DATE, Evidence.FAIL, "'x' is '26/12'"),
+    (5, DATE, None, "5 is not of type 'string'"),  # not only the format: the MUST counts
+    ("26/12", {**DATE, "maxLength": 3}, None, "too long"),
+    ("26/12", {"anyOf": [DATE, {"type": "null"}]}, Evidence.FAIL, "'x' is '26/12'"),
+    ("26/12", {"anyOf": [DATE, {"type": "string", "maxLength": 9}]}, None, None),
+    ("2026-12-26", {"oneOf": [DATE, {"type": "string", "format": "date-time"}]}, None, None),  # only one of them, by their formats
+    ("soon", {"anyOf": [DATE, {"type": "string", "format": "date-time"}]}, Evidence.FAIL, "'x' is 'soon', which is no valid date"),
+    (["26/12"], {"type": "array", "items": DATE}, Evidence.FAIL, "'x[0]' is '26/12'"),
+    ("zz::1", {"type": "string", "format": "ipv6"}, Evidence.NOTE, "no valid ipv6"),  # vetto did not port that rule
+    ("x", {"not": {"type": "string", "format": "nothing-known"}}, None, "should not be valid"),
+    ("x" * 200, DATE, Evidence.FAIL, "'" + "x" * 80 + "'"),
+])
+def test_what_counts_as_only_a_format(data: object, field: dict[str, object], level: Evidence | None, says: str | None) -> None:
+    text, got = output_problem({"x": data}, {"type": "object", "properties": {"x": field}})
+    assert got == level and (text is None if says is None else says in str(text)), text
+
+
+def test_a_broken_answer_counts_before_a_wrong_format() -> None:
+    from vetto.core.models import Observation, StepOutcome
+    from vetto.core.oracle import OracleContext, get_oracle
+
+    def step(why: str, level: Evidence | None) -> StepOutcome:
+        rec = ToolCallRecord(tool="get_a", output_schema_error=why, output_level=level)
+        return StepOutcome(call=ToolCall(tool="get_a", arguments={}), record=rec, output_schema_error=why)
+
+    case = TestCase(technique="t", title="t", rationale="", target_kind=TargetKind.MCP_SERVER)
+    obs = Observation(steps=[step("a small one", Evidence.NOTE), step("a real one", None)])
+    res = asyncio.run(get_oracle("schema_conformance").evaluate(case, obs, {}, OracleContext(config=config_for_command("python app.py"))))
+    assert res.level is None and "a real one" in res.reason
+
+
+@pytest.mark.parametrize(("sent", "fine"), [("15:17:31Z", True), ("15:17:31", False)])
+def test_an_expected_schema_knows_time_zones(sent: str, fine: bool) -> None:
+    from vetto.core.models import Observation, StepOutcome
+    from vetto.core.oracle import OracleContext, get_oracle
+
+    call = StepOutcome(call=ToolCall(tool="get_a", arguments={}), record=ToolCallRecord(tool="get_a", result_text=json.dumps({"at": sent})))
+    case = TestCase(technique="t", title="t", rationale="", target_kind=TargetKind.MCP_SERVER)
+    schema = {"type": "object", "properties": {"at": {"type": "string", "format": "time"}}}
+    res = asyncio.run(get_oracle("expected").evaluate(case, Observation(steps=[call]), {"schema": schema}, OracleContext(config=config_for_command("python app.py"))))
+    assert res.passed is fine, res.reason

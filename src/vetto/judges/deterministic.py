@@ -240,11 +240,12 @@ class SchemaConformance(Oracle):
     description = "Structured output matches the tool's declared outputSchema."
 
     async def evaluate(self, case: TestCase, obs: Observation, params: dict[str, Any], ctx: OracleContext) -> OracleResult:
-        for i, st in enumerate(obs.steps):
-            if st.output_schema_error:
-                quote = cite("TOOLS-OUT-001", version_of(ctx))
-                return self.fail(f"Output of '{st.call.tool}' does not match its outputSchema: {st.output_schema_error}"
-                                 + (f". {quote}" if quote else ""), Severity.MEDIUM, step=i)
+        broken = [(st.record.output_level, i, st) for i, st in enumerate(obs.steps) if st.output_schema_error]
+        if broken:
+            level, i, st = min(broken, key=lambda b: b[0] == Evidence.NOTE)
+            quote = "" if level else cite("TOOLS-OUT-001", version_of(ctx))  # the MUST does not say that a format counts
+            return self.fail(f"Output of '{st.call.tool}' does not match its outputSchema: {st.output_schema_error}"
+                             + (f". {quote}" if quote else ""), Severity.LOW if level == Evidence.NOTE else Severity.MEDIUM, level=level, step=i)
         return self.ok("Output conforms to outputSchema (or none declared).")
 
 
