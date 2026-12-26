@@ -42,6 +42,7 @@ from vetto.core.surface import ListFailure, Page
 from vetto.rules import RULES, cite
 from vetto.safety import classify
 from vetto.targets.startup import TargetUnreachable, describe, diagnose
+from vetto.targets.wire import kill
 
 
 class UnsupportedProtocol(TargetUnreachable):
@@ -283,10 +284,23 @@ class MCPConnection:
         http.event_hooks["response"].append(seen)
         return streamable_http_client(self.cfg.url, http_client=http), http
 
-    async def _run_worker(self, queue: asyncio.Queue[_Req | None], ready: asyncio.Future[None]) -> None:
+    async def _guarded(self, queue: asyncio.Queue[_Req | None], ready: asyncio.Future[None]) -> None:
+        """Whoever cancels the worker also ends the server, at once. The SDK stops the server by itself, but not when it is
+        cancelled while it does that: then its reader waits without end for a server that nobody told to stop."""
+        process: list[Any] = []
+        work = asyncio.ensure_future(self._run_worker(queue, ready, process))
+        try:
+            await asyncio.shield(work)
+        except asyncio.CancelledError:
+            work.cancel()
+            for p in process:
+                kill(p)
+            await asyncio.wait({work}, timeout=5)
+            raise
+
+    async def _run_worker(self, queue: asyncio.Queue[_Req | None], ready: asyncio.Future[None], process: list[Any]) -> None:
         resource = None
         box: list[tuple[str, dict[str, Any]]] = []
-        process: list[Any] = []
         self._http = {}
         _PROCESS.set(process)
         _WATCH.set(self.watch)
@@ -423,7 +437,7 @@ class MCPConnection:
     async def _connect_once(self) -> None:
         self._queue = asyncio.Queue()
         self._ready = asyncio.get_running_loop().create_future()
-        self._worker = asyncio.create_task(self._run_worker(self._queue, self._ready))
+        self._worker = asyncio.create_task(self._guarded(self._queue, self._ready))
         try:
             await asyncio.wait_for(asyncio.shield(self._ready), limit := max(self.start_timeout, 30))
         except TimeoutError as e:
@@ -449,8 +463,7 @@ class MCPConnection:
             raise
         except (TimeoutError, Exception):  # noqa: BLE001
             worker.cancel()
-            with contextlib.suppress(BaseException):
-                await asyncio.wait_for(worker, 5)
+            await asyncio.wait({worker}, timeout=6)
 
     async def reconnect(self) -> None:
         await self.close()

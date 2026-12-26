@@ -168,7 +168,7 @@ class _Wire:
         await sdk_stdio._stop_server_process(self.process)
 
 
-def _kill(process: Any) -> None:
+def kill(process: Any) -> None:
     """The last word, without waiting for anything: also what the server started and left behind."""
     if sys.platform == "win32":  # pragma: no cover - the job object of the SDK ends the tree
         sdk_stdio.close_process_job(process)
@@ -177,6 +177,8 @@ def _kill(process: Any) -> None:
         for wait in (0.02, 0):  # a second time for a child that was just being started, which the first one can miss
             os.killpg(process.pid, signal.SIGKILL)  # the server leads a group of its own
             time.sleep(wait)
+    if close := getattr(sdk_stdio, "_close_subprocess_transport", None):
+        close(process)  # a program that left the group can still hold the other end of the pipes
 
 
 async def play(cfg: MCPTargetConfig, version: str, scripts: list[list[Any]], *, greet: bool = True, limit: float = 10.0,
@@ -193,7 +195,7 @@ async def play(cfg: MCPTargetConfig, version: str, scripts: list[list[Any]], *, 
         try:
             process = await asyncio.shield(spawn)
         except asyncio.CancelledError:
-            _kill(await spawn)  # interrupted while it started
+            kill(await spawn)  # interrupted while it started
             raise
         wire, played = _Wire(process, Watch(version, capabilities, cfg._canary)), list[Exchange]()
         try:
@@ -210,7 +212,7 @@ async def play(cfg: MCPTargetConfig, version: str, scripts: list[list[Any]], *, 
             wire.out.greeted = not greet or "result" in (wire.out.hello or {})
             await wire.stop(grace)
         finally:
-            _kill(process)
+            kill(process)
             wire._reader.cancel()
         errlog.seek(0)
         wire.out.stderr = "".join(errlog.readlines()[-15:])

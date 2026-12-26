@@ -18,6 +18,7 @@ from typing import Annotated, Any, Literal, NoReturn
 import typer
 import yaml
 from pydantic import ValidationError
+from pydantic_core import PydanticSerializationError
 from rich.console import Console
 from rich.markup import escape
 from rich.progress import (
@@ -352,7 +353,12 @@ def _execute(cfg: Config, details: bool = False, last_words: str = "") -> int:
 
     _check_lock(cfg)
     run = _scan(cfg)
-    paths = write_reports(run, cfg)
+    try:
+        paths = write_reports(run, cfg)
+    except (KeyboardInterrupt, PydanticSerializationError) as e:  # Ctrl+C inside pydantic becomes an error of its own
+        if not isinstance(e, KeyboardInterrupt) and "KeyboardInterrupt" not in str(e):
+            raise
+        _stop(f"Stopped while the report was written. What is in {cfg.report.output_dir} is not complete.", 130)
     assert cfg.target.mcp
     again = f"vetto scan {cfg.target.mcp.cli()}"
     if "terminal" in cfg.report.formats:
