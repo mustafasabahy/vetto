@@ -200,6 +200,11 @@ def _resolve_config(target: str | None, config: Path | None, *, source: str | No
         if flags.get(key):
             setattr(cfg.safety, key, True)
     cfg.safety.tool_allowlist += flags.get("allow_tool") or []
+    for text in flags.get("example") or []:
+        name, equals, value = text.partition("=")
+        if not (name and equals):
+            _stop(f"--example takes NAME=VALUE, for example path=/data/a.csv, and not {text!r}")
+        cfg.values[name] = value
     for section, key, value in ((cfg.runs, "timeout_seconds", flags.get("timeout")), (cfg.runs, "seed", flags.get("seed")),
                                 (cfg.report, "output_dir", flags.get("output") and str(flags["output"])),
                                 (cfg.report, "fail_on", flags.get("fail_on")), (cfg.report, "strict", flags.get("strict") or None),
@@ -336,6 +341,8 @@ ConfigOpt = Annotated[Path | None, typer.Option("--config", "-c", help="Path to 
 EnvOpt = Annotated[list[str] | None, typer.Option(
     "--env", "-e", help="KEY=VALUE for the server process, or KEY alone to pass on the one in your shell. Repeatable. "
                         "A stdio server gets nothing else from your shell.")]
+ExampleOpt = Annotated[list[str] | None, typer.Option(
+    "--example", help="NAME=VALUE: a real value for every parameter called NAME, such as path=/data/a.csv. Repeatable.")]
 BaselineOpt = Annotated[Path | None, typer.Option(
     "--baseline", help="vetto.lock.json from 'vetto lock': findings listed there do not fail the run")]
 ChangeOpt = Annotated[bool, typer.Option(
@@ -366,6 +373,7 @@ def scan(
     yes: YesOpt = False,
     header: HeaderOpt = None,
     allow_tool: AllowToolOpt = None,
+    example: ExampleOpt = None,
     quick: Annotated[bool, typer.Option("--quick", help="One minute at most: the most telling checks of each tool")] = False,
     full: Annotated[bool, typer.Option("--full", help="Every check, however long it takes (the default in CI)")] = False,
     details: Annotated[bool, typer.Option("--details", help="Print every finding, not only the first screen")] = False,
@@ -375,7 +383,7 @@ def scan(
     cfg = _resolve_config(target, config, source=source, server=server, yes=yes, env=env, header=header, techniques=techniques,
                           allow_side_effects=allow_side_effects, allow_destructive=allow_destructive, allow_tool=allow_tool,
                           timeout=timeout, seed=seed, output=output, formats=formats, fail_on=fail_on, strict=strict,
-                          baseline=baseline, fail_on_change=fail_on_change)
+                          baseline=baseline, fail_on_change=fail_on_change, example=example)
     if quick and full:
         _stop("--quick and --full exclude each other.")
     if quick or full:
@@ -445,13 +453,14 @@ def lock(
     yes: YesOpt = False,
     header: HeaderOpt = None,
     allow_tool: AllowToolOpt = None,
+    example: ExampleOpt = None,
 ) -> None:
     """Scan, then save today's findings and definitions. Later runs with --baseline fail only on new findings."""
     from vetto.analysis.definitions import counted
     from vetto.baseline import write_lock
 
     cfg = _resolve_config(target, config, source=source, server=server, yes=yes, env=env, header=header, allow_tool=allow_tool,
-                          allow_side_effects=allow_side_effects, allow_destructive=allow_destructive)
+                          allow_side_effects=allow_side_effects, allow_destructive=allow_destructive, example=example)
     # a lock records everything found now, whatever the old baseline said and however long it takes
     cfg.report.baseline = cfg.runs.max_seconds = None
     result = _scan(cfg, lock=True)

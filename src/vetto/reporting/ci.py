@@ -166,6 +166,8 @@ def markdown_summary(run: RunResult) -> str:
     from vetto.core.scoring import evidence_counts
 
     lines = [f"## vetto: {run.verdict}", ""]
+    if run.verdict == "NO DATA" and run.verdict_reasons:
+        lines += [f"vetto could not really test this server. {md(run.verdict_reasons[0], 400)}", ""]
     if run.findings():
         ev = evidence_counts(run)
         lines += [f"Findings: **{ev['fail']} fail** · {ev['note']} note", ""]

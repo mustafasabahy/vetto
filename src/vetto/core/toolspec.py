@@ -198,6 +198,19 @@ def _spellings(v: Any) -> set[str]:
     return {str(v), f"{v:,}"}
 
 
+# a short answer that is about nothing but a missing key: servers in front of a web API often pass its error on as a result
+_KEY = r"(unauthori[sz]ed|not authenticated|authentication (required|failed|error)|(invalid|missing|no|expired) ([\w-]+ )?(api[ _-]?key|" \
+       r"(access |auth\w* |bearer )?token|credentials)|(api[ _-]?key|token|credentials) (is |are )?(required|missing|invalid|not (set|provided|configured)))"
+_WANTS_KEY = re.compile(rf"(?is)\W*(\{{.{{0,300}}(\"(status|code|statusCode|status_code)\"\s*:\s*\"?401\b|{_KEY})|"
+                        rf"(error|failed|http|request|you|please|api|{_KEY})\b.{{0,150}}(\b401\b|{_KEY})|{_KEY})")
+
+
+def wants_key(r: ToolCallRecord) -> bool:
+    """The server answered that it has no key or no login, whether it marked that as an error or not."""
+    text = (r.result_text or r.protocol_error or "").split("[server stderr]")[0]
+    return len(text) < 1500 and bool(_WANTS_KEY.match(text))
+
+
 @dataclass
 class Seen:
     """What the answers of one tool looked like over the whole scan, generated and baseline calls together."""
@@ -214,7 +227,7 @@ class Seen:
         self.answers += 1
         if self.content is None and (p := content_problem(answer)):
             self.content = (p, args, rec.result_text[:200])
-        if rec.is_error:
+        if rec.is_error or wants_key(rec):
             return
         self.accepted += 1
         if answer.raw.get("structuredContent") is not None:

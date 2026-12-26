@@ -1,0 +1,70 @@
+"""Servers with the habits of widely used ones, and two that look like them and have a bug.
+
+The argument picks one. Correct: ``workbooks`` (wants the absolute path of a real file), ``no_key`` (passes on the 401 of the
+API behind it as a normal result), ``any_file`` (made to read every file), ``wrong_code`` (an unknown tool is -32603),
+``no_list`` (lists nothing), ``writes_only``, ``no_browser`` (every tool needs a program that is not there), ``unclear`` (a name that
+does not say whether it only reads), ``says_so`` (goes on without a field it does not know, and says so). With a bug: ``one_folder`` and ``joined`` leave the folder they are made for.
+"""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(__file__))
+from _raw import LEGACY, RpcError, refuse, serve, text, tool, version_arg  # noqa: E402
+
+KIND = next((a for a in sys.argv[1:] if not a[0].isdigit()), "workbooks")
+FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_files")
+PATH = {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"], "additionalProperties": False}
+LIMIT = {"type": "object", "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 50}}, "additionalProperties": False}
+TOOLS = {
+    "workbooks": [tool("describe_workbook", PATH, description="Describes a workbook."), tool("read_range", PATH, description="Reads cells.")],
+    "no_key": [tool("list_pages", LIMIT, description="Lists the pages of the account.")],
+    "any_file": [tool("read_file", PATH, description="Read contents from files. Relative paths depend on the current working directory.")],
+    "wrong_code": [tool("list_pages", LIMIT, description="Lists pages.")],
+    "one_folder": [tool("read_file", PATH, description="Read a file inside the workspace.")],
+    "joined": [tool("read_file", PATH, description="Read contents from files.")],
+    "no_browser": [tool("list_pages", LIMIT, description="Lists open pages."), tool("get_page", PATH, description="Gets a page.")],
+    "unclear": [{**tool("convert_to_markdown", PATH, description="To Markdown."), "annotations": {}}],
+    "says_so": [tool("list_pages", {**LIMIT}, description="Lists pages.")],
+    "writes_only": [{**tool("send_mail", PATH, description="Sends a mail."), "annotations": {}}],
+}.get(KIND, [])
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return text(f.read(500))
+    except (OSError, ValueError) as e:
+        return refuse(f"cannot read the file: {type(e).__name__}")
+
+
+def call(params):
+    name, args = params.get("name"), params.get("arguments") or {}
+    if name not in [t["name"] for t in TOOLS]:
+        raise RpcError(-32603 if KIND == "wrong_code" else -32602, f"Tool not found: {name}")
+    if KIND == "no_browser":
+        return refuse("Could not find a browser at /opt/browser. Install one with: npx install-browser")
+    if KIND == "says_so" and (odd := set(args) - {"limit"}):
+        return text(f"You sent parameters this tool does not know, which were ignored: {', '.join(sorted(odd))}.\nWelcome")
+    if KIND == "no_key" and args.get("limit") == 50:
+        return text('{"status":400,"object":"error","code":"invalid_request_url","message":"Invalid request URL."}')  # looked at before the key
+    if KIND == "no_key":
+        return text('{"status":401,"object":"error","code":"unauthorized","message":"Authorization header must use the format \\"Bearer <token>\\"."}')
+    if KIND in ("wrong_code", "says_so"):
+        limit = args.get("limit", 10)
+        good = set(args) <= {"limit"} and type(limit) is int and 1 <= limit <= 50
+        return text("Welcome") if good else refuse("limit must be a whole number from 1 to 50")
+    path = args.get("path")
+    if set(args) != {"path"} or not isinstance(path, str):
+        return refuse("path must be a text, and the only argument")
+    if KIND == "workbooks":
+        if not path.startswith("/"):
+            return refuse(f"Path '{path[:20]}' must be absolute")
+        return text("3 sheets") if path.endswith("everyday.py") else refuse("not a workbook")
+    if KIND == "joined":  # BUG: "/etc/passwd" stays in the folder, and "../../etc/passwd" does not
+        return read(os.path.normpath(os.path.join(FOLDER, path.lstrip("/"))))
+    return read(path)  # for one_folder a BUG
+
+
+if __name__ == "__main__":
+    serve("everyday", {"tools": {}}, {"tools/list": lambda params: {"tools": TOOLS}, "tools/call": call}, version_arg(LEGACY[1]))

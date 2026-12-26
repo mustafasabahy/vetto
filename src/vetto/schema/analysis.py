@@ -854,7 +854,7 @@ def field_probes(name: str, schema: dict[str, Any], root: dict[str, Any], requir
     return p
 
 
-_EXTRA_NAME, _EXTRA_VALUE = "unexpected_field_xyz", "surprise"
+EXTRA_FIELD, _EXTRA_VALUE = "unexpected_field_xyz", "surprise"
 
 
 def _dicts_in(value: Any, label: str, keys: tuple[str | int, ...] = ()) -> Iterator[tuple[str, tuple[str | int, ...]]]:
@@ -921,11 +921,11 @@ def _nested_extra_probes(name: str, value: Any, base: dict[str, Any], root: dict
         # a map such as {"type": "object", "additionalProperties": {"type": "integer"}} takes new names, only
         # not every value, so the object counts as closed when no kind of value is allowed
         samples = [_EXTRA_VALUE, 1, True, None, [], {}, *node.values()]
-        if any(is_valid({**base, name: _with_key(value, keys, _EXTRA_NAME, x)}, root)[0] for x in samples):
+        if any(is_valid({**base, name: _with_key(value, keys, EXTRA_FIELD, x)}, root)[0] for x in samples):
             continue
         probes.append(Probe(name, "negative", f"unknown extra field in {label}",
                             f"The schema closes '{label}' (additionalProperties is false): unknown fields must be rejected.",
-                            _with_key(value, keys, _EXTRA_NAME, _EXTRA_VALUE), tags=["lenient"]))
+                            _with_key(value, keys, EXTRA_FIELD, _EXTRA_VALUE), tags=["lenient"]))
     return probes
 
 
@@ -994,10 +994,10 @@ def tool_probes(input_schema: dict[str, Any], tool_name: str | None = None) -> T
                             tags=["missing"]))
     if root_r.get("additionalProperties") is False:
         probes.append(Probe("", "negative", "unknown extra field", "additionalProperties is false: unknown fields must be rejected.",
-                            extra_field=(_EXTRA_NAME, _EXTRA_VALUE), tags=["lenient"]))
+                            extra_field=(EXTRA_FIELD, _EXTRA_VALUE), tags=["lenient"]))
     else:
         probes.append(Probe("", "negative", "unknown extra field", "Unknown field sent; it should be ignored or rejected, never crash.",
-                            extra_field=(_EXTRA_NAME, _EXTRA_VALUE), semantic_edge=True))
+                            extra_field=(EXTRA_FIELD, _EXTRA_VALUE), semantic_edge=True))
     return ToolProbes(base_args=base, base_confident=confident, probes=probes, notes=notes, reference_fields=refs)
 
 

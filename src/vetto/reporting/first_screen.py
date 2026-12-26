@@ -8,11 +8,22 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import textwrap
 from collections import Counter
 
-from vetto.core.coverage import PLURAL, SKIPPED, TESTED, UNSUPPORTED, cut, not_declared
-from vetto.core.models import TOOL_CALL, CaseResult, Expectation, RunResult
+from vetto.core.coverage import (
+    ONLY_ERRORS,
+    PLURAL,
+    SKIPPED,
+    TESTED,
+    UNSUPPORTED,
+    barely,
+    cut,
+    not_declared,
+)
+from vetto.core.models import NO_TOOL, TOOL_CALL, CaseResult, Expectation, RunResult
+from vetto.core.toolspec import wants_key
 from vetto.reporting.clusters import Cluster, cluster_findings
 from vetto.rules import RULES
 from vetto.start import printable
@@ -88,11 +99,18 @@ def explain(c: Cluster) -> tuple[str, str, str]:
         return f"{c.tool} hangs{when}, and the whole server stops answering", "Every client waits until someone restarts the server.", fix
     if c.oracle == "no_crash":
         return f"{c.tool} kills the server{when}", "Everyone connected to the server loses it, not only this caller.", fix
+    if c.tool == NO_TOOL and c.oracle == "no_unhandled_exception" and c.outcome == "note":
+        return ("a call of a tool that does not exist gets the wrong error code: -32603 instead of -32602",
+                "-32603 says that the server itself broke. The example in the MCP rules has -32602 here.", "answer with the code -32602 (invalid params).")
     if c.oracle == "no_unhandled_exception" and c.outcome == "fail":
         if not is_tool:
             return f.actual, INTERNAL, fix
         return (f"{c.tool} breaks with an internal error{when}", "The AI model cannot see what was wrong, so it cannot try again better.",
                 fix if not allowed else "catch the exception, and answer with isError: true and a short message.")
+    if c.oracle == "security_not_executed" and "reads any file" in f.actual:
+        return (f"{c.tool} reads any file on the computer: it returned /etc/passwd", "Many file tools are meant to. If this one is only for "
+                "one folder, whoever can send it text can read everything else too.",
+                "say in the description which files it may read, or refuse every path outside its folder.")
     if c.oracle == "security_not_executed":
         what, why, fix = _HACKED[str(f.case.meta.get("payload_kind"))]
         return f"{c.tool} {what} (field {f.case.meta.get('field')})", why, fix
@@ -146,13 +164,15 @@ def verdict(run: RunResult) -> str:
     fails = sum(c.outcome == "fail" for c in clusters)
     notes = len(clusters) - fails
     if run.verdict == "NO DATA":
-        text = "vetto could not check anything. " + " ".join(run.verdict_reasons)
+        text = "vetto could not really test this server. " + " ".join(run.verdict_reasons[:1])
     elif fails:
         text = f"vetto found {_some(fails, 'problem')} in this server" + (f", and {_some(notes, 'smaller thing')} to look at" if notes else "") + "."
     elif notes:
         text = f"Nothing broke. vetto noted {_some(notes, 'thing')} you may want to look at."
     else:
         text = "vetto found no problems in what it checked. The table says what that was."
+    if clusters and (nothing := barely(run)):
+        text += f" But no tool was seen at work. {nothing}"
     if left := len(cut(run)):
         text += f" The time limit left out {left} of {len(run.results)} checks: --full runs them all."
     if known := len(run.suppressed_findings()):
@@ -164,11 +184,13 @@ def checked(run: RunResult, again: str, width: int) -> list[str]:
     """The coverage table in a few lines; the full one names every item."""
     out = [f"What was checked{f' (MCP {run.surface.protocol_version})' if run.surface and run.surface.protocol_version else ''}"]
     flags: list[str] = []
+    unclear: list[str] = []
     listed = {r.kind for r in run.coverage}
     for kind in ("tool", "resource", "template", "prompt", "completion", "list"):
         if rows := [r for r in run.coverage if r.kind == kind]:
             why = Counter(re.sub(r"^error handling only: the \w+ ", "", r.reason) for r in rows if r.reason)
-            flags += [r.unlock.split()[0] for r in rows if r.unlock.startswith("--allow-") and r.status == SKIPPED]
+            flags += [r.unlock.split()[0] for r in rows if r.unlock.startswith("--allow-") and "tool " not in r.unlock.split(",")[0] and r.status == SKIPPED]
+            unclear += [r.name for r in rows if r.unlock.startswith("--allow-tool ") and r.status == SKIPPED]
             out.append(f"  {PLURAL[kind]:<19}{sum(r.status == TESTED for r in rows):>3} of {len(rows):<4}"
                        + "; ".join(f"{reason} ({n})" for reason, n in why.most_common(3)))
     if missing := [m for m in not_declared(run.surface) if m.removesuffix("s") not in listed]:
@@ -177,9 +199,37 @@ def checked(run: RunResult, again: str, width: int) -> list[str]:
         out.append(f"  {'tips for AI models':<21}{len(run.usability)}, about names and descriptions: vetto show lists them")
     if later := ", ".join(r.name for r in run.coverage if r.kind == "feature" and r.status == UNSUPPORTED):
         out.append(f"  {'not possible yet':<21}" + textwrap.shorten(later, width - 23, placeholder=" …"))
+    if again and (value := missing_value(run)):
+        out.append(f"{value[0]}: {again} {value[1]}")
+    if unclear and again:
+        some = unclear if len(unclear) <= 3 else unclear[:1]
+        out.append(f"If {', '.join(some) if len(unclear) <= 3 else 'one of them'} only read{'s' if len(some) == 1 else ''}: {again} "
+                   + " ".join(f"--allow-tool {shlex.quote(name)}" for name in some))
     if flags and again:
         out.append(f"To test the tools that write too, on test data only: {again} {' '.join(dict.fromkeys(flags))}")
     return out
+
+
+def missing_value(run: RunResult) -> tuple[str, str] | None:
+    """(what to give vetto, the flag) when tools refused every call and one value is likely to change that."""
+    refused = {r.name for r in run.coverage if r.kind == "tool" and r.reason.startswith(ONLY_ERRORS)}
+    if not refused or not barely(run):
+        return None
+    if any(wants_key(st.record) for r in run.results for x in r.runs for st in x.observation.steps if st.call.tool in refused):
+        return "It wants a key. Pass one on from your shell", "--env NAME_OF_THE_KEY"
+    asked = Counter[str](name for t in run.tools if t.name in refused for name in t.input_schema.get("required") or []
+                         if isinstance(name, str) and re.fullmatch(r"[\w.-]+", name))
+    if not asked:
+        return None
+    name, n = asked.most_common(1)[0]
+    takes = {t.name for t in run.tools if t.name in refused and name in (t.input_schema.get("required") or [])}
+    said: dict[bool, set[str]] = {True: set(), False: set()}
+    for st in (st for r in run.results for x in r.runs for st in x.observation.steps if st.call.tool in refused):
+        if st.call.expect != Expectation.REJECT:
+            said[st.call.tool in takes].add((st.record.result_text or st.record.protocol_error or "").replace(st.call.tool, "")[:60])
+    if said[True] & said[False]:
+        return None  # tools without that parameter fail in the same words: something else is missing, such as a program
+    return f"{_some(n, 'tool')} may work with a real '{name}'", f"--example {name}=<a real one>"
 
 
 def rows(lines: list[str], width: int) -> int:

@@ -22,6 +22,9 @@ examples:                       # real values for inputs that must exist: tools,
   greet: {who: "Ada"}           # a prompt
   "note://{id}": {id: "42"}     # a uriTemplate
 
+values:                         # one real value for every parameter of this name, in tools that only read, where there is no example (--example path=...)
+  path: "/data/report.xlsx"
+
 safety:
   allow_side_effects: false     # call tools that may write (sandbox only)
   allow_destructive: false      # call tools that may delete (sandbox only)
