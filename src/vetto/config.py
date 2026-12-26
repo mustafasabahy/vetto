@@ -10,7 +10,7 @@ from collections.abc import Iterable
 from datetime import date
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import yaml
 from pydantic import (
@@ -40,6 +40,7 @@ class MCPTargetConfig(_M):
     # the words that name this server on a vetto command line, when it did not come from a typed command
     _ref: str | None = PrivateAttr(default=None)
     _secrets: dict[str, str] = PrivateAttr(default_factory=dict)  # value -> name, for values filled in from ${NAME}
+    _written: MCPTargetConfig | None = PrivateAttr(default=None)  # the same settings with ${NAME} left in, to show them
 
     @model_validator(mode="after")
     def _check(self) -> MCPTargetConfig:
@@ -183,18 +184,21 @@ def config_json_schema() -> dict[str, Any]:
 _ENV_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
 
-def interpolate_env(value: Any) -> Any:
-    """Replace ``${VAR}`` and ``${VAR:-default}`` in every string of a loaded YAML tree."""
+def interpolate_env(value: Any, named: bool = False) -> Any:
+    """Replace ``${VAR}`` and ``${VAR:-default}`` in every string of a loaded YAML tree. named: a variable that is set
+    stays as its name, for showing the settings."""
     if isinstance(value, str):
 
         def repl(m: re.Match[str]) -> str:
+            if named and m.group(1) in os.environ:
+                return f"${{{m.group(1)}}}"
             return os.environ.get(m.group(1), m.group(2) if m.group(2) is not None else "")
 
         return _ENV_RE.sub(repl, value)
     if isinstance(value, list):
-        return [interpolate_env(v) for v in value]
+        return [interpolate_env(v, named) for v in value]
     if isinstance(value, dict):
-        return {k: interpolate_env(v) for k, v in value.items()}
+        return {k: interpolate_env(v, named) for k, v in value.items()}
     return value
 
 
@@ -212,7 +216,7 @@ _SECRET_FLAG = re.compile(r"(?i)key|token|secret|pass|auth|cred|cookie|session|d
 _NOT_SECRET_WORD = re.compile(r"[-/.~]|.*\.(py|[cm]?[jt]s|json|ya?ml|toml|sh|exe|pem|crt)$")  # after --key: a flag or a file
 _URL_SECRET = re.compile(r"://[^/\s:@]*:([^@/\s]+)@|[?&]([\w.-]+)=([^&#\s'\"]+)")
 # variables that change which code runs: always shown before vetto runs a command
-_RUNS_CODE = re.compile(r"(?i)(PATH|NODE_OPTIONS|(LD|DYLD|UV|PIP|NPM_CONFIG)_\w+|PYTHON\w+|PERL5\w+|RUBYOPT|BASH_ENV|\w+_OPTIONS|GIT_SSH\w*)$")
+_RUNS_CODE = re.compile(r"(?i)(\w*PATH|DOCKER_HOST|(LD|DYLD|UV|PIP|NPM_CONFIG)_\w+|PYTHON\w+|PERL5\w+|RUBYOPT|BASH_ENV|\w+_OPTIONS|GIT_SSH\w*)$")
 
 
 def _random(value: str) -> bool:
@@ -255,12 +259,12 @@ def secrets_in(mcp: MCPTargetConfig) -> dict[str, str]:
     except ValueError:  # unbalanced quotes
         words = str(mcp.command).split()
     for before, word in zip(["", *words], words, strict=False):
-        flag, eq, value = word.partition("=")
+        flag, eq, value = word.removeprefix("--env=").partition("=")
         if eq and re.fullmatch(r"[A-Z_][A-Z0-9_]*", flag):  # docker run -e KEY=value
             setting(flag, value)
         elif eq and flag.startswith("-") and _SECRET_FLAG.search(flag):
             add(value, flag)
-        elif before.startswith("-") and "=" not in before and _SECRET_FLAG.search(before) and not _NOT_SECRET_WORD.match(word):
+        elif re.match(r"-(?!-no-)[^=]*$", before) and _SECRET_FLAG.search(before) and not _NOT_SECRET_WORD.match(word):
             add(word, before)
         elif _random(word):
             add(word, "SECRET")
@@ -271,6 +275,9 @@ def secrets_in(mcp: MCPTargetConfig) -> dict[str, str]:
                 add(password, "PASSWORD")
             elif key and (_SECRET_FLAG.search(key) or _random(value)):
                 add(value, key)
+    for part in urlsplit(mcp.url or "").path.split("/"):  # an address that is itself the key
+        if _random(part):
+            add(part, "URL_KEY")
     return found
 
 
@@ -385,6 +392,9 @@ def load_config(path: str | Path) -> Config:
     except ValidationError as e:
         raise ConfigError(f"Invalid config {p}, {format_validation_error(e)}") from e
     cfg._source = str(p)
+    if cfg.target.mcp:
+        written = interpolate_env(raw["target"].get("mcp"), named=True)
+        cfg.target.mcp._written = MCPTargetConfig.model_validate({**written, "transport": cfg.target.mcp.transport})
     return cfg
 
 

@@ -55,6 +55,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The terminal report starts with the first screen instead of the Report Card table. The files are unchanged.
 - `add(a, b)` with two numbers, described as adding numbers, counts as a tool that reads.
 - `--allow-side-effects` and `--allow-destructive` print a warning.
+- Plain `vetto scan` in a folder with a `vetto.yaml` shows the command and asks first on a terminal. `vetto scan vetto.yaml`,
+  `-c` and `--yes` do not ask, and without a terminal it runs as before.
 - Case and finding ids from 0.2 are unchanged, so an existing `vetto.lock.json` keeps working. The new checks can add
   findings it does not list. Run `vetto lock` again to accept them.
 - The verdict reasons say how many tools were not tested.

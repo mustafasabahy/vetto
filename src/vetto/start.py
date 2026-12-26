@@ -19,14 +19,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from vetto.config import (
-    _SECRET_KEY_HINT,
-    ConfigError,
-    MCPTargetConfig,
-    Redactor,
-    config_for_command,
-    secrets_in,
-)
+from vetto.config import _SECRET_KEY_HINT, ConfigError, MCPTargetConfig, config_for_command
+from vetto.consent import shown
 
 DEMO = "vetto:demo"
 PACKAGES = {"pypi": ("PyPI", "uvx"), "npm": ("npm", "npx -y")}
@@ -49,19 +43,11 @@ class Server:
     problem: str = ""  # why it cannot be used
     missing: dict[str, str] = field(default_factory=dict)  # values the config leaves open -> what it says about them
     fill: Callable[[dict[str, str]], Server] | None = None  # the same server with those values
+    source: str = ""  # the file its settings are in
 
-    def shown(self) -> str:
-        """Exactly what would run, on one line, with secrets hidden. Only a word that cannot be shell code is hidden in
-        the command, and only for what the command itself says: an env value must not be able to blank a part of it."""
-        if self.mcp is None:
-            return printable(self.problem)
-        found = secrets_in(self.mcp)
-        words = secrets_in(self.mcp.model_copy(update={"env": {}, "headers": {}}))
-        command = Redactor([w for w in words if not re.search(r"[\s;|&$`<>()]", w)]).known(self.mcp.label())
-        env = "".join(f" {k}={'***' if v in found else shlex.quote(v)}" for k, v in self.mcp.env.items())
-        parts = [command, f"   (with{env})" if env else "", f"   (in {self.mcp.cwd})" if self.mcp.cwd else "",
-                 f"   (sends {', '.join(self.mcp.headers)})" if self.mcp.headers else ""]
-        return printable("".join(parts))
+    def shown(self) -> list[str]:
+        """What would run, and what is hidden in it, safe to print."""
+        return [*map(printable, shown(self.mcp._written or self.mcp, self.source) if self.mcp else [self.problem])]
 
 
 def command(argv: list[str], name: str = "", *, asks: bool = True, ref: str | None = None) -> Server:
@@ -87,7 +73,7 @@ def find(target: str | None, source: str | None = None) -> tuple[str, list[Serve
             raise ConfigError(f"No target, and nothing in this folder that vetto knows ({', '.join(IN_FOLDER)}, package.json with "
                               '"bin", pyproject.toml with [project.scripts], server.py). Try: vetto scan "<command, package, '
                               'URL or folder>", or vetto demo to see one.')
-        same = {(s.name, s.shown()): s for s in here}  # one server is often written down for several clients
+        same = {(s.name, s.shown()[0]): s for s in here}  # one server is often written down for several clients
         return "the servers this folder describes", list(same.values())
     if target == DEMO:
         return "", [command([sys.executable, "-m", "vetto.demo_server"], DEMO, asks=False, ref=DEMO)]
@@ -225,37 +211,46 @@ def _entry(path: Path, name: str, raw: dict[str, Any], inputs: dict[str, str], g
     places = {"workspaceFolder": str(folder.resolve()), "userHome": str(Path.home()), "workspaceFolderBasename": folder.resolve().name}
     missing: dict[str, str] = {}
     filled: dict[str, str] = {}  # value -> the name it was filled in for
-
-    def fill(value: Any) -> str:
-        def one(m: re.Match[str]) -> str:
-            kind, var, default = m.groups()
-            if var in places:
-                return places[var]
-            found = given.get(var) if var in given or kind == "input" else os.environ.get(var) or default
-            if found is None:
-                missing[var] = inputs.get(var, "") if kind == "input" else ""
-                return m.group(0)
-            filled[found] = var
-            return found
-        return _FILL.sub(one, value if isinstance(value, str) else json.dumps(value))
-
-    env = {}
-    for k, v in (raw.get("env") or {}).items():
-        env[k] = given[k] if k in given else fill(v)
-        if k not in given and (_PLACEHOLDER.fullmatch(str(v)) or (v == "" and _SECRET_KEY_HINT.search(k))):
-            missing[k] = "the config has no real value for it"
     url, program = raw.get("url") or raw.get("serverUrl"), raw.get("command")
     if raw.get("type") == "sse":
         return Server(name, problem="it uses the old SSE transport, which vetto cannot test")
     if not isinstance(url or program, str):
         return Server(name, problem='it has no "command" and no "url"')
-    if url:
-        mcp = MCPTargetConfig(transport="http", url=fill(url), headers={str(k): fill(v) for k, v in (raw.get("headers") or {}).items()})
-    else:
+
+    def settings(named: bool) -> MCPTargetConfig:
+        """named: with ${NAME} left where a value comes from the user, to show them."""
+        def one(m: re.Match[str]) -> str:
+            kind, var, default = m.groups()
+            if var in places:
+                return places[var]
+            found = given.get(var) if var in given or kind == "input" else os.environ.get(var)
+            if named and found:
+                return f"${{{var}}}"
+            found = default if found in (None, "") and var not in given else found
+            if found is None:
+                missing[var] = inputs.get(var, "") if kind == "input" else ""
+                return m.group(0)
+            filled[found] = var
+            return found
+
+        def fill(value: Any) -> str:
+            return _FILL.sub(one, value if isinstance(value, str) else json.dumps(value))
+
+        if url:
+            return MCPTargetConfig(transport="http", url=fill(url), headers={str(k): fill(v) for k, v in (raw.get("headers") or {}).items()})
+        env = {}
+        for k, v in (raw.get("env") or {}).items():
+            if k not in given and (_PLACEHOLDER.fullmatch(str(v)) or (v == "" and _SECRET_KEY_HINT.search(k))):
+                missing[k] = "the config has no real value for it"
+            if given.get(k) != "":  # --env NAME= leaves it out
+                env[k] = given[k] if k in given else fill(v)
         no_project = folder == Path(".") or path in map(home_config, SOURCES)
         cwd = fill(raw["cwd"]) if raw.get("cwd") else None if no_project else str(folder)
-        mcp = MCPTargetConfig(command=shlex.join([fill(program), *map(fill, raw.get("args") or [])]), cwd=cwd,
-                              env={k: v for k, v in env.items() if v or k not in given})
+        return MCPTargetConfig(command=shlex.join([fill(program), *map(fill, raw.get("args") or [])]), cwd=cwd, env=env)
+
+    mcp = settings(named=False)
+    mcp._written = settings(named=True)
     mcp._ref = shlex.join([_short(path) if path.is_absolute() else str(path), "--server", name])
     mcp._secrets = filled
-    return Server(name, mcp, missing=missing, fill=lambda more: _entry(path, name, raw, inputs, {**given, **more}))
+    return Server(name, mcp, missing=missing, source=str(path),
+                  fill=lambda more: _entry(path, name, raw, inputs, {**given, **more}))

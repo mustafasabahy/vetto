@@ -42,12 +42,34 @@ _KEY_WANTED = re.compile(r"(?i)\b(missing|no|requires?( an?)?|provide( an?)?|set
                          r".{0,30}\b(required|missing|not (set|found|provided|configured))\b")
 _LOGIN = re.compile(r"(?i)\b(not (logged|signed) in|(please|must|need to) (log|sign) ?in|log ?in required|not authenticated|"
                     r"authentication required|unauthori[sz]ed)\b")
-_MODULE = re.compile(r"(?:ModuleNotFoundError|ImportError): (?:No module named |cannot import name )?'?([\w.]+)'?")
+_MODULE = re.compile(r"(?m)(?:^|: )No module named '?([\w.]+)'?")
 _NODE_MODULE = re.compile(r"Cannot find (?:module|package) '([^'\n]+)'")
 _NO_FILE = re.compile(r"can't open file '([^'\n]+)'")
 _NO_PACKAGE = re.compile(r"(?i)\bE404\b|not found in the package registry|no matching version|could not determine executable|"
                          r"executable named .{0,80} is not provided")
 _TRACEBACK = re.compile(r"^[ |+]*Traceback \(most recent call last\):\n((?:[ \t|+].*\n)*)", re.M)
+
+
+# what may stand below the error that ended a server: the rest of its message, stack frames, advice, a farewell
+_BELOW = re.compile(r"(?i)\s|at |- |[)}\]]|require stack|node\.js v|npm (error|err!|notice|warn)|\W*(please|see|set|get|visit|for|run|"
+                    r"export|usage|use|try|add|create|hint|example)\b(?!.*\b(error|failed|refused|denied|timed out)\b)|.*\b(exiting|shutting down|stopping|stopped|goodbye)\b")
+_NOT_THE_END = re.compile(r"\b(INFO|DEBUG|TRACE|NOTICE|WARN(ING)?)\b|(?i:^\W*(info|debug|trace|notice|warn(ing)?)\b|\"level\": ?\"(info|debug|"
+                          r"warn)|fall(ing|s)? ?back|continuing|skipp(ed|ing)|ignor(ed|ing)|disabled)")
+
+
+def last_error(stderr: str) -> str:
+    """The message a program ended with, or nothing when its last words report no failure. An error further up may have
+    been handled long before the end, so vetto draws no conclusion from it."""
+    block: list[str] = []
+    for line in reversed(stderr.splitlines()):
+        line = re.sub(r"^[ |+-]*[|+][ |+-]*", "", line).rstrip()  # the frame around the errors of a task group
+        below = _BELOW.match(line)
+        if line and not below and _NOT_THE_END.search(line):
+            return ""
+        block += [line] if line else []
+        if line and not below:
+            break
+    return "\n".join(reversed(block))
 
 
 def missing_variables(text: str, given: dict[str, str] | None = None) -> list[str]:
@@ -88,7 +110,7 @@ def diagnose(e: BaseException, cfg: MCPTargetConfig, *, stderr: str = "", printe
     """refused: the error the server answered with. waited: how long vetto waited, when it was vetto that gave up."""
     if cfg.transport == "http":
         return _http(e, cfg, status, web_page, waited)
-    argv = cfg.argv()
+    argv, said = cfg.argv(), last_error(stderr)
     program = Path(argv[0]).name.removesuffix(".exe").removesuffix(".cmd")
     if gone := _os_error(e):
         if cfg.cwd and not Path(cfg.cwd).is_dir():
@@ -98,30 +120,30 @@ def diagnose(e: BaseException, cfg: MCPTargetConfig, *, stderr: str = "", printe
                 program, "check the spelling, or give the full path of the program") + ".")
         return StartFailure(f"'{argv[0]}' is not a program this computer can run ({gone.strerror or gone}).",
                             "start it with its interpreter, for example: python server.py, or node server.js.")
-    if m := _NO_FILE.search(stderr):
+    if m := _NO_FILE.search(said):
         return StartFailure(f"Python did not find the file {m.group(1)}.", "check the path of the script.", stderr)
-    if m := _MODULE.search(stderr):
+    if m := _MODULE.search(said):
         exe = os.path.abspath(shutil.which(argv[0]) or argv[0])
         whose = "vetto's own Python" if exe.startswith(os.path.abspath(sys.prefix) + os.sep) else "the Python that started it"
         return StartFailure(f"The server needs the Python package '{m.group(1)}', and {whose} does not have it.",
                             _right_python(argv, program), stderr)
-    if m := _NODE_MODULE.search(stderr):
+    if m := _NODE_MODULE.search(said):
         if os.path.isabs(m.group(1)):
             return StartFailure(f"Node.js did not find the file {m.group(1)}.",
                                 "check the path. If the server has to be built first, run: npm run build", stderr)
         return StartFailure(f"The server needs the Node.js package '{m.group(1)}', which is not installed.",
                             "run this in the server's folder: npm install", stderr)
-    if program in ("npx", "uvx") and _NO_PACKAGE.search(stderr):
+    if program in ("npx", "uvx") and _NO_PACKAGE.search(said):
         where = "npm" if program == "npx" else "PyPI"
         return StartFailure(f"{where} has no package that can be run as '{next(a for a in [*argv[1:], '?'] if not a.startswith('-'))}'.",
                             f"check the name on {'https://www.npmjs.com' if program == 'npx' else 'https://pypi.org'}.", stderr)
-    if missing := missing_variables(stderr, cfg.env):
+    if missing := missing_variables(said, cfg.env):
         return StartFailure(f"The server says that {' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} not set.",
                             "give it a value: " + " ".join(f"--env {n}=<value>" for n in missing), stderr, missing=missing)
-    if _KEY_WANTED.search(stderr):
+    if _KEY_WANTED.search(said):
         return StartFailure("The server says it needs a key or a token, but not which variable holds it.",
                             "look up the variable in the server's README, then add: --env NAME=<value>", stderr)
-    if _LOGIN.search(stderr):
+    if _LOGIN.search(said):
         return StartFailure("The server wants you to log in first.", "log in the way its last lines below say, then run vetto again.",
                             stderr)
     if refused:

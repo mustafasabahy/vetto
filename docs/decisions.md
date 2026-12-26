@@ -26,10 +26,14 @@
 
 **No letter grades.** Earlier versions graded A to F, with a critical finding capping the grade at D. A grade still averages: 49 passing boundary cases make one crash look like a C. The verdict and the count of proven findings say what matters, so the grade, the grade column and the grade badge are gone. The badge says `contract: passing` or how many proven findings there are.
 
-**A command vetto did not get from the user needs a yes.** A package name runs code from a registry, and a config file is a text that anyone may have sent. So both are shown first, with control characters made visible, and only a word that cannot be shell code is masked. A command the user typed runs without a question.
+**A command vetto did not get from the user needs a yes.** A package name runs code from a registry, and a config file is a text that anyone may have sent. So both are shown first, with control characters made visible. A word that may decide which code runs is never masked, even when it looks like a key: a package can be named like one. What is masked is counted, and a value from the user's shell is shown by its name. A command the user typed runs without a question.
 
 **In doubt a value is a secret.** Everything in a server's `env`, headers, arguments and URLs is masked unless it is plainly a path, an address or one short word. A masked region name costs nothing, a leaked key does. The verdict never depends on the masking: it happens when the report is written.
 
 **A time limit never makes a finding.** A check that was cut off is SKIPPED, not a hang. Per-call timeouts stay the same, because a shorter one would call slow servers broken.
+
+**A cause comes from the last error.** An error further up in the output may have been handled. When the last words of a server that did not start report no failure vetto knows, it says so and shows them.
+
+**A number sent as text is said to be harmless.** The Python SDK turns `"7"` into 7 for every server, so the note is true but tells the author nothing about their code. It stays a note in every report, and comes last on the first screen.
 
 **The first screen says what was seen.** A suggested fix is only given for what a finding shows, and a clean result says "no problems in what it checked", because vetto cannot know more than that.

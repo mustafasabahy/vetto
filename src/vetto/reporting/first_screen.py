@@ -91,6 +91,10 @@ def explain(c: Cluster) -> tuple[str, str, str]:
     if c.oracle == "no_stack_trace_leak":
         return (f"{c.tool} sends a stack trace to the caller{when}", "It shows your code and paths, and does not tell the model what to do.",
                 "catch the exception, and answer with a short message.")
+    if c.oracle == "rejects_invalid" and _number_as_text(f):
+        # checked with the Python SDK 1.22 to 2.4: the tool gets the number, and refuses the text with strict=True
+        return (f"{c.tool} accepts text in place of a number{when}", "Usually harmless: the official Python SDK, for one, turns such text "
+                "into the number before your code sees it.", "nothing, or declare the field with strict=True (Python SDK) to refuse text.")
     if c.oracle == "rejects_invalid":
         return (f"{c.tool} accepts input its own schema forbids{when}", "A wrong call looks like a success, so nobody notices the mistake.",
                 "refuse it with an error, or change the schema to allow it.")
@@ -107,16 +111,29 @@ def explain(c: Cluster) -> tuple[str, str, str]:
     return said, *next((v for k, v in _SAID.items() if k in said), _PLAIN.get(c.oracle, ("", "")))
 
 
+def _number_as_text(f: CaseResult) -> bool:
+    return str(f.case.meta.get("probe", "")).startswith("numeric string")
+
+
 def shortest(c: Cluster) -> CaseResult:
-    """The example to show: a fail before a note, then the one with the shortest command."""
-    return min(c.findings, key=lambda f: (f.evidence is None or f.evidence.value != c.outcome, len(f.reproduce) or 9999))
+    """The example to show: a fail before a note, a number sent as text last, then the one with the shortest command."""
+    return min(c.findings, key=lambda f: (f.evidence is None or f.evidence.value != c.outcome, _number_as_text(f), len(f.reproduce) or 9999))
+
+
+def by_kind(clusters: list[Cluster]) -> list[list[Cluster]]:
+    """The same kind of finding in several tools is one thing to read. A number sent as text comes after all the others."""
+    kinds: dict[tuple[str, str, str, bool], list[Cluster]] = {}
+    for c in clusters:
+        kinds.setdefault((c.outcome, c.oracle, c.message, _number_as_text(shortest(c))), []).append(c)
+    return sorted(kinds.values(), key=lambda group: (group[0].outcome != "fail", _number_as_text(shortest(group[0]))))
 
 
 def _some(n: int, thing: str) -> str:
     return f"{n} {thing}{'s' * (n != 1)}"
 
 
-def verdict(run: RunResult, clusters: list[Cluster]) -> str:
+def verdict(run: RunResult) -> str:
+    clusters = cluster_findings(run.findings())
     fails = sum(c.outcome == "fail" for c in clusters)
     notes = len(clusters) - fails
     if run.verdict == "NO DATA":
@@ -134,7 +151,7 @@ def verdict(run: RunResult, clusters: list[Cluster]) -> str:
     return text
 
 
-def checked(run: RunResult, again: str) -> list[str]:
+def checked(run: RunResult, again: str, width: int) -> list[str]:
     """The coverage table in a few lines; the full one names every item."""
     out = [f"What was checked{f' (MCP {run.surface.protocol_version})' if run.surface and run.surface.protocol_version else ''}"]
     flags: list[str] = []
@@ -148,42 +165,49 @@ def checked(run: RunResult, again: str) -> list[str]:
     if missing := [m for m in not_declared(run.surface) if m.removesuffix("s") not in listed]:
         out.append(f"  {'not offered':<21}{', '.join(missing)}")
     if later := ", ".join(r.name for r in run.coverage if r.kind == "feature" and r.status == UNSUPPORTED):
-        out.append(f"  {'not possible yet':<21}" + textwrap.shorten(later, WIDTH - 23, placeholder=" …"))
+        out.append(f"  {'not possible yet':<21}" + textwrap.shorten(later, width - 23, placeholder=" …"))
     if flags and again:
         out.append(f"To test the tools that write too, on test data only: {again} {' '.join(dict.fromkeys(flags))}")
     return out
 
 
-def first_screen(run: RunResult, again: str = "") -> list[tuple[str, str]]:
-    """(line, style) pairs that fill at most LINES rows of a terminal WIDTH wide. Only a command may be wider: broken
-    into lines here, it could not be copied."""
+def rows(lines: list[str], width: int) -> int:
+    return sum(max(1, -(-len(x) // width)) for x in lines)
+
+
+def first_screen(run: RunResult, again: str = "", width: int = WIDTH) -> list[tuple[str, str]]:
+    """(line, style) pairs that fill at most LINES rows of a terminal that is ``width`` wide. Only a command may be
+    wider: broken into lines here, it could not be copied."""
+    width = max(width, 50)
     clusters = cluster_findings(run.findings())
-    fails = [c for c in clusters if c.outcome == "fail"] or clusters
+    first = [c for c in clusters if c.outcome == "fail"] or clusters
+    fails = by_kind(first)
 
     def wrap(text: str, style: str = "", indent: str = "", limit: int = 2) -> list[tuple[str, str]]:
-        return [(x, style) for x in textwrap.wrap(printable(text), WIDTH, subsequent_indent=indent, max_lines=limit,
+        return [(x, style) for x in textwrap.wrap(printable(text), width, subsequent_indent=indent, max_lines=limit,
                                                   placeholder=" …", break_on_hyphens=False)]
 
-    def rows(lines: list[tuple[str, str]]) -> int:
-        return sum(max(1, -(-len(x) // WIDTH)) for x, _ in lines)
-
-    head = wrap(verdict(run, clusters), "bold", limit=3)
-    title, *table = checked(run, again)
+    head = wrap(verdict(run), "bold", limit=3)
+    title, *table = checked(run, again, width)
     tail = [("", ""), (title, "bold")]
     for line in table:
         tail += wrap(line, "", " " * 30) if line.startswith(" ") else [(printable(line), "")]
     for shown in (3, 2, 1, 0):
         middle: list[tuple[str, str]] = []
-        for i, c in enumerate(fails[:shown], 1):
+        for i, (c, *same) in enumerate(fails[:shown], 1):
             what, why, fix = explain(c)
+            if same:
+                more = [x.tool for x in same]
+                what += f". The same in {', '.join(more[:4])}" + (f" and {len(more) - 4} more" if len(more) > 4 else "")
             middle += wrap(f"{i}. {what}", "bold red" if c.outcome == "fail" else "yellow", "   ")
             middle += wrap(f"   Why:  {why}", "", " " * 9) if why else []
             if command := printable(shortest(c).reproduce):  # shown whole or not at all: half of one is of no use
-                middle.append(("   Try:  " + (command if len(command) <= 3 * WIDTH - 9 else "the command is long: vetto show prints it"), "green"))
+                middle.append(("   Try:  " + (command if len(command) <= 3 * width - 9 else "the command is long: vetto show prints it"), "green"))
             middle += wrap(f"   Fix:  {fix}", "", " " * 9) if fix else []
         if middle:
-            more = f" ({shown} of {len(fails)})" if len(fails) > shown else ""
-            middle = [("", ""), (("Fix these first" if fails[0].outcome == "fail" else "Worth a look") + more, "bold"), *middle]
-        if rows([*head, *middle, *tail]) <= LINES:
+            seen = sum(map(len, fails[:shown]))
+            part = f" ({seen} of {len(first)})" if len(first) > seen else ""
+            middle = [("", ""), (("Fix these first" if first[0].outcome == "fail" else "Worth a look") + part, "bold"), *middle]
+        if rows([line for line, _ in (*head, *middle, *tail)], width) <= LINES:
             break
     return [*head, *middle, *tail]

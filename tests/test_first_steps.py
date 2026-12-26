@@ -314,6 +314,41 @@ def test_start_failures(pc: Computer, mode: str, cause: str, fix: str) -> None:
         assert "line 39" in done.out and "line 20" not in done.out and "could not open the database" in done.out
 
 
+_TRACE = 'Traceback (most recent call last):\n  File "/x/server.py", line 3, in <module>\n    main()\n'
+
+
+@pytest.mark.parametrize(("printed", "cause"), [
+    # handled long before the end, or no failure at all
+    ("ImportError: No module named 'orjson_not_here'; falling back to json\nDatabase is locked by another process", "cannot tell why"),
+    ("ImportError: No module named 'orjson_not_here'; falling back to json", "cannot tell why"),
+    ("INFO CACHE_DIR not set\nFATAL: port 5432 refused", "cannot tell why"),
+    ("2026-12-26 03:00:00 INFO CACHE_DIR not set", "cannot tell why"),
+    ("Error: CACHE_DIR is not set\nGet https://x.example: connection refused", "cannot tell why"),
+    (_TRACE + "KeyError: 'CACHE_DIR'\nserver.db is locked", "cannot tell why"),
+    (_TRACE + "KeyError: 'CACHE_DIR'\n\nDuring handling of the above exception, another exception occurred:\n\n" + _TRACE + "RuntimeError: bad",
+     "cannot tell why"),
+    (_TRACE + "ImportError: cannot import name 'FastMCP' from 'mcp.server' (/x/mcp/server/__init__.py)", "cannot tell why"),
+    # the error it ended with
+    (_TRACE + "KeyError: 'WEATHER_API_KEY'", "says that WEATHER_API_KEY is not set"),
+    ("  | ExceptionGroup: 1 sub-exception\n  +-+---- 1 ----\n    | " + _TRACE.replace("\n", "\n    | ") + "KeyError: 'WEATHER_API_KEY'\n    +-----",
+     "says that WEATHER_API_KEY is not set"),
+    ('    throw new Error("WEATHER_API_KEY is required")\n    ^\n\nError: WEATHER_API_KEY is required\n    at Object.<anonymous> (/x.js:3:11)\n'
+     "\nNode.js v22.14.0", "says that WEATHER_API_KEY is not set"),
+    ("Error: no credentials\nPlease set WEATHER_API_KEY first.\nSee https://x.example", "says that WEATHER_API_KEY is not set"),
+    ("ERROR: WEATHER_API_KEY is not set\nINFO shutting down", "says that WEATHER_API_KEY is not set"),
+    ("Error: Cannot find module 'express'\nRequire stack:\n- /x.js\n    at f (x:1) {\n  code: 'MODULE_NOT_FOUND'\n}\n\nNode.js v22", "'express'"),
+    ("/usr/bin/python3: No module named weather", "needs the Python package 'weather'"),
+])
+def test_a_cause_comes_only_from_the_last_error(printed: str, cause: str) -> None:
+    from vetto.config import config_for_command
+    from vetto.targets.startup import diagnose
+
+    failure = diagnose(RuntimeError("closed"), config_for_command("python3 server.py").target.mcp, stderr=printed, code=2)  # type: ignore[arg-type]
+    assert cause in failure.cause, failure.cause
+    assert failure.missing == (["WEATHER_API_KEY"] if "WEATHER" in cause else [])
+    assert printed.splitlines()[-1].strip(" |+-") in failure.stderr
+
+
 @pytest.mark.parametrize("mode", ["silent", "banner"])
 def test_a_server_that_never_answers(mode: str) -> None:
     import asyncio
@@ -463,7 +498,7 @@ def test_who_ran_uvx_is_told_that_there_is_no_vetto_command(prefix: str, told: b
     monkeypatch.setattr(cli, "_scan", lambda cfg: cli.RunResult(vetto_version="0", target={}, target_kind="mcp_server", seed=1))
     monkeypatch.setattr(cli.sys, "prefix", prefix)
     cli._execute(cfg)
-    assert ('uvx installs no "vetto" command' in " ".join(capsys.readouterr().err.split())) == told
+    assert ('uvx installs no "vetto" command' in " ".join(capsys.readouterr().out.split())) == told
 
 
 def test_shutil_which_finds_the_stand_ins(pc: Computer) -> None:

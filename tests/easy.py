@@ -14,6 +14,7 @@ import select
 import shlex
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import termios
@@ -71,10 +72,11 @@ class Computer:
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=200)
         return Done(p.returncode, _ANSI.sub("", p.stdout), time.monotonic() - t)
 
-    def on_terminal(self, *args: str, answers: list[tuple[str, str]], **env: str) -> Done:
-        """On a real pseudo-terminal, 100 columns wide. ``answers``: (text to wait for, what to type then)."""
+    def on_terminal(self, *args: str, answers: list[tuple[str, str]], size: tuple[int, int] = (100, 50), **env: str) -> Done:
+        """On a real pseudo-terminal. ``answers``: (text to wait for, what to type then). ``size``: columns and rows."""
         master, slave = pty.openpty()
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, b"\x32\x00\x64\x00\x00\x00\x00\x00")  # 50 rows, 100 columns
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", size[1], size[0], 0, 0))
+        env = {"COLUMNS": str(size[0]), **env}
 
         def own_terminal() -> None:
             os.setsid()

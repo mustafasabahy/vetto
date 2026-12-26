@@ -76,10 +76,10 @@ def coverage_table(run: RunResult) -> Table:
 def print_report(run: RunResult, console: Console | None = None, max_findings: int = 12, *, details: bool = True,
                  again: str = "") -> None:
     """The first screen, and with details everything else below it. ``again``: the command that ran this scan."""
-    from vetto.reporting.first_screen import first_screen
+    from vetto.reporting.first_screen import WIDTH, first_screen
 
     console = console or Console()
-    for line, style in first_screen(run, again):
+    for line, style in first_screen(run, again, console.width if console.is_terminal else WIDTH):
         console.print(Text(line, style=style), soft_wrap=True)
     if not details:
         return

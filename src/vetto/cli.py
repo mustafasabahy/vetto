@@ -118,6 +118,17 @@ def _no_value(names: list[str]) -> str:
             f"{', '.join(map(secret_name, names))} (Settings > Secrets and variables > Actions), and to the step:\n      env:{lines}")
 
 
+def _confirm(server: Server) -> None:
+    what = "connect to this address" if server.mcp and server.mcp.url else "run this on your computer"
+    if not typer.confirm(f"vetto will {what}. Go on?", default=False, err=True):
+        _nothing()
+
+
+def _nothing() -> NoReturn:
+    _say("OK, nothing was started.")
+    raise typer.Exit(EXIT_CONFIG)
+
+
 def _choose(servers: list[Server], name: str | None, yes: bool, given: dict[str, str], run: bool) -> MCPTargetConfig:
     """The one server to use. Nothing vetto worked out itself, or read from a file, runs without a yes."""
     if name:
@@ -132,18 +143,18 @@ def _choose(servers: list[Server], name: str | None, yes: bool, given: dict[str,
     pick = servers[0]
     if several or (pick.asks and run and not pick.problem):
         for i, s in enumerate(servers, 1):
-            _say(f"  {i if several else ' '}  {printable(s.name)}\n     {s.shown()}")
+            _say("\n     ".join([f"  {i if several else ' '}  {printable(s.name)}", *s.shown()]))
         if several:
             n = typer.prompt("Which one should vetto run? Its number, or Enter for none" if run else "Which one? Its number",
                              default="", show_default=False, err=True)
             if not (n.isdigit() and 1 <= int(n) <= len(servers)):
-                _stop("nothing was started.")
+                _nothing()
             pick = servers[int(n) - 1]
         elif not yes and not can_ask:
             _stop("vetto does not run a command you did not type without asking first, and there is no terminal to ask in. "
                   "Read the command above, then add --yes.")
-        elif not yes and not typer.confirm("vetto will run this on your computer. Go on?", default=False, err=True):
-            _stop("nothing was started.")
+        elif not yes:
+            _confirm(pick)
     if pick.fill and given:
         pick = pick.fill(given)
     if pick.missing and run:
@@ -152,22 +163,27 @@ def _choose(servers: list[Server], name: str | None, yes: bool, given: dict[str,
         assert pick.fill
         pick = pick.fill({**given, **{k: _ask_hidden(k, why) for k, why in pick.missing.items()}})
     if pick.mcp is None:
-        _stop(f"{printable(pick.name)}: {pick.shown()}")
+        _stop(f"{printable(pick.name)}: {pick.shown()[0]}")
     return pick.mcp
 
 
 def _resolve_config(target: str | None, config: Path | None, *, source: str | None = None, server: str | None = None,
                     yes: bool = False, run: bool = True, **flags: Any) -> Config:
     given = parse_env(flags.get("env"))
+    found = False  # a vetto.yaml that nobody named
     try:
         if config is None and target and target.endswith((".yaml", ".yml")) and Path(target).exists():
             config = Path(target)
         elif config is None and not target and not source and Path("vetto.yaml").exists():
-            config = Path("vetto.yaml")
+            config, found = Path("vetto.yaml"), True
         if config is not None:
             cfg = load_config(config)
             if (mcp := cfg.target.mcp) and (mcp.env or mcp.headers or mcp.cwd):
                 mcp._ref = shlex.quote(str(config))
+            if found and run:  # it may have come with a cloned folder
+                _say("\n     ".join(["Found vetto.yaml:", *Server("vetto.yaml", mcp, source="vetto.yaml").shown()]))
+                if sys.stdin.isatty() and not yes:  # without a terminal it runs, as in 0.2: that is what CI jobs rely on
+                    _confirm(Server("vetto.yaml", mcp))
         else:
             note, servers = find(target, source)
             if note:
@@ -256,9 +272,10 @@ def _scan(cfg: Config) -> RunResult:
             _not_started(failure, cfg.target.mcp)
 
 
-def _execute(cfg: Config, details: bool = False) -> int:
+def _execute(cfg: Config, details: bool = False, last_words: str = "") -> int:
     from vetto.core.scoring import exit_code
     from vetto.reporting import write_reports
+    from vetto.reporting.first_screen import first_screen, rows, verdict
     from vetto.reporting.terminal import print_report
 
     if cfg.report.baseline:
@@ -270,17 +287,24 @@ def _execute(cfg: Config, details: bool = False) -> int:
             _stop(str(e))
     run = _scan(cfg)
     paths = write_reports(run, cfg)
+    assert cfg.target.mcp
+    again = f"vetto scan {cfg.target.mcp.cli()}"
     if "terminal" in cfg.report.formats:
-        assert cfg.target.mcp
         # on a terminal the first screen has to stay in view; a log keeps everything
-        print_report(run, console, details=details or not console.is_terminal, again=f"vetto scan {cfg.target.mcp.cli()}")
-    for kind, p in paths.items():
-        console.print(f"[dim]{kind}:[/] {p}")
+        print_report(run, console, details=details or not console.is_terminal, again=again)
+    end = [f"{kind}: {p}" for kind, p in paths.items()]
     if "json" in paths and console.is_terminal and not details:
-        console.print("All the details: vetto show" + ("" if cfg.report.output_dir == "vetto-report" else f" {shlex.quote(paths['json'])}"),
-                      markup=False, highlight=False, soft_wrap=True)
+        end.append("All the details: vetto show" + ("" if cfg.report.output_dir == "vetto-report" else f" {shlex.quote(paths['json'])}"))
     if console.is_terminal and re.search(r"[/\\](archive|environments)-v\d+[/\\]", sys.prefix):  # uvx: gone after this run
-        _say('uvx installs no "vetto" command. To run one of these lines, type what you typed now up to "vetto" in its place.', "dim")
+        end.append('uvx installs no "vetto" command. To run one of these lines, type what you typed now up to "vetto" in its place.')
+    for line in end:
+        console.print(Text(line), soft_wrap=True)
+    if last_words:
+        console.print(Text(last_words, style="bold"), soft_wrap=True)
+    if "terminal" in cfg.report.formats and console.is_terminal:
+        screen = [line for line, _ in first_screen(run, again, console.width)]
+        if details or rows([*screen, *end, last_words], console.width) > console.height - 2:  # the prompt needs a row too
+            console.print(Text(verdict(run), style="bold"), soft_wrap=True)  # the one at the top has scrolled away
     if run.surface is not None and run.surface.unsupported:
         err.print(f"[red]Nothing was tested:[/] {escape(run.surface.unsupported)}")
         return EXIT_UNREACHABLE  # a green run would claim something about a server vetto could not talk to
@@ -357,8 +381,7 @@ def demo() -> None:
     cfg = _resolve_config(DEMO, None)
     cfg.runs.max_seconds, cfg.report.formats = QUICK_SECONDS, ["terminal"]
     _say("This is a small hotel server that comes with vetto. Its mistakes were made on purpose.")
-    _execute(cfg)
-    _say('\nNow yours: vetto scan "<the command that starts it, a package name, a URL, a folder or .mcp.json>"', "bold")
+    _execute(cfg, last_words='Now yours: vetto scan "<the command that starts it, a package name, a URL, a folder or .mcp.json>"')
 
 
 @app.command()

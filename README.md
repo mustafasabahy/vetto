@@ -29,7 +29,7 @@ In place of `.mcp.json` you can give:
 | a server in an app on your computer | `vetto scan --from claude-desktop` (or `cursor`, `windsurf`, `vscode`) |
 | nothing yet | `vetto demo` scans a small server that comes with vetto |
 
-A command you typed runs at once. A package, or a command that comes from a file, is shown first, and vetto asks before it runs it. vetto only calls tools that read. More in [docs/first-steps.md](https://github.com/mustafasabahy/vetto/blob/main/docs/first-steps.md).
+A command you typed runs at once. A package, or a command that comes from a file (also from a `vetto.yaml` that vetto finds in the folder), is shown first, and vetto asks before it runs it. vetto only calls tools that read. More in [docs/first-steps.md](https://github.com/mustafasabahy/vetto/blob/main/docs/first-steps.md).
 
 This is what you see, from one of the servers in the [bug zoo](https://github.com/mustafasabahy/vetto/blob/main/BUGS.md) that vetto's own tests scan on every commit:
 

@@ -25,12 +25,17 @@ Client configs are `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json` and `clau
 | When | The question | Without a terminal |
 |---|---|---|
 | a package, a folder, or one server in a config | it shows the exact command: run it? | needs `--yes` |
+| plain `vetto scan` finds a `vetto.yaml` in the folder | it shows the command: run it? | runs it, and prints the command |
 | more than one server is possible | which one? (choosing is the yes) | needs `--server NAME` |
 | the config leaves a value open, or the server says that a variable is not set | the value, hidden; Enter goes on without it | stops, and names the repository secrets to add |
 | an http server answers 401 or 403 | your token, hidden | stops, and names `--header` |
 | `vetto ci` finds a workflow file | replace it? | needs `--yes` |
 
-A command you typed yourself is never questioned. What you type into a hidden question stays in memory: it is in no file, no report and no repro line.
+A command you typed yourself is never questioned, and neither is a `vetto.yaml` you name (`vetto scan vetto.yaml`, `-c`).
+
+The command is shown in full, because a config can come from anyone. A word that may decide which code runs is never hidden: the package or script, and variables such as `NODE_OPTIONS` or `PATH`. Other secrets show as `***`, with a line that says how many and which file they are in. A value that comes from your shell is shown by its name, such as `${API_TOKEN}`.
+
+What you type into a hidden question stays in memory: it is in no file, no report and no repro line.
 
 ## When the server does not start
 
@@ -43,7 +48,7 @@ The last lines it printed:
   Error: WEATHER_API_KEY is not set
 ```
 
-It knows these causes: command not found, missing file, missing Python or Node.js package, unknown npm or PyPI package, missing variable, missing key, login needed, text on stdout where messages belong, no answer in time, and for an address: login needed (401, 403), nothing at this path (404), a server error, a web page, nothing answers, an unknown host. If it is none of these, vetto says that it cannot tell.
+It knows these causes: command not found, missing file, missing Python or Node.js package, unknown npm or PyPI package, missing variable, missing key, login needed, text on stdout where messages belong, no answer in time, and for an address: login needed (401, 403), nothing at this path (404), a server error, a web page, nothing answers, an unknown host. The cause comes only from the last error the server printed. If that says none of these, vetto says that it cannot tell why.
 
 ## How long it takes
 

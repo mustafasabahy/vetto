@@ -6,11 +6,13 @@ import json
 import re
 import subprocess
 from pathlib import Path
+from typing import Annotated
 
 import pytest
 import yaml
+from pydantic import Field
 
-from tests.conftest import ROOT, SERVERS, run, scan_server, server_config
+from tests.conftest import ROOT, SERVERS, run, scan_server, server_cmd, server_config
 from tests.easy import Computer
 from vetto.config import MCPTargetConfig, SafetyConfig, load_config, secrets_in
 from vetto.core.models import CaseResult, Evidence, Risk, RunResult, TestCase, ToolCall, ToolSpec, Verdict
@@ -186,6 +188,64 @@ def test_a_fix_for_a_resource_or_a_prompt_does_not_speak_of_a_tool() -> None:
     for f, (_, why, fix) in told:
         assert "schema" not in fix and "isError" not in fix, (f.case.title, fix)
         assert "cannot tell what was wrong" not in why, "the server's own message may say it"
+
+
+def test_the_same_kind_of_finding_in_several_tools_is_one_item() -> None:
+    from vetto.reporting.first_screen import first_screen
+
+    result = scan_server("shop")
+    text = " ".join(" ".join(line for line, _ in first_screen(result)).split())
+    assert "Nothing broke. vetto noted 3 things" in text and text.count("Try:") == 1 and " of 3)" not in text, text
+    assert 'accepts text in place of a number when a is "7". The same in find_product, get_price' in text
+    assert "Usually harmless" in text and "looks like a success" not in text
+
+
+def test_a_number_sent_as_text_comes_after_everything_else() -> None:
+    from vetto.reporting.clusters import cluster_findings
+    from vetto.reporting.first_screen import by_kind, explain
+
+    result = scan_server("shop")
+    [text] = by_kind(cluster_findings(result.findings()))
+    result.results += [r for r in scan_server("tutorial_server").findings()]
+    kinds = by_kind(cluster_findings(result.findings()))
+    assert len(kinds) > 1 and [c.tool for c in kinds[-1]] == [c.tool for c in text] and "in place of a number" in explain(kinds[-1][0])[0]
+
+
+def test_the_python_sdk_really_turns_such_text_into_the_number() -> None:
+    """What the first screen says about the SDK, checked with the SDK that is installed."""
+    import asyncio
+
+    from mcp.server.mcpserver import MCPServer
+
+    server = MCPServer("x")
+    got: list[object] = []
+
+    @server.tool()
+    def number(a: int) -> str:
+        got.append(a)
+        return ""
+
+    @server.tool()
+    def strict(a: Annotated[int, Field(strict=True)]) -> str:
+        got.append(a)
+        return ""
+
+    asyncio.run(server.call_tool("number", {"a": "7"}))
+    with pytest.raises(Exception, match="valid integer"):
+        asyncio.run(server.call_tool("strict", {"a": "7"}))
+    assert got == [7] and type(got[0]) is int
+
+
+@pytest.mark.parametrize("size", [(80, 24), (100, 25), (60, 24)])
+def test_the_verdict_is_still_in_view_at_the_prompt(tmp_path: Path, size: tuple[int, int]) -> None:
+    pc = Computer(tmp_path)
+    done = pc.on_terminal("scan", server_cmd("shop"), answers=[], size=size)
+    in_view: list[str] = []
+    for line in done.out.rstrip("\n").split("\n"):
+        line = line.split("\r")[-1]
+        in_view += [line[i:i + size[0]] for i in range(0, max(1, len(line)), size[0])]
+    assert "vetto noted 3 things" in " ".join(in_view[-(size[1] - 1):]), done.out
+    assert max(len(x) for x in done.out.split("\n") if x.startswith(("   Why", "  tools", "Nothing"))) <= size[0]
 
 
 def test_the_unlock_command_is_one_line_to_copy() -> None:
