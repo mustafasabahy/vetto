@@ -28,8 +28,10 @@ TOOLS = [
     types.Tool(name="check_room", description="Is a room free for this many nights?", annotations=READS,
                input_schema=_object(["nights"], nights={"type": "integer", "minimum": 1, "maximum": 30})),
     types.Tool(name="convert_price", description="A price in euro, in another currency.", annotations=READS,
-               input_schema=_object(["amount", "currency"], amount={"type": "number", "minimum": 0}, currency={"type": "string"})),
-    types.Tool(name="list_rooms", description="All room types.", annotations=READS, input_schema=_object([]),
+               input_schema=_object(["amount", "currency"], amount={"type": "number", "minimum": 0},
+                                    currency={"type": "string", "examples": ["USD"]})),
+    types.Tool(name="list_rooms", description="Room types for this many guests.", annotations=READS,
+               input_schema=_object([], guests={"type": "integer", "minimum": 1, "maximum": 4}),
                output_schema=_object(["rooms"], rooms={"type": "array", "items": _object(
                    ["name", "price"], name={"type": "string"}, price={"type": "number"})})),
     types.Tool(name="opening_hours", description="When the front desk is open.", annotations=READS, input_schema=_object([])),
@@ -59,7 +61,10 @@ async def _call(ctx: Any, params: types.CallToolRequestParams) -> types.CallTool
             return _answer("amount must be a number, 0 or more", error=True)
         return _answer({"amount": round(amount * RATES[args["currency"]], 2)})  # mistake 2
     if params.name == "list_rooms":
-        return _answer({"rooms": [{"name": "single", "price": "80"}, {"name": "double", "price": "120"}]})  # mistake 3
+        guests = args.get("guests", 1)
+        if not isinstance(guests, int) or isinstance(guests, bool) or not 1 <= guests <= 4:
+            return _answer("guests must be a whole number from 1 to 4", error=True)
+        return _answer({"rooms": [{"name": "double" if guests < 3 else "family", "price": "120"}]})  # mistake 3
     if params.name == "opening_hours":
         return _answer({"open": "06:00", "close": "23:00"})
     return _answer(f"There is no tool called {params.name}", error=True)

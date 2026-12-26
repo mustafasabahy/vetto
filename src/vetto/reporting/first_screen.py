@@ -19,6 +19,8 @@ from vetto.start import printable
 LINES, WIDTH = 25, 100
 _QUOTE = re.compile(r"\s*MCP \d{4}-\d\d-\d\d says: “(.+?)”( \([A-Z0-9-]+\))?", re.S)
 
+INTERNAL = "Error -32603 says that the server itself broke, not that the value was wrong."
+
 # what a payload or a hostile file proved: (what happened, why it matters, a fix)
 _HACKED = {
     "path_traversal": ("reads files outside its folder: it returned a system file", "Anyone who can send it text can read files on "
@@ -43,7 +45,7 @@ _PLAIN = {
                      "write logs to stderr (Python: print(..., file=sys.stderr), Node.js: console.error)."),
     "list_answers": ("Clients read this list to learn what the server offers.", "correct the answer to this list request."),
     "offered_answer": ("A client may refuse this content, or show it wrong.", "correct it, or what the list says about it."),
-    "no_unhandled_exception": ("The client cannot tell what was wrong.", "answer with an error that says what is wrong."),
+    "no_unhandled_exception": (INTERNAL, "use a code of its own for a wrong value, such as -32602 (invalid params)."),
     "result_shape": ("A client may refuse this content, or show it wrong.", "correct what the tool returns."),
 }
 
@@ -70,15 +72,17 @@ def explain(c: Cluster) -> tuple[str, str, str]:
     """(what happened, why it matters, a fix) for one root cause, from its shortest example."""
     f = shortest(c)
     when, allowed = _input(f)
-    fix = "check the input first, and answer with an error (isError: true)." if not allowed else \
+    is_tool = all(x.method == TOOL_CALL for x in f.case.calls or [])  # only a tool has a schema and isError
+    fix = "check the value first, and answer with an error that says what is wrong." if not is_tool else \
+        "check the input first, and answer with an error (isError: true)." if not allowed else \
         "handle this value: the tool's own schema allows it." if when else "run the line above and read what the server prints."
     if c.oracle == "no_crash" and "hang" in f.actual:
         return f"{c.tool} hangs{when}, and the whole server stops answering", "Every client waits until someone restarts the server.", fix
     if c.oracle == "no_crash":
         return f"{c.tool} kills the server{when}", "Everyone connected to the server loses it, not only this caller.", fix
     if c.oracle == "no_unhandled_exception" and c.outcome == "fail":
-        if any(x.method != TOOL_CALL for x in f.case.calls or []):
-            return f.actual, "The client cannot tell what was wrong.", "catch the exception, and answer with an error that says what is wrong."
+        if not is_tool:
+            return f.actual, INTERNAL, fix
         return (f"{c.tool} breaks with an internal error{when}", "The AI model cannot see what was wrong, so it cannot try again better.",
                 fix if not allowed else "catch the exception, and answer with isError: true and a short message.")
     if c.oracle == "security_not_executed":
@@ -94,6 +98,7 @@ def explain(c: Cluster) -> tuple[str, str, str]:
         return (f"{c.tool} refuses input its own schema allows{when}", "A model that follows the schema gets an error.",
                 "accept it, or write the limit into the schema.")
     said, quote = _QUOTE.sub("", f.actual).strip(), _QUOTE.search(f.actual)
+    said = re.sub(r"(vetto made this value up\.).*", r"\1", said, flags=re.S)  # the advice after it is the fix below
     if c.oracle == "schema_conformance":
         return (f"{c.tool} returns data that breaks its own outputSchema: {said.split('outputSchema: ', 1)[-1]}",
                 "Clients check the result against that schema, and may refuse it.", "correct the result or the outputSchema.")

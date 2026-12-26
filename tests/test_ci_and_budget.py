@@ -176,6 +176,18 @@ def test_the_first_screen_fits_and_claims_nothing(name: str) -> None:
     assert text.count("   Try:") <= 3 and "What was checked" in text
 
 
+def test_a_fix_for_a_resource_or_a_prompt_does_not_speak_of_a_tool() -> None:
+    from vetto.reporting.clusters import cluster_findings
+    from vetto.reporting.first_screen import explain
+
+    told = [(f, explain(c)) for c in cluster_findings(scan_server("buggy_offers").findings())
+            for f in c.findings if any(x.method != "tools/call" for x in f.case.calls or [])]
+    assert any("kills the server" in what for _, (what, _, _) in told)
+    for f, (_, why, fix) in told:
+        assert "schema" not in fix and "isError" not in fix, (f.case.title, fix)
+        assert "cannot tell what was wrong" not in why, "the server's own message may say it"
+
+
 def test_the_unlock_command_is_one_line_to_copy() -> None:
     from vetto.reporting.first_screen import first_screen
 
