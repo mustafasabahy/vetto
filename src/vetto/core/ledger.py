@@ -61,6 +61,7 @@ _DELETED = _set("deleted isdeleted deletedat archived isarchived archivedat tras
 _NOT_GONE = re.compile(r"(?i)rate.?limit|too many requests|busy|try again|timed? ?out|unavailable|unauthori[sz]ed|forbidden|permission|denied|"
                        r"expired|credential|token|connection|session|internal|\b(401|403|429|50[0-4])\b")
 OURS = re.compile(r"vetto[-_]?test[-_]?[0-9a-f]{6}[-_]?\d{2,}")  # a text that vetto wrote
+NO_ID = "without an id it may act on more than one item"
 GONE = {"gone": "deleted and gone", "marked as deleted": "deleted, and the server keeps it marked as deleted"}
 STATES = {**GONE, "there": "still there", "unknown": "not checked"}
 
@@ -246,7 +247,7 @@ class Item:
 
 
 class Ledger:
-    call: Callable[[str, dict[str, Any]], Awaitable[tuple[ToolCallRecord, bool]]]
+    call: Callable[[str, dict[str, Any]], Awaitable[tuple[ToolCallRecord, bool]]] | Any = None
 
     def __init__(self, cfg: Config) -> None:
         self.cfg, self.dry = cfg, False  # dry: for a plan, nothing is sent
@@ -293,7 +294,7 @@ class Ledger:
                 owned = _points_at(arg) is None and (what != DELETE or isinstance(value, bool) or bool(ws & _VERSION))
             if not owned:
                 return f"its argument '{arg}' does not name an item that vetto made in this run"
-        return "" if mine or what == CREATE else f"without an id it may act on every {thing}"
+        return "" if mine or what == CREATE else NO_ID
 
     def cannot(self, sc: Scenario) -> str:
         """Why this scenario cannot be played at all, or ""."""
@@ -306,8 +307,9 @@ class Ledger:
     def why_not(self, tool: ToolSpec) -> str:
         """Why no scenario on a test account calls this tool."""
         what, thing = purpose(tool)
-        return why_never(tool) or (f"vetto tries one tool to {what} a {thing}, and that was another one" if thing in {thing_of(s.item) for s in self.scenarios}
-                                   else f"no tool that vetto may call creates a {thing}, so there is none of vetto's own")
+        kind = f"'{thing.replace('_', ' ')}'"
+        return why_never(tool) or (f"vetto tries one tool to {what} {kind}, and that was another one" if thing in {thing_of(s.item) for s in self.scenarios}
+                                   else f"no tool that vetto may call creates {kind}, so vetto has none of its own")
 
     def text(self, tool: str) -> str:
         self._texts += 1
@@ -370,7 +372,7 @@ class Ledger:
             return {}, {}, "none of its texts can hold a name of vetto's, so nobody could tell its item from yours" + (
                 ". Write vetto-test into one of them under examples:" if said else "")
         if item and not set(args) & set(own):
-            return {}, {}, f"without an id it may act on every {thing}"
+            return {}, {}, NO_ID
         return args, uses, self.refuse(tool.name, args) if what != READ else ""
 
     async def send(self, tool: str, args: dict[str, Any], uses: dict[str, str], steps: list[StepOutcome], made: Item | None = None) -> ToolCallRecord:

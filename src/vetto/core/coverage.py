@@ -16,7 +16,6 @@ from typing import Literal
 
 from vetto.config import Config
 from vetto.core.canary import FEATURE as ENVIRONMENT
-from vetto.core.ledger import why_never
 from vetto.core.models import (
     TOOL_CALL,
     CaseResult,
@@ -30,6 +29,7 @@ from vetto.core.models import (
     Verdict,
 )
 from vetto.core.offered import COMPLETE, PROMPT, READ
+from vetto.core.scenario import draft
 from vetto.core.surface import LISTS, MODERN
 from vetto.core.toolspec import wants_key
 from vetto.safety import is_allowed, slow_by_design
@@ -173,6 +173,7 @@ def _tool_rows(run: RunResult, surface: Surface, cfg: Config, needs_client: dict
     account = cfg.safety.sandbox == "account"
     left = {r.case.tags[0]: r.skip_reason for r in run.results if account and r.skip_reason and ("skipped" in r.case.tags or r.case.meta.get("own"))}
     times = Counter(surface.tool_names)
+    playable = {n for s in [*cfg.scenarios, *draft(run.tools)] for n in (s.create, s.update, s.delete)}
     rows = []
     for name in dict.fromkeys([*surface.tool_names, *specs]):
         notes = [f"listed {times[name]} times under one name, and a call reaches only one of them"] if times[name] > 1 else []
@@ -192,7 +193,7 @@ def _tool_rows(run: RunResult, surface: Surface, cfg: Config, needs_client: dict
             if name in needs_client:
                 notes.append("a valid call was tested only with a client that declines")
         elif not is_allowed(spec, cfg.safety)[0]:
-            reason, unlock, why = (left[name], "", "") if name in left and name not in cfg.safety.tool_denylist else _policy(spec, cfg)
+            reason, unlock, why = (left[name], "", "") if name in left and name not in cfg.safety.tool_denylist else _policy(spec, cfg, name in playable)
             notes += [why] if why else []
             row = _row("tool", name, SKIPPED, reason, unlock=unlock)
         elif name in needs_client:
@@ -244,14 +245,14 @@ def _key(name: str) -> str:
     return json.dumps(name, ensure_ascii=False)  # any name is safe as a quoted YAML key
 
 
-def _policy(tool: ToolSpec, cfg: Config) -> tuple[str, str, str]:
+def _policy(tool: ToolSpec, cfg: Config, playable: bool) -> tuple[str, str, str]:
     """(reason, unlock, detail) for a tool the safety policy keeps vetto from calling."""
     allow = f"safety.tool_allowlist: [{_key(tool.name)}]"
     if tool.name in cfg.safety.tool_denylist:
         return "listed in safety.tool_denylist", "remove it from safety.tool_denylist", ""
     if slow_by_design(tool):
         return "slow by design: it says that it waits on purpose", allow, ""
-    account = "" if why_never(tool) else "--sandbox account (a test account), or "
+    account = "--sandbox account (a test account), or " if playable else ""
     if tool.risk == Risk.DESTRUCTIVE:
         return "may delete data", account + "--allow-destructive (throwaway data only)", tool.risk_reason
     if tool.risk == Risk.UNKNOWN:

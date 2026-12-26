@@ -16,6 +16,7 @@ When no tool, resource or prompt was seen at work, vetto does not call the serve
 
 - **Lists**: `tools/list`, `resources/list`, `resources/templates/list` and `prompts/list`, when the server declares the capability. `tools/list` is always asked for. TESTED means that vetto followed the list to its last page, or reported why it could not.
 - **Tools**: one row each. A tool is TESTED only if a call to it was judged. If it refused every call, the row says so: only its error handling was tested, and a real value changes that: `--example path=/data/a.csv`, or `examples:` in `vetto.yaml`. An answer that only says that a key is missing counts as refused, even when the server does not mark it as an error.
+  On a test account a tool that writes is TESTED only on items that vetto made itself, with valid input, and the row says so.
 - **Resources, resource templates, prompts**: one row each, TESTED when at least one read or get of it was judged. As with tools, the row says so when the server refused every request. One scan tests at most 50 of each kind; the others are SKIPPED.
 - **Completion**: one row, `completion/complete`, only when the server declares the capability.
 - **Roots, elicitation, multi round-trip requests**: TESTED only when a tool really asked for a folder or for the user in this run. vetto then declines, so what the tool does with a real answer is not tested, and the row says so.
@@ -32,8 +33,10 @@ Capabilities a server does not declare have no row. The line under the table nam
 | Reason | What changes it |
 |---|---|
 | vetto cannot tell whether it only reads (no annotation, and a name such as `convert`) | `--allow-tool <name>` if it does |
-| may change data | `--allow-side-effects`, against a sandbox, or `--allow-tool <name>` if it only reads |
-| may delete data | `--allow-destructive`, against a sandbox |
+| may change data | `--sandbox account` with a test account ([how](safe-writes.md)), `--allow-side-effects` with data you can lose, or `--allow-tool <name>` if it only reads |
+| may delete data | `--sandbox account` with a test account, or `--allow-destructive` with data you can lose |
+| on a test account: may act on more than one item, may reach people, or its name does not say what it does | the row says which. For an unclear name: a scenario that names the tool |
+| on a test account: vetto has no item of its own for it | a create tool whose answer has an id, or `examples:` for what the create tool needs |
 | slow by design | `safety.tool_allowlist: ["name"]` |
 | listed in `safety.tool_denylist` | remove it from the list |
 | no answer in time | `--timeout <seconds>` |
@@ -51,6 +54,6 @@ Capabilities a server does not declare have no row. The line under the table nam
 "surface": {"protocol_version": "2026-07-28", "handshake": "server/discover", "capabilities": {"tools": {}}, "...": "..."},
 "coverage": [
   {"kind": "tool", "name": "delete_note", "status": "SKIPPED", "reason": "may delete data",
-   "unlock": "--allow-destructive (sandbox only)", "detail": "annotation destructiveHint=true"}
+   "unlock": "--sandbox account (a test account), or --allow-destructive (throwaway data only)", "detail": "annotation destructiveHint=true"}
 ]
 ```

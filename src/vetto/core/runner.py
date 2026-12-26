@@ -278,7 +278,7 @@ class Runner:
             launch_notes += [why] if why else []
         target = build_target(cfg)
         target.offer_client(cfg.runs.offer_client_features)
-        target.refuse, self.book.call = self.book.refuse, target.call
+        target.refuse, self.book.call = self.book.refuse, getattr(target, "call", self.book.call)
         return target, RunResult(vetto_version=__version__, target=self.redactor.tree(target.describe()),
                                  target_kind=cfg.target.kind, seed=cfg.runs.seed, notes=launch_notes)
 
@@ -384,20 +384,28 @@ class Runner:
             cases = [*list_cases(surface), *cases]
         return cases + expect_cases(cfg)
 
-    async def plan(self) -> Plan:
-        """What run() would call, without calling it."""
+    async def _lists(self, compare: bool = False) -> RunResult:
+        """Start the server and read its lists. No tool is called."""
         from vetto.targets.mcp_conn import UnsupportedProtocol
 
-        cfg, book = self.cfg, self.book
         target, run = self._prepared()
         try:
             self.progress("connecting", 0, 0)
             await target.start()
             run.tools, run.surface = await target.tools(), await target.surface()
+            if compare and run.surface is not None:
+                await self._definitions(target, run.surface, run)
         except UnsupportedProtocol as e:
-            raise ConfigError(str(e)) from e
+            run.surface = Surface(supported_versions=e.versions, unsupported=str(e))
         finally:
             await target.stop()
+        return run
+
+    async def plan(self) -> Plan:
+        """What run() would call, without calling it."""
+        cfg, book, run = self.cfg, self.book, await self._lists()
+        if run.surface and run.surface.unsupported:
+            raise ConfigError(run.surface.unsupported)
         plan = Plan(run.tools)
         stand_in: Any = Rehearsal(plan, cfg, book)
         book.call, book.dry = stand_in.call, True
@@ -578,19 +586,8 @@ class Runner:
     async def diff(self) -> RunResult:
         """Only what the server says about itself, compared with the lock file. No tool is called."""
         from vetto.baseline import apply
-        from vetto.targets.mcp_conn import UnsupportedProtocol
 
-        target, run = self._prepared()
-        try:
-            self.progress("connecting", 0, 0)
-            await target.start()
-            run.tools, run.surface = await target.tools(), await target.surface()
-            if run.surface is not None:
-                await self._definitions(target, run.surface, run)
-        except UnsupportedProtocol as e:
-            run.surface = Surface(supported_versions=e.versions, unsupported=str(e))
-        finally:
-            await target.stop()
+        run = await self._lists(compare=True)
         ids = {r.fingerprint for r in run.results}  # the others are for findings of a scan
         apply(run, [w for w in self.cfg.waivers if w.id in ids], None)
         score_run(run)

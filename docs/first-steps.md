@@ -60,7 +60,7 @@ With a limit, every tool gets its most telling checks before any tool gets all o
 
 ## Tools that write
 
-By default vetto calls only tools that read. It goes by the annotations first, then by the name. When it takes a harmless tool for a write, `--allow-tool NAME` adds that one. `add(a, b)` with two numbers, described as adding numbers, counts as reading. `--sandbox auto`, which will start the server in a container so that writes can be tested safely, does not work yet and says so.
+By default vetto calls only tools that read. It goes by the annotations first, then by the name. When it takes a harmless tool for a write, `--allow-tool NAME` adds that one. `add(a, b)` with two numbers, described as adding numbers, counts as reading. To test the others as well, use a test account: `vetto plan "python server.py" --sandbox account` shows every tool that would be called, and `vetto scan` with the same flag does it. vetto then changes and deletes only what it made itself, and tells you what is left ([safe-writes.md](safe-writes.md)). `--sandbox auto`, which will start the server in a container, does not work yet and says so.
 
 ## When every call is refused
 

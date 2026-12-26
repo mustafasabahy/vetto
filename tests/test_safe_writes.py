@@ -300,6 +300,20 @@ def test_what_a_name_says() -> None:
     assert _tool("handle_note").risk == Risk.UNKNOWN
 
 
+@pytest.mark.parametrize(("sent", "got", "expected"), [
+    ("vetto-test-aa", "  Vetto-Test-AA ", True), ("vetto-test-aa", "<p>vetto-test-aa</p>", True), ("vetto-test-aa", "vetto_test_aa", True),
+    ("vetto-test-aa", "vetto-te", False), ("vetto-test-aa", "", False), ("vetto-test-aa", None, False), ("low", "low", True), ("low", "lower", False),
+    ("A@Example.com", "a@example.com", True), (1, 1.0, True), (1, "1", True), (10, "$10.00", True), (1000, "1,000 pieces", True), (1, 2, False),
+    (0, None, True), (3, None, False), (False, None, True), (False, 0, True), (True, "true", True), (True, False, False), (True, None, False), 
+    (True, "yes", True), (True, "false", False), (False, "open", True), (False, "true", False),
+    (["vetto"], ["other", "Vetto"], True), (["vetto", "two"], "vetto, two", True), (["vetto"], [], False), ({"a": 1}, {"b": 2, "A": 1.0}, True),
+    ({"a": 1}, {"a": 2}, False), ("high", {"id": 3, "name": "High"}, True), ("2026-01-02", 1767312000, True), ("2026-01-02T10:00:00+02:00", "2026-01-02T08:00:00Z", True)])
+def test_what_an_ordinary_server_may_do_with_a_value(sent: Any, got: Any, expected: bool) -> None:
+    from vetto.core.scenario import same
+
+    assert same(sent, got) is expected
+
+
 # ------------------------------------------------------------------ a test account
 
 
@@ -336,6 +350,26 @@ def test_ordinary_servers_get_no_fail_and_bugs_do(tmp_path: Path, monkeypatch: p
     row = next(c for c in results["plain"].coverage if c.name == "delete_note")
     assert row.status == "TESTED" and "on items that vetto made itself" in row.detail
     assert "marked as deleted" in "\n".join(results["soft"].notes)
+
+
+def test_every_draft_holds_on_ordinary_sdk_servers() -> None:
+    """Somebody who accepts every draft for a correct server gets no fail. The pull request has the same for SDK 1.x and TypeScript."""
+    from vetto.core.scenario import draft
+
+    def config(kind: str) -> Config:
+        cfg = config_for_command(server_cmd(f"ordinary {kind}"))
+        cfg.safety, cfg.techniques, cfg.report.output_dir = SafetyConfig(sandbox="account"), ["boundary"], str(OUT)
+        return cfg
+
+    kinds = {"notes_int": 4, "items_text": 4, "tasks_silent": 1, "docs_soft": 4, "contacts_tidy": 5, "tags_picky": 3}
+    configs = [config(k) for k in kinds]
+    for cfg, tools in zip(configs, [r.tools for r in run_all([config(k) for k in kinds])], strict=True):
+        cfg.scenarios = draft(tools)
+    for (kind, holding), result in zip(kinds.items(), run_all(configs), strict=True):
+        assert fails(result) == [], kind
+        said = [r for r in result.results if r.case.title.partition(" · ")[2] in PAGES]
+        assert [r.verdict for r in said].count(Verdict.PASS) == holding, (kind, [(r.case.title, r.verdict, r.skip_reason) for r in said])
+        assert ("still there" in "\n".join(result.notes)) == (kind == "tasks_silent"), kind
 
 
 def test_the_steps_of_a_finding_play_again(tmp_path: Path) -> None:
@@ -469,7 +503,7 @@ CONFIG = """target:
     ("scenarios:\n  - item: note\n    create: y\n    holds: [is gone]\n", "line 4, scenarios[0]: 'is gone' needs a tool under delete:"),
     ("scenarios:\n  - item: note\n    create: y\n    holds: [is nice]\n", "scenarios[0].holds[0]: Input should be 'comes back'"),
     ("expect:\n  - tool: x\n", "expect[0]: say what to expect: exact, contains, regex or schema"),
-    ("expect:\n  - tool: x\n    regex: '('\n", "line 5, expect[0].regex: '(' is not a regular expression"),
+    ("expect:\n  - tool: x\n    regex: '('\n", "line 4, expect[0]: '(' is not a regular expression"),
     ("expect:\n  - tool: x\n    contain: y\n    exact: 1\n", "line 5, expect[0].contain: unknown field (check the spelling)"),
 ])
 def test_a_wrong_key_is_one_clear_sentence(tmp_path: Path, text: str, says: str) -> None:
@@ -482,7 +516,7 @@ def test_a_wrong_key_is_one_clear_sentence(tmp_path: Path, text: str, says: str)
 
 def test_the_words_of_the_ledger_do_not_reach_the_old_case_ids() -> None:
     """New checks have ids of their own, and the server list of the fixtures knows this one."""
-    assert (SERVERS / "notes.py").exists() and "notes.py" in (ROOT / "BUGS.md").read_text()
+    assert (SERVERS / "notes.py").exists() and "`notes forgets`" in (ROOT / "BUGS.md").read_text()
 
 
 # ------------------------------------------------------------------ as a user types it
@@ -498,8 +532,8 @@ def test_from_a_scan_to_a_plan_to_a_test_account(pc: Computer) -> None:
     quick = ("--techniques", "boundary")
     first = pc.vetto("scan", server, *quick)
     line = next(x for x in first.out.splitlines() if "may write" in x)
-    assert "19 tools were not tested, because they may write. On a test account vetto can try 7 of them: vetto scan" in line and line.endswith("--sandbox account"), first.out
-    argv = shlex.split(line.partition("7 of them: vetto ")[2])
+    assert "19 tools were not tested, because they may write. On a test account vetto can try 3 of them: vetto scan" in line and line.endswith("--sandbox account"), first.out
+    argv = shlex.split(line.partition("of them: vetto ")[2])
     plan = pc.vetto("plan", *argv[1:], *quick)
     assert plan.code == 0 and "It called no tool" in plan.out and re.search(r"create_note +\d+ calls? +only items that vetto makes itself", plan.out), plan.out
     every = pc.vetto(*shlex.split(plan.out.splitlines()[-1].partition("Every argument: vetto ")[2]))

@@ -162,6 +162,8 @@ class Waiver(_M):
 
 
 Relation = Literal["comes back", "update is kept", "is listed", "every page once", "is gone"]
+NEEDS: dict[str, tuple[str, ...]] = {"comes back": ("get",), "update is kept": ("get", "update"), "is listed": ("list",), "every page once": ("list",),
+                                     "is gone": ("delete",)}
 
 
 class Scenario(_M):
@@ -177,10 +179,8 @@ class Scenario(_M):
 
     @model_validator(mode="after")
     def _has_its_tools(self) -> Scenario:
-        needs = {"comes back": ("get",), "update is kept": ("get", "update"), "is listed": ("list",), "every page once": ("list",),
-                 "is gone": ("delete",)}
         for relation in self.holds:
-            if missing := [k for k in needs[relation] if getattr(self, k) is None]:
+            if missing := [k for k in NEEDS[relation] if getattr(self, k) is None]:
                 raise ValueError(f"'{relation}' needs a tool under {' and '.join(missing)}:")
         if "is gone" in self.holds and not (self.get or self.list):
             raise ValueError("'is gone' needs a tool under get: or list:, to look")
@@ -198,20 +198,15 @@ class Expected(_M):
     regex: Any = None
     json_schema: dict[str, Any] | None = Field(default=None, alias="schema")
 
-    @field_validator("regex")
-    @classmethod
-    def _regex(cls, v: Any) -> Any:
-        for pattern in v.values() if isinstance(v, dict) else [v] if v is not None else []:
-            try:
-                re.compile(pattern)
-            except (re.error, TypeError) as e:
-                raise ValueError(f"{pattern!r} is not a regular expression: {e}") from None
-        return v
-
     @model_validator(mode="after")
     def _says_something(self) -> Expected:
         if self.exact is self.contains is self.regex is self.json_schema is None:
             raise ValueError("say what to expect: exact, contains, regex or schema")
+        for pattern in self.regex.values() if isinstance(self.regex, dict) else [self.regex or ""]:
+            try:
+                re.compile(pattern)
+            except (re.error, TypeError) as e:
+                raise ValueError(f"{pattern!r} is not a regular expression: {e}") from None
         return self
 
 

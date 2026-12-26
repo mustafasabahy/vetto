@@ -26,12 +26,17 @@ values:                         # one real value for every parameter of this nam
   path: "/data/report.xlsx"
 
 safety:
-  allow_side_effects: false     # call tools that may write (sandbox only)
-  allow_destructive: false      # call tools that may delete (sandbox only)
+  sandbox: null                 # account: tools that write, only on items vetto made itself. ci-ephemeral: every tool, only in a CI job
+  reset: null                   # with a sandbox: a command that brings the test data back, after each scenario
+  allow_side_effects: false     # call every tool that may write (only with data you can lose)
+  allow_destructive: false      # call every tool that may delete (only with data you can lose)
   allow_security_payloads: true
   env_canary: true              # give the server a random value and see whether it comes back
   tool_allowlist: []            # always allowed
   tool_denylist: []             # never called; also takes a uri, a uriTemplate or a prompt name
+
+scenarios: []                   # what has to hold between create, get, update, delete and list: see safe-writes.md
+expect: []                      # calls with a known answer: exact, contains, regex, schema
 
 runs:
   seed: 42                      # same seed, same test cases
@@ -52,6 +57,8 @@ report:
   strict: false                 # clearly invalid input that was accepted is a fail, not a note
   fail_on_change: false         # a definition that is not as it was in the baseline is a fail, not a note
 ```
+
+How to test tools that write, `scenarios:` and `expect:` have a page: [safe-writes.md](safe-writes.md).
 
 ## Baselines and waivers
 
@@ -80,7 +87,8 @@ and uses a matching one as the base input of each read-only tool that takes an i
 
 - A value is used only when its key matches the parameter (`note_id` to `note_id`), or it is a plain `id`
   from a list of the same thing (`notes: [{id: ...}]` to `note_id` of `get_note`).
-- Harvested ids are never sent to a tool that writes or deletes, whatever the safety settings.
+- Harvested ids are never sent to a tool that writes or deletes, whatever the safety settings. On a test account such a tool
+  gets only the ids of items that vetto made itself ([safe-writes.md](safe-writes.md)).
 - Your own `examples` always win: a tool that has one is left alone.
 - Reports show `<harvested:id>` instead of each collected id of 6 characters or more, because they are
   real data and reports are often uploaded as CI artifacts.
@@ -113,12 +121,12 @@ A stdio server also gets two variables from vetto, `VETTO_CANARY` and `VETTO_CAN
 When `vetto.yaml` cannot be used, vetto exits with code 3 and says why:
 
 - Broken YAML: the line and column where parsing stopped.
-- Wrong settings: one line per problem, with the path of the field.
+- Wrong settings: one line per problem, with its line in the file and the path of the field.
 
 ```text
 Config error: Invalid config vetto.yaml, 2 problems:
-  target: Value error, target.mcp is required when kind is mcp_server
-  runs.repeets: unknown field (check the spelling)
+  line 1, target: target.mcp is required when kind is mcp_server
+  line 4, runs.repeets: unknown field (check the spelling)
 ```
 
 Values are not echoed back, because after `${VAR}` replacement they can hold secrets.

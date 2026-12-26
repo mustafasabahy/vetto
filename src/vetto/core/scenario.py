@@ -8,9 +8,10 @@ with new items before it is a fail.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
-from vetto.config import Scenario
+from vetto.config import NEEDS, Scenario
 from vetto.core import ledger as led
 from vetto.core.ledger import (
     CREATE,
@@ -59,8 +60,7 @@ def draft(tools: list[ToolSpec]) -> list[Scenario]:
     for thing, by in found.items():
         uses = {k: by[k][0].name for k in ("get", UPDATE, DELETE, "list") if k in by}
         paged = {plain(f) for t in by.get("list", [])[:1] for f in led.fields_of(t)[0]} & {n for names in led.PAGING[1:] for n in names}
-        needs = {"comes back": {"get"}, "update is kept": {"get", UPDATE}, "is listed": {"list"}, "every page once": {"list"}, "is gone": {DELETE}}
-        holds = [r for r, need in needs.items() if need <= set(uses) and (r != "every page once" or paged) and (r != "is gone" or {"get", "list"} & set(uses))]
+        holds = [r for r, need in NEEDS.items() if set(need) <= set(uses) and (r != "every page once" or paged) and (r != "is gone" or {"get", "list"} & set(uses))]
         out += [Scenario.model_validate({"item": thing.replace("_", " "), CREATE: t.name, **uses, "holds": holds}) for t in by.get(CREATE, [])]
     return out
 
@@ -77,21 +77,25 @@ def as_yaml(scenarios: list[Scenario]) -> str:
 
 
 def same(sent: Any, got: Any) -> bool:
-    """Is it the same value, as an ordinary server may write it: trimmed, another case, 1 or 1.0 or "1", text around it, more
-    fields, another order, a date with a time."""
+    """Is it the same value, as an ordinary server may write it: trimmed, another case, 1 or 1.0 or "$1.00", text around it, more
+    fields, another order. A date counts as the same: servers write one moment in many ways."""
     if isinstance(got, dict) and not isinstance(sent, dict):
         return any(same(sent, v) for v in got.values())
     if isinstance(sent, dict):
         have = {plain(k): v for k, v in got.items()} if isinstance(got, dict) else {}
         return bool(have) and all(plain(k) not in have or same(v, have[plain(k)]) for k, v in sent.items())
     if isinstance(sent, list):
-        return isinstance(got, list) and all(any(same(v, g) for g in got) for v in sent)
-    if isinstance(sent, bool) or sent is None or got is None:
-        return sent == got or plain(sent) == plain(got)
-    try:
-        return float(sent) == float(got)
-    except (TypeError, ValueError):
-        return plain(sent) in plain(got) if len(plain(sent)) > 3 else plain(sent) == plain(got)
+        return all(any(same(v, g) for g in (got if isinstance(got, list) else re.split("[,;\n]", str(got)))) for v in sent)
+    if got is None:
+        return not sent
+    if isinstance(sent, bool):  # a server may have its own word for it, so only a plain no to a yes counts, or a yes to a no
+        return plain(got) not in (("false", "no", "0", "off", "") if sent else ("true", "yes", "1", "on"))
+    if isinstance(sent, (int, float)):
+        return any(float(n) == sent for n in re.findall(r"-?\d+(?:\.\d+)?(?:e[+-]?\d+)?", str(got).replace(",", "")))
+    return bool(re.match(r"\d{4}-\d\d-\d\d|\d\d:\d\d", sent)) or (plain(sent) in plain(got) if len(plain(sent)) > 3 else plain(sent) == plain(got))
+
+
+_HIDDEN = {"password", "secret", "token", "pin"}  # an ordinary server shows stars instead
 
 
 def _show(value: Any) -> str:
@@ -103,7 +107,7 @@ def differs(want: dict[str, Any], rec: ToolCallRecord, before: dict[str, Any]) -
     """(the fields that are not as they should be, whether the answer shows any of them). ``before``: what was shown last time,
     so a field that is missing now is a difference too."""
     have = body(want, answer_of(rec))
-    seen = {k: v for k, v in want.items() if plain(k) in {**have, **before}}
+    seen = {k: v for k, v in want.items() if plain(k) in {**have, **before} and not _HIDDEN & set(words(k))}
     return [f"'{k}' should be {_show(v)} and is {_show(have.get(plain(k)))}" for k, v in seen.items() if not same(v, have.get(plain(k)))], bool(have and seen)
 
 

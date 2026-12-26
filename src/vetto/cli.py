@@ -296,6 +296,8 @@ def _scan(cfg: Config, what: Literal["run", "diff", "plan"] = "run", lock: bool 
             runner.locks = lock
             try:
                 return asyncio.run(getattr(runner, what)())
+            except ConfigError as e:
+                _stop(str(e))
             except TargetUnreachable as e:
                 failure = e
             finally:  # also after Ctrl+C
@@ -383,8 +385,8 @@ def scan(
     target: Target = None,
     config: ConfigOpt = None,
     techniques: TechOpt = None,
-    allow_side_effects: Annotated[bool, typer.Option("--allow-side-effects", help="Also call tools that may write data (sandbox only!)")] = False,
-    allow_destructive: Annotated[bool, typer.Option("--allow-destructive", help="Also call tools that may delete data (sandbox only!)")] = False,
+    allow_side_effects: Annotated[bool, typer.Option("--allow-side-effects", help="Also call every tool that may write, for real. Only with data you can lose")] = False,
+    allow_destructive: Annotated[bool, typer.Option("--allow-destructive", help="Also call every tool that may delete, for real. Only with data you can lose")] = False,
     timeout: Annotated[float | None, typer.Option(help="Per-call timeout in seconds")] = None,
     seed: Annotated[int | None, typer.Option(help="Random seed")] = None,
     output: Annotated[Path | None, typer.Option("--output", "-o", help="Report directory")] = None,

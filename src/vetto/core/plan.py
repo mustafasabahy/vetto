@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from vetto.config import Config
-from vetto.core.ledger import CREATE, DELETE, Ledger, fields_of, purpose
+from vetto.core.ledger import CREATE, DELETE, PATIENCE, Ledger, fields_of, purpose
 from vetto.core.models import TOOL_CALL, Risk, ToolCallRecord, ToolSpec
 from vetto.core.offered import COMPLETE
 from vetto.harvest import noun_of
@@ -112,6 +112,7 @@ def lines(plan: Plan, cfg: Config, details: bool, again: str) -> list[tuple[str,
         out.append((f"  {', '.join(names if details else names[:4])}{f' and {len(names) - 4} more' if len(names) > 4 and not details else ''}: {why}", ""))
     out += [(f"Other requests: {', '.join(f'{n} {m}' for m, n in other.items() if n)}", "")] if other.total() else []
     again_ = [f"a call that looks like a fail is sent once more, to a newly started server (up to {cfg.runs.max_confirmations})"]
+    again_ += [f"vetto reads again what does not show up at once, for up to {PATIENCE:g} seconds"] if any(kinds[t.name] != "Reads" for t in called) else []
     again_ += ["a scenario that breaks is played once more, with new items"] if cfg.scenarios else []
     again_ += ["some messages that break the rules of MCP on purpose. They call only tools that read"] if "protocol" in cfg.techniques else []
     again_ += [f"after each scenario vetto runs: {cfg.safety._written or cfg.safety.reset}"] if cfg.safety.reset else []
