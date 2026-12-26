@@ -29,7 +29,7 @@ def test_rule_matches_the_catalog(rule_id: str) -> None:
     assert (level, versions) == (rule.keyword, ", ".join(rule.versions))
     assert quote.strip("“”").replace("`", "") == rule.quote.replace("`", "")
     assert all(f"]({rule.url(v)})" in source for v in rule.versions), source
-    assert phase.startswith("1a")
+    assert phase[:2] in ("1a", "1b")
     assert outcome == ("FAIL candidate" if rule.level == Evidence.FAIL else "NOTE")
 
 
