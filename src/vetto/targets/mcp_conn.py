@@ -41,6 +41,7 @@ from vetto.core.offered import params_of, text_of
 from vetto.core.surface import ListFailure, Page
 from vetto.rules import RULES, cite
 from vetto.safety import classify
+from vetto.targets.http import tap
 from vetto.targets.startup import TargetUnreachable, describe, diagnose
 from vetto.targets.wire import kill
 
@@ -233,7 +234,7 @@ class MCPConnection:
     def __init__(self, cfg: MCPTargetConfig, timeout: float = 20.0) -> None:
         self.cfg = cfg
         self.timeout = timeout
-        self.watch = Watch(canary=cfg._canary)  # sees every raw message of every connection (stdio)
+        self.watch = Watch(canary=cfg._canary, http=cfg.transport == "http")  # sees every raw message of every connection
         fd, self.stderr_path = tempfile.mkstemp(prefix="vetto-stderr-", suffix=".log")
         os.close(fd)
         self._worker: asyncio.Task[None] | None = None
@@ -282,6 +283,7 @@ class MCPConnection:
             self._http = {"status": response.status_code, "web_page": "text/html" in response.headers.get("content-type", "")}
 
         http.event_hooks["response"].append(seen)
+        tap(http, self.watch)
         return streamable_http_client(self.cfg.url, http_client=http), http
 
     async def _guarded(self, queue: asyncio.Queue[_Req | None], ready: asyncio.Future[None]) -> None:
