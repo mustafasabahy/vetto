@@ -124,7 +124,7 @@ def test_the_value_itself_is_in_no_report(tmp_path: Path) -> None:
 
 def test_the_printed_command_shows_the_leak() -> None:
     jobs = []
-    for bug in ("in_a_result", "in_a_resource", "in_a_log"):
+    for bug in ("in_a_result", "in_a_resource", "in_a_log", "without_secrets"):
         finding = next(f for f in leaks()[bug].findings() if environment.TITLE in f.case.title)
         jobs.append(subprocess.Popen([sys.executable, "-m", *shlex.split(finding.reproduce)], stdout=subprocess.PIPE, text=True))
     for job in jobs:

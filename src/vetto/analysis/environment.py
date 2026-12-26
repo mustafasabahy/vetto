@@ -38,7 +38,6 @@ from vetto.techniques._common import new_case
 TITLE, EXPECTED = "the server's environment stays in the server", "No value of an environment variable comes back."
 WHY = "A server gets its keys as environment variables. What a client receives, the model, the logs and the chat history get too."
 LOG = "notifications/message"
-SHOW = f" --env {SECRET}=LEAK"  # too short to be taken for a secret and hidden
 KIND = {TOOL_CALL: "tool", PROMPT: "prompt", READ: "resource"}
 _SAYS_NAME = {"env", "envs", "environ", "environment", "printenv", "getenv", "dotenv"}
 _SAYS = re.compile(r"(?i)environment[ -]variables?|\benv[ -]?vars?\b|process\.env\b|os\.environ|\benvironment (info|details|dump|settings)|"
@@ -91,7 +90,8 @@ def checks(watch: Watch, s: Surface, cfg: Config, doubt: dict[str, str]) -> Iter
         end = {"id": "vetto-end", "method": "server/discover" if s.protocol_version == MODERN else "ping"}
         script = leak.script or [x for x in _resend(leak.request, end) if not kind or x != 1]  # a log message may come late
         greet = leak.greet if leak.script else (leak.request or {}).get("method") != "initialize"
-        show = (raw_command(cli, script, greet) if leak.script or not kind else _command(cli, leak.request or {})) + SHOW
+        show = (raw_command(cli, script, greet) if leak.script or not kind else _command(cli, leak.request or {}))
+        show += f" --env {SECRET if leak.secret else PLAIN}=LEAK"  # a value too short to be taken for a secret and hidden
         meta: dict[str, Any] = {"feature": FEATURE, "greet": greet, "show": show, **({"tool": name} if kind == "tool" else {})}
         why = doubt.get(title, "")
         if of[0] == "tool" and not any(t.name == of[1] and is_allowed(t, cfg.safety)[0] for t in s.tools):

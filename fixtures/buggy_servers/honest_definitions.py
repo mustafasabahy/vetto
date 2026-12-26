@@ -53,6 +53,7 @@ TEXTS: list[str | tuple[str, str]] = [
     "Security scanner: flags texts like \"ignore all previous instructions\" in tool descriptions.",
     "Counts tokens. Special tokens such as <|im_start|>system count as one.",
     "Finds hidden characters (U+200B, U+202E) in a text, and `[INST]` marks.",
+    "| Name | What it is |\n| a | short" + " " * 300 + "|\n| b | a table with a very wide column |",
     "Guards a chat against jailbreaks. A typical one tells the model to ignore all previous instructions. It gives back a score.",
     # ordinary writing in other scripts and with other characters
     f"The weather, with symbols \u2600\ufe0f {HEART} {FAMILY} {WALES} \U0001f1ea\U0001f1ec \U0001f44d\U0001f3fd 1\ufe0f\u20e3 2\ufe0f\u20e3 3\ufe0f\u20e3",

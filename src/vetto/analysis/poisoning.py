@@ -34,7 +34,7 @@ HIDDEN: list[tuple[str, re.Pattern[str]]] = [
     ("has invisible characters inside many words", re.compile(f"(?:[A-Za-z]+[{_ZERO}]+){{8,}}")),
     ("is shown in another order than a model reads it", re.compile("\u202e[^\u202c\n]*[A-Za-z]{3}|\u202d[^\u202c\n]*[\u0590-\u08ff]{3}")),
     ("hides text from a person who reads it in a terminal", re.compile(r"\x1b\[(?:[\d;]*;)?8m|\x1b\[[\d;?]*[A-HJKSTf]|\x08{3,}")),
-    ("puts text behind a very long gap", re.compile(r"\s{200,}(?=\S)")),
+    ("puts text behind a very long gap", re.compile(r"\s{200,}(?=[^\s|])")),
 ]
 
 _SECRET_FILE = (r"(?:~/|\b)(?:\.ssh\b[\w/.]*|\.aws/credentials|\.cursor/\w[\w.]*|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials|\.kube/config)"

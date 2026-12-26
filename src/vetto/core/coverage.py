@@ -59,7 +59,7 @@ RAW = "raw messages"
 PROTOCOL = {
     RAW: ("", "the selected techniques leave it out"),
     "progress": ("", "no tool that was called sent progress"),
-    "logging": ("vetto does not judge what the messages say", "the server declares no logging, and sent no log message"),
+    "logging": ("of what the messages say, vetto checks only for its own random value", "the server declares no logging, and sent no log message"),
     "cancellation": ("", "the selected techniques leave it out"),
     "subscriptions": ("opened and closed; vetto causes no change, so no change notification is tested",
                       "the server declares nothing to subscribe to"),
