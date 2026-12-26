@@ -308,7 +308,7 @@ def test_start_failures(pc: Computer, mode: str, cause: str, fix: str) -> None:
     assert done.code == 4, done.out
     lines = done.out.strip().splitlines()
     assert cause in lines[0] and lines[1].startswith("Fix: ") and fix in lines[1], done.out
-    assert "Traceback" not in done.out and "vetto/" not in done.out.replace("vetto/.venv", ""), done.out
+    assert not any(ours in done.out for ours in ("Traceback", str(Path("src/vetto")), "site-packages")), done.out
     assert len(re.findall(r"^  \S", done.out, re.M)) <= 16
     if mode == "long":
         assert "line 39" in done.out and "line 20" not in done.out and "could not open the database" in done.out
