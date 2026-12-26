@@ -603,8 +603,7 @@ def call(
 ) -> None:
     """Call one tool and show exactly what came back (used by 'Reproduce' lines). Without a tool, list them all.
 
-    What the server logged during the call goes to stderr, and so does a block for expect: in vetto.yaml. For that block a tool
-    that only reads is called a second time."""
+    The server's log of the call and a block for expect: go to stderr. For the block a tool that only reads is called again."""
     from vetto import workbench
     from vetto.targets.mcp_server import MCPServerTarget
 
@@ -616,7 +615,7 @@ def call(
         async with t.conn as conn:
             if tool is None:
                 await t._list("tools/list")
-                for line in workbench.ready(await t.tools(), mcp.cli()) or ["This server lists no tools."]:
+                for line in workbench.ready(t._surface, mcp.cli()) if t._surface else ():
                     _out(hide.text(line))
                 return
             start = os.path.getsize(conn.stderr_path)

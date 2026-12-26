@@ -477,6 +477,37 @@ def test_call_of_a_server_without_tools() -> None:
     assert out.exit_code == 0 and "This server lists no tools." in out.stdout
 
 
+BROKEN_LIST = """import json, sys
+for line in sys.stdin:
+    m = json.loads(line)
+    def say(**answer):
+        print(json.dumps({"jsonrpc": "2.0", "id": m["id"], **answer}), flush=True)
+    if m.get("method") == "initialize":
+        say(result={"protocolVersion": "2025-11-25", "capabilities": {"tools": {}}, "serverInfo": {"name": "x", "version": "1"}})
+    elif m.get("method") == "tools/call":
+        say(result={"content": [{"type": "text", "text": "fine"}]})
+    elif m.get("method") == "tools/list" and sys.argv[1] == "junk":
+        say(result={"tools": "none"})
+    elif m.get("method") == "tools/list" and sys.argv[1] == "die":
+        sys.exit(3)
+    elif m.get("method") == "tools/list" and sys.argv[1] == "half" and "cursor" not in m.get("params", {}):
+        say(result={"tools": [{"name": "get_a", "inputSchema": {"type": "object"}}], "nextCursor": "2"})
+    elif "id" in m:
+        say(error={"code": -32603, "message": "boom"})
+"""
+
+
+@pytest.mark.parametrize(("mode", "says"), [("error", "boom"), ("junk", "tools: Input should be a valid list"), ("die", "Connection closed"), ("half", "boom")])
+def test_a_list_that_breaks_is_not_an_empty_list(tmp_path: Path, mode: str, says: str) -> None:
+    (tmp_path / "s.py").write_text(BROKEN_LIST)
+    command = f"{sys.executable} {tmp_path / 's.py'} {mode}"
+    out = CliRunner().invoke(app, ["call", command])
+    assert "lists no tools" not in out.stdout and "vetto could not read the whole tool list:" in out.stdout and says in out.stdout
+    assert ("read   get_a" in out.stdout) == (mode == "half"), "what it did list is shown"
+    called = CliRunner().invoke(app, ["call", command, "get_a"])
+    assert called.exit_code == 0 and '"result_text": "fine"' in called.stdout, "a call does not need the list"
+
+
 def pasted(desk: Desk, out: Result, tmp: Path) -> Config:
     """vetto.yaml with the block that was printed, as a person would paste it."""
     block = out.stderr.partition("add to vetto.yaml:\n")[2]

@@ -11,7 +11,7 @@ import yaml
 
 from vetto.config import Redactor
 from vetto.core.ledger import answer_of, failed
-from vetto.core.models import Risk, ToolCallRecord, ToolSpec
+from vetto.core.models import Risk, Surface, ToolCallRecord
 from vetto.schema.analysis import tool_probes
 from vetto.start import printable
 
@@ -29,11 +29,12 @@ def log_lines(log: str, hide: Redactor) -> list[str]:
     return ([f"({len(lines) - LINES} lines before these)"] if len(lines) > LINES else []) + lines[-LINES:]
 
 
-def ready(tools: list[ToolSpec], server: str) -> list[str]:
+def ready(seen: Surface, server: str) -> list[str]:
     """One line for each tool: does it only read, and a command that calls it with arguments its schema allows."""
-    wide = max((len(t.name) for t in tools), default=0)
+    wide, got = max((len(t.name) for t in seen.tools), default=0), seen.lists["tools/list"]
+    end = f"vetto could not read the whole tool list: {why}" if (why := got.declared and (got.error or got.refused)) else "" if seen.tools else "This server lists no tools."
     return [f"{'read' if t.risk == Risk.SAFE else 'write' if t.risk != Risk.UNKNOWN else 'write?':<7}{t.name:<{wide}}  vetto call {server} {shlex.quote(t.name)} "
-            + shlex.quote(json.dumps(tool_probes(t.input_schema, t.name).base_args, ensure_ascii=False)) for t in tools]
+            + shlex.quote(json.dumps(tool_probes(t.input_schema, t.name).base_args, ensure_ascii=False)) for t in seen.tools] + [end] * bool(end)
 
 
 def expect_block(rec: ToolCallRecord, again: ToolCallRecord | None, hide: Redactor) -> str:
