@@ -534,12 +534,16 @@ def string_for_pattern(pattern: str, mn: int = 0, mx: int | None = None, prefer:
     return _hypothesis_string(pattern, mn, mx)
 
 
-def is_valid(args: Any, schema: dict[str, Any]) -> tuple[bool, str]:
+def mismatch(args: Any, schema: dict[str, Any], checker: FormatChecker | None = _FORMAT_CHECKER) -> Any:
+    """The error that says best why the value does not match, or None. Raises whatever a broken schema breaks."""
+    validator_cls = jsonschema.validators.validator_for(schema, default=jsonschema.Draft202012Validator)
+    validator_cls = jsonschema.validators.extend(validator_cls, {"multipleOf": _check_multiple_of})
+    return jsonschema.exceptions.best_match(validator_cls(schema, format_checker=checker).iter_errors(args))
+
+
+def is_valid(args: Any, schema: dict[str, Any], checker: FormatChecker | None = _FORMAT_CHECKER) -> tuple[bool, str]:
     try:
-        validator_cls = jsonschema.validators.validator_for(schema, default=jsonschema.Draft202012Validator)
-        validator_cls = jsonschema.validators.extend(validator_cls, {"multipleOf": _check_multiple_of})
-        validator = validator_cls(schema, format_checker=_FORMAT_CHECKER)
-        err = jsonschema.exceptions.best_match(validator.iter_errors(args))
+        err = mismatch(args, schema, checker)
     except Exception as e:  # broken schema
         return True, f"schema could not be checked: {e}"
     if err is None:

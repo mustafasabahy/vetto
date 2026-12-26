@@ -27,6 +27,8 @@ A schema is checked against the dialect it names, or 2020-12 when it names none.
 | Check | Outcome |
 |---|---|
 | a tool with an `outputSchema` returns no `structuredContent`, or one that does not match (`TOOLS-OUT-001`) | fail |
+| only a `format` does not match, such as a `date-time` without a time zone | fail when the official TypeScript client refuses the answer, else note ([why](../oracles.md)) |
+| an error that says nothing but "Error executing tool NAME" | note; a fail when the server's log proves a crash ([how](../oracles.md)) |
 | a content block a client cannot use: data that is not base64, an image or audio without `mimeType`, a `resource_link` without `uri`, an unknown type | note |
 | `structuredContent` holds data that no content block carries, so older clients never see it (`TOOLS-OUT-002`) | note |
 

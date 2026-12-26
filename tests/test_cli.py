@@ -44,7 +44,7 @@ def test_env_option_reaches_the_server(tmp_path) -> None:  # type: ignore[no-unt
     result = runner.invoke(app, ["call", f"{sys.executable} {server}", "show_env", '{"name": "VETTO_TEST_VAR"}',
                                  "--env", "VETTO_TEST_VAR=hello"])
     assert result.exit_code == 0, result.output
-    assert json.loads(_plain(result.output))["result_text"] == "hello"
+    assert json.loads(_plain(result.stdout))["result_text"] == "hello"
 
 
 def test_env_option_rejects_pairs_without_equals() -> None:

@@ -11,6 +11,7 @@ from vetto.core.models import Observation, OracleResult, TestCase
 from vetto.core.oracle import Oracle, OracleContext, register
 from vetto.core.toolspec import wants_key
 from vetto.schema.analysis import is_valid
+from vetto.schema.formats import RULES
 
 
 @register
@@ -53,5 +54,5 @@ class AsExpected(Oracle):
                 if not holds(value, got):
                     what = f"'{name}' in the answer" if name else "the answer"
                     return self.fail(f"'{rec.tool}': {what} {says} {_text(value)[:120]}. It is {_text(got)[:160]}", step=0)
-        ok, why = is_valid(data, params.get("schema") or {})
+        ok, why = is_valid(data, params.get("schema") or {}, RULES)
         return self.ok("the answer is as expected") if ok else self.fail(f"'{rec.tool}': the answer does not match the schema in vetto.yaml: {why}", step=0)

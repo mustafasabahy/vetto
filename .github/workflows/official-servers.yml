@@ -121,6 +121,8 @@ jobs:
       - run: uv sync
       - name: vetto must report nothing
         run: bash .github/official-servers/empty.sh "$RUNNER_TEMP/empty" out
+      - name: the TypeScript client refuses what vetto says it refuses
+        run: VETTO_TS_SDK="$RUNNER_TEMP/empty/ts-1.32.3" uv run pytest -q tests/test_lessons.py -k typescript_client
       - uses: actions/upload-artifact@v4
         if: always()
         with:

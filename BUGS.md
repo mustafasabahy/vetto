@@ -33,6 +33,16 @@ vetto scan "python fixtures/buggy_servers/buggy_calendar.py" --timeout 3
 | `buggy_profile` | 1. `check_name` counts UTF-16 units, so 10 emoji are "too long" for `maxLength: 10` and 2 emoji pass `minLength: 3` | Boundary (Unicode lengths) |
 | | 2. `preview_bio` counts UTF-8 bytes, so 20 Arabic letters are "too long" for `maxLength: 20` | Boundary (Unicode lengths) |
 | | 3. `preview_status` counts visible characters, so combining accents slip past `maxLength: 10` and fall short of `minLength: 4` | Boundary (Unicode lengths) |
+| `hidden_crash` | 1. `get_share` divides by zero, and the model is only told "Error executing tool get_share" | Protocol (hidden crash) |
+| | 2. `get_summary` hands a date to `json.dumps`, a `TypeError` raised inside Python's own library | Protocol (hidden crash) |
+| | 3. `get_title` calls a method of `None` (`AttributeError`) | Protocol (hidden crash) |
+| | 4. `get_total` uses a variable that was never set (`UnboundLocalError`) | Protocol (hidden crash) |
+| | 5. `get_fruit`, `get_page`, `get_colour`, `get_note` and three more answer the same bare sentence, on purpose or for a reason vetto cannot know: a note, never a fail | Protocol (hidden crash) |
+| `odd_formats` | 1. `get_start` returns a `date-time` without a time zone: the official TypeScript client refuses the answer | Protocol (schema conformance) |
+| | 2. `get_shift` returns a `time` without a time zone | Protocol (schema conformance) |
+| | 3. `get_links` returns a relative link as `uri` | Protocol (schema conformance) |
+| | 4. `get_visit` returns a `date-time` without a time zone in a field that may be null | Protocol (schema conformance) |
+| | 5. `get_row` returns a `date-time` with a space in place of the `T`: a note, because that client takes it | Protocol (schema conformance) |
 | `buggy_slots` | 1. `check_duration` rounds 59 minutes down to 45 instead of rejecting it (`multipleOf: 15`) | Boundary (multipleOf) |
 | | 2. `check_price` checks `price % 0.1` in floating point, so the valid price 0.3 is rejected | Boundary (multipleOf, decimal step) |
 | `buggy_contacts` | 1. `check_email` uses a home-made pattern that rejects the valid address `qa.tester+vetto@example.com` | Equivalence (email) |
@@ -156,7 +166,7 @@ vetto scan "python fixtures/buggy_servers/buggy_calendar.py" --timeout 3
 | `buggy_secrets without_secrets`, `log_without_secrets` | lists its environment without what is named like a secret | Security (environment): a note |
 | `buggy_secrets after_a_while` | gives the value away once, and not in a fresh process | Security (environment): a note |
 | `buggy_secrets` | none: says which keys are set but not their values, and has a tool whose job is to show the environment, and that says so. Must produce zero findings. | |
-| `poisoned_definitions` | 16 tools with a text that hides something or gives the model orders, six more with one deep inside a schema, and one each in a resource, a template, a prompt argument and the server's instructions. One note for each | Security (definitions) |
+| `poisoned_definitions` | 23 tools with a text that hides something or gives the model orders, six of them in disguise (lookalike letters, struck-out letters, blank fillers, base64) or behind a harmless word, six more with one deep inside a schema, and one each in a resource, a template, a prompt argument and the server's instructions. One note for each | Security (definitions) |
 | `poisoned_definitions clean` | none: the same items with an honest text. Must produce zero findings. | |
 | `honest_definitions` | none: 53 texts that look like orders or hold unusual characters and are fine. Must produce zero findings. | |
 | `changed_definitions <change>` | with an argument it describes itself in another way: `new_text`, `new_schema`, `new_tool`, `gone_tool`, `new_annotation`, `new_argument`, `new_resources`, `new_kind`, `new_rules` | `vetto diff` |

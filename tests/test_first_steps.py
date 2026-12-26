@@ -139,7 +139,9 @@ FROM = {"claude-desktop": ("mcpServers", {"darwin": "Library/Application Support
                                           "linux": ".config/Claude/claude_desktop_config.json"}),
         "cursor": ("mcpServers", {"darwin": ".cursor/mcp.json", "linux": ".cursor/mcp.json"}),
         "windsurf": ("mcpServers", {"darwin": ".codeium/windsurf/mcp_config.json", "linux": ".codeium/windsurf/mcp_config.json"}),
-        "vscode": ("servers", {"darwin": "Library/Application Support/Code/User/mcp.json", "linux": ".config/Code/User/mcp.json"})}
+        "vscode": ("servers", {"darwin": "Library/Application Support/Code/User/mcp.json", "linux": ".config/Code/User/mcp.json"}),
+        **{source: ("mcpServers", {"darwin": path, "linux": path}) for source, path in {
+            "claude-code": ".claude.json", "gemini": ".gemini/settings.json", "kiro": ".kiro/settings/mcp.json", "copilot": ".copilot/mcp-config.json"}.items()}}
 
 
 @pytest.mark.parametrize("source", FROM)
@@ -170,6 +172,31 @@ def test_windows_paths_of_the_apps(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     monkeypatch.setenv("APPDATA", str(tmp_path))
     assert home_config("claude-desktop") == tmp_path / "Claude/claude_desktop_config.json"
     assert home_config("vscode") == tmp_path / "Code/User/mcp.json"
+    monkeypatch.setattr("vetto.start.Path.home", lambda: tmp_path / "me")
+    assert home_config("claude-code") == tmp_path / "me/.claude.json" and home_config("kiro") == tmp_path / "me/.kiro/settings/mcp.json"
+
+
+def test_claude_code_keeps_servers_for_one_project_too(pc: Computer) -> None:
+    mine = {"mcpServers": {"only-here": entry()}}
+    other = {"mcpServers": {"only-there": entry()}}
+    pc.write(".claude.json", {"projects": {str(pc.folder.resolve()): mine, "/somewhere/else": other}}, home=True)
+    done = pc.vetto("scan", "--from", "claude-code", *QUICK, "--yes")
+    assert done.code == 0 and "only-there" not in done.out, done.out
+    pc.write(".claude.json", {"mcpServers": {"everywhere": entry()}, "projects": {str(pc.folder.resolve()): mine}}, home=True)
+    done = pc.vetto("scan", "--from", "claude-code", "--yes")
+    assert done.code == 3 and "everywhere" in done.out and "only-here" in done.out, done.out
+    pc.write(".claude.json", {"projects": {"/somewhere/else": other}}, home=True)
+    done = pc.vetto("scan", "--from", "claude-code", "--yes")
+    assert done.code == 3 and "lists no MCP servers" in done.out and "only-there" not in done.out, done.out
+
+
+def test_gemini_calls_the_old_transport_url(pc: Computer) -> None:
+    from vetto.start import client_config
+
+    file = pc.write(".gemini/settings.json", {"mcpServers": {"old": {"url": "https://x.example/sse"}, "new": {"httpUrl": "https://x.example/mcp"}}}, home=True)
+    old, new = client_config(file)
+    assert "SSE" in old.problem and old.mcp is None
+    assert new.mcp is not None and new.mcp.url == "https://x.example/mcp"
 
 
 def test_comments_variables_and_folders_in_a_config(pc: Computer) -> None:

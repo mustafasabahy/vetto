@@ -545,6 +545,13 @@ class MCPConnection:
         rule = next((r for r in rules if r in w.broken), None) if self.handshake is None else None
         return f"{w.broken[rule].what}. {cite(rule, w.version) or cite(rule, RULES[rule].versions[-1])}" if rule else ""
 
+    def log_since(self, start: int, most: int = 200_000) -> str:
+        """What the server wrote to stderr since the log was ``start`` bytes long: the end of it when it is a lot."""
+        with contextlib.suppress(OSError), open(self.stderr_path, "rb") as f:
+            f.seek(max(start, os.path.getsize(self.stderr_path) - most))
+            return f.read(most).decode(errors="replace").replace("\r\n", "\n")
+        return ""
+
     def stderr_tail(self, n: int = 40) -> str:
         try:
             with open(self.stderr_path, encoding="utf-8", errors="replace") as f:

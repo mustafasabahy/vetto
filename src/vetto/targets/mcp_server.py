@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import shlex
 import time
@@ -12,6 +13,7 @@ from typing import Any
 from mcp_types import MISSING_REQUIRED_CLIENT_CAPABILITY
 
 from vetto.config import MCPTargetConfig
+from vetto.core.crashlog import crash
 from vetto.core.frames import Watch
 from vetto.core.ledger import answer_of, as_asked, dicts, fields_of, plain, purpose
 from vetto.core.models import (
@@ -65,6 +67,7 @@ class MCPServerTarget(Target):
         self.needs_client: set[str] = set()
         self._limit = min(timeout, 10.0)  # for each answer to the raw client
         self._rehearsed: dict[str, Exchange] = {}
+        self._parallel = False  # calls are running side by side, so a line in the log may belong to any of them
 
     @property
     def watch(self) -> Watch:
@@ -156,10 +159,17 @@ class MCPServerTarget(Target):
         """Returns (record, server_alive_after)."""
         if method == TOOL_CALL:
             self._allow(tool, args)
+        start = os.path.getsize(self.conn.stderr_path)
         rec, answer = await self.conn.call(tool, args, timeout, method)
+        self.crashed = None
         if method == TOOL_CALL:
             self._check_output_schema(tool, rec, answer)
-            self._seen.setdefault(tool, Seen()).add(args, rec, answer)
+            (seen := self._seen.setdefault(tool, Seen())).add(args, rec, answer)
+            if rec.is_error and rec.result_text == f"Error executing tool {tool}":  # all that the Python SDK says of an exception
+                seen.silent = seen.silent or args
+                if not self._parallel and (found := crash(self.conn.log_since(start), tool)):
+                    self.crashed = found
+                    seen.crashes.setdefault(found, args)
             if rec.protocol_error_code == MISSING_REQUIRED_CLIENT_CAPABILITY:
                 self.needs_client.add(tool)
         alive = True
@@ -187,11 +197,9 @@ class MCPServerTarget(Target):
         if rec.structured is None and "structuredContent" not in (answer.raw if answer else {}):
             rec.output_schema_error = "tool declares an outputSchema but returned no structuredContent"
             return
-        from vetto.schema.analysis import is_valid
+        from vetto.schema.formats import output_problem
 
-        ok, why = is_valid(rec.structured, spec.output_schema)
-        if not ok:
-            rec.output_schema_error = why
+        rec.output_schema_error, rec.output_level = output_problem(rec.structured, spec.output_schema)
 
     async def execute(self, case: TestCase) -> Observation:
         obs = Observation()
@@ -201,8 +209,10 @@ class MCPServerTarget(Target):
         if "wire" in case.meta:
             await self._raw(case, obs)
             return obs
-        if case.meta.get("concurrent"):
+        self._parallel = bool(case.meta.get("concurrent"))
+        if self._parallel:
             await self._execute_concurrent(case, obs)
+            self._parallel = False
             obs.duration_ms = (time.perf_counter() - t0) * 1000
             return obs
         for call in case.calls or []:

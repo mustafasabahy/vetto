@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
@@ -44,7 +45,7 @@ from vetto.config import (
     sandbox_problem,
     secrets_in,
 )
-from vetto.core.models import RunResult
+from vetto.core.models import Risk, RunResult
 from vetto.start import DEMO, SOURCES, Server, find, printable
 from vetto.targets.startup import StartFailure, TargetUnreachable
 
@@ -592,7 +593,7 @@ def techniques() -> None:
 @app.command()
 def call(
     target: OneServer,
-    tool: Annotated[str, typer.Argument(help="Tool name")],
+    tool: Annotated[str | None, typer.Argument(help="Tool name. Without one, every tool is listed with a line that calls it")] = None,
     arguments: Annotated[str, typer.Argument(help="JSON arguments")] = "{}",
     timeout: Annotated[float, typer.Option()] = 20,
     env: EnvOpt = None,
@@ -600,19 +601,43 @@ def call(
     server: ServerOpt = None,
     yes: YesOpt = False,
 ) -> None:
-    """Call one tool once and show exactly what came back (used by 'Reproduce' lines)."""
-    from vetto.targets.mcp_conn import MCPConnection
+    """Call one tool and show exactly what came back (used by 'Reproduce' lines). Without a tool, list them all.
 
+    The server's log of the call and a block for expect: go to stderr. For the block a tool that only reads is called again."""
+    from vetto import workbench
+    from vetto.targets.mcp_server import MCPServerTarget
+
+    try:
+        given = json.loads(arguments)
+    except ValueError:
+        given = None
+    if not isinstance(given, dict):
+        _stop(f"the arguments have to be a JSON object in single quotes, such as '{{\"city\": \"Cairo\"}}'. vetto got: {arguments}")
     mcp = _one_server(target, env, header, server, yes)
-    hide = Redactor(secrets_in(mcp)).known
+    hide = Redactor(secrets_in(mcp))
 
     async def go() -> None:
-        async with MCPConnection(mcp, timeout=timeout) as conn:
-            rec, _ = await conn.call(tool, json.loads(arguments))
-            alive = await conn.alive()
-            console.print_json(hide(json.dumps({**rec.model_dump(mode="json"), "server_alive_after": alive}, ensure_ascii=False)))
+        t = MCPServerTarget(mcp, timeout=timeout)
+        async with t.conn as conn:
+            if tool is None:
+                await t._list("tools/list")
+                for line in workbench.ready(t._surface, mcp.cli()) if t._surface else ():
+                    _out(hide.text(line))
+                return
+            start = os.path.getsize(conn.stderr_path)
+            rec, _ = await conn.call(tool, given)
+            alive, log = await conn.alive(), workbench.log_lines(conn.log_since(start), hide)
+            console.print_json(hide.known(json.dumps({**rec.model_dump(mode="json"), "server_alive_after": alive}, ensure_ascii=False)))
             if not alive:
-                console.print(Text("server died", style="red"), Text("\n" + hide(conn.stderr_tail())))
+                err.print(Text("server died", style="red"), Text("\n" + hide.known(conn.stderr_tail())))
+            elif log:
+                err.print(Text("What the server logged during this call:\n" + "\n".join(f"  {printable(x)}" for x in log), style="dim"), soft_wrap=True)
+            if alive and not (rec.is_error or rec.protocol_error or rec.timed_out):
+                with contextlib.suppress(Exception):  # a server whose list is broken still answered the call
+                    await t._list("tools/list")
+                reads = any(x.name == tool and x.risk == Risk.SAFE for x in await t.tools())
+                again = (await conn.call(tool, rec.arguments))[0] if reads else None
+                err.print(Text("To test this answer in every scan, add to vetto.yaml:\n" + workbench.expect_block(rec, again, hide)), soft_wrap=True)
 
     try:
         asyncio.run(go())

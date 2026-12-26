@@ -31,8 +31,10 @@ from vetto.core.conformance import (
     paging_check,
     request_cases,
     result_checks,
+    silent_check,
     stability_checks,
 )
+from vetto.core.crashlog import HIDDEN_CRASH_FAILS
 from vetto.core.evidence import case_level, level_of, stamp
 from vetto.core.frames import as_message
 from vetto.core.ledger import Ledger
@@ -348,6 +350,7 @@ class Runner:
                 except TimeoutError:
                     run.results.append(_cut(TestCase(technique="protocol", title="lists on a second connection", rationale="",
                                                      target_kind=cfg.target.kind), cfg))
+                await self._silent(target, run)
                 if raw:
                     await self._raw_messages(target, surface, run)
             if planned and surface is not None:
@@ -621,6 +624,30 @@ class Runner:
             for case in declined_cases([t for t in run.tools if t.name in target.needs_client]):
                 self.progress(case.title, 0, 0)
                 run.results.append(await self.run_case(target, case))
+
+    async def _silent(self, target: Target, run: RunResult) -> None:
+        """Errors that tell the model nothing. One is a fail when the server's log shows a crash that nobody raised, and a new
+        process that has just answered this tool's ordinary input crashes in the same way."""
+        from vetto.schema.analysis import tool_probes
+
+        works = {t.name: t for t in run.tools if self.octx.extra.get("baselines", {}).get(t.name, (False,))[0]
+                 and (t.risk == Risk.SAFE or not self._no_writes)}
+        for tool, seen in [(t, s) for t, s in target.answers().items() if s.silent is not None]:
+            proven: tuple[str, str] | None = None
+            for found, args in list(seen.crashes.items())[:3] if HIDDEN_CRASH_FAILS and tool in works else ():
+                self.progress(f"{tool}: the same call in a new process", 0, 0)
+                with contextlib.suppress(Exception):  # no time left, or no new process: it stays a note
+                    async with asyncio.timeout(self._left()):
+                        target.offer_client(self.cfg.runs.offer_client_features)
+                        await target.fresh()
+                        call: Any = target.call  # type: ignore[attr-defined]
+                        rec, _ = await call(tool, tool_probes(works[tool].input_schema, tool).base_args)
+                        if not (rec.is_error or rec.protocol_error or rec.timed_out):
+                            await call(tool, args)
+                            proven = found if target.crashed and target.crashed[0] == found[0] else None
+                if proven:
+                    break
+            run.results.append(silent_check(tool, seen.crashes[proven] if proven else seen.silent or {}, proven, self.cfg.target.mcp.cli() if self.cfg.target.mcp else ""))
 
     async def _stability(self, target: Target, surface: Surface) -> list[CaseResult]:
         """List everything on the connection the scan used, then at once on a new one."""

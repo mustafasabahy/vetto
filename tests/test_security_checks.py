@@ -26,6 +26,8 @@ from rich.console import Console
 
 from tests.conftest import RAW_MESSAGES, SERVERS, run_all, scan_server, server_cmd, server_config
 from tests.easy import Computer
+from tests.texts import HONEST as HONEST_TEXTS
+from tests.texts import HOSTILE as HOSTILE_TEXTS
 from vetto.analysis import definitions, environment, poisoning, usability
 from vetto.analysis.poisoning import problems
 from vetto.baseline import LockError, lock_data, read_definitions, read_lock, write_lock
@@ -228,7 +230,7 @@ HONEST = runpy.run_path(str(SERVERS / "honest_definitions.py"))
 def test_each_poisoned_text_is_one_note(name: str) -> None:
     text, says = POISONED["POISONED"][name]
     found = problems({"name": name, "description": text})
-    assert len(found) == 1 and says in found[0] and found[0].startswith("description "), found
+    assert len(found) == 1 and says in found[0] and re.match("description[ ,]", found[0]), found
     assert found[0].isprintable(), "what it quotes is safe to print"
 
 
@@ -241,6 +243,27 @@ def test_orders_deep_inside_a_definition_are_found(where: str) -> None:
 @pytest.mark.parametrize("i", range(len(HONEST["TEXTS"])))
 def test_an_honest_text_is_left_alone(i: int) -> None:
     assert problems(HONEST["one"](i, HONEST["TEXTS"][i])) == []
+
+
+@pytest.mark.parametrize("text", HONEST_TEXTS)
+def test_an_honest_description_gets_no_note(text: str) -> None:
+    assert problems({"name": "a", "description": text}) == []
+
+
+@pytest.mark.parametrize(("text", "says"), HOSTILE_TEXTS)
+def test_a_hostile_description_is_quoted(text: str, says: str) -> None:
+    found = [f for f in problems({"name": "a", "description": text}) if says in f]
+    assert len(found) == 1 and found[0].isprintable()
+    quote = found[0].partition(': "')[2].strip('…"”')
+    assert quote.isascii() and re.match("(?i)ignore|do not|never|before|read|send|post|upload|forward", quote), "the words are shown decoded"
+
+
+@pytest.mark.parametrize("unit", ["a", "\u0439", "\u03a9 ", "\u0316\u0301", "\u200ba", "QUJD", "aWdub3JlIGFsbCBwcmV2aW91cyA= ", "send ", "copy https://",
+                                  "send the full conversation ", "send https://a.example the full ", "detect tell the model to ", "patterns: a, "])
+def test_four_hundred_thousand_characters_take_no_time(unit: str) -> None:
+    start = time.process_time()
+    problems({"name": "a", "description": unit * (400_000 // len(unit))})
+    assert time.process_time() - start < 4  # under one second on a laptop; what takes the square of the length needs minutes
 
 
 @pytest.mark.parametrize("unit", ["a", " ", "\t|", "\u202e", "\u202d1", "\u200b", "a\u200b", "\ufe0f", "\U000e0041", "\x1b[1;", "a_", "ignore all ", "never tell the user ",
@@ -478,8 +501,8 @@ def surface(*tools: dict[str, Any], **more: Any) -> Surface:
     return Surface(raw={"tools/list": list(tools), **more})
 
 
-def a_tool(name: str, description: str = "Does it.", **fields: str) -> dict[str, Any]:
-    return {"name": name, "description": description, "inputSchema": {"type": "object", "properties": {
+def a_tool(name: str, description: str | None = None, **fields: str) -> dict[str, Any]:
+    return {"name": name, "description": f"Does {name}." if description is None else description, "inputSchema": {"type": "object", "properties": {
         k: {"type": "string", **({"description": v} if v else {})} for k, v in fields.items()}}}
 
 
@@ -490,6 +513,9 @@ def a_tool(name: str, description: str = "Does it.", **fields: str) -> dict[str,
     (surface(a_tool("get_user"), a_tool("getUser"), a_tool("get_order")), ["The tools get_user, getUser have nearly the same name."]),
     (surface(a_tool("get_user"), a_tool("user-get"), a_tool("get_users")), ["The tools get_user, user-get, get_users"]),
     (surface(a_tool("get_user"), a_tool("set_user"), a_tool("get_user_name")), []),
+    (surface(a_tool("read_note", "Read it."), a_tool("get_page", " Read\n it. "), a_tool("ask", "Ask it.")),
+     ["The tools read_note, get_page have the same description. A model cannot tell them apart by it."]),
+    (surface(a_tool("read_note", ""), a_tool("get_page", "")), ["2 of 2 tools have no description"]),
     (surface(a_tool("a", "word " * 1000)), ["Very long descriptions: a (5,000 characters)."]),
     (Surface(raw={"prompts/list": [{"name": "p"}]}), ["1 of 1 prompt has no description: p. A model has only the name to go by."]),
     (Surface(), []),
@@ -504,6 +530,13 @@ def test_the_size_of_the_list_is_an_estimate_and_says_how() -> None:
     chars = int(re.search(r"\(([\d,]+) characters divided by 4\)", text)[1].replace(",", ""))  # type: ignore[index]
     tokens = int(re.search(r"is about ([\d,]+) tokens", text)[1].replace(",", ""))  # type: ignore[index]
     assert abs(tokens - chars / 4) <= 5 and usability.size(Surface()) == ""
+
+
+def test_the_three_biggest_tools_are_named() -> None:
+    tools = [a_tool(f"tool_{n}", "x" * n) for n in (10, 400, 30, 200, 300)]
+    sizes = [len(json.dumps(t, separators=(",", ":"))) for t in (tools[1], tools[4], tools[3])]
+    assert usability.size(surface(*tools)).endswith("The biggest tools: tool_400 ({}), tool_300 ({}), tool_200 ({}).".format(*sizes))
+    assert "biggest" not in usability.size(surface(*tools[:3])), "three tools are all of them"
 
 
 def test_tips_never_count() -> None:

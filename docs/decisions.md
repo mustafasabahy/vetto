@@ -54,4 +54,10 @@
 
 **The plan runs the code of the scan.** `vetto plan` puts a stand-in in place of the server and lets the ordinary steps run. A list written by hand would be wrong after the next change.
 
+**An error without a reason proves nothing, a log can.** A server on the Python SDK gives the same bare sentence for a crash and for a deliberate `raise ValueError("no such fruit")`. So the answer alone is a note. The log makes it a fail only when Python itself stopped the tool at a line of the server's own code that is no `raise`, with a type nobody uses to say "not found", and only when it happens again in a new process. What went wrong inside a library stays a note: the author may not be able to fix it.
+
+**What a client refuses is a fact.** JSON Schema leaves it open whether a `format` counts. The official TypeScript client checks it and throws the whole answer away, the Python client does not. So the finding is a fail only for what that client refuses, and names it with its version. A test compares vetto's rules with the real client.
+
+**`vetto call` writes no file.** It prints a block to paste. Writing YAML back would drop the comments that `vetto init` put there.
+
 **A guess from tool names is a draft.** Earlier versions judged create, read, update and delete by their names, and were often wrong. Now vetto writes its guess into `vetto.yaml` as comments, and only a line that a person accepted can fail.

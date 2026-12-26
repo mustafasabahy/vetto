@@ -18,7 +18,7 @@ vetto prints what it took your word as. It goes through this list and stops at t
 
 Client configs are `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json` and `claude_desktop_config.json`. Comments are fine, and `${VAR}`, `${VAR:-default}`, `${env:VAR}`, `${input:id}` and `${workspaceFolder}` are filled in. If there is more than one server, choose one from the list or name it with `--server`.
 
-`--from claude-desktop`, `--from cursor`, `--from windsurf` and `--from vscode` read the config that app keeps in your home folder. Without `--from`, vetto never opens it.
+`--from` reads the config that an app keeps in your home folder: `claude-desktop`, `cursor`, `windsurf`, `vscode`, `claude-code`, `gemini` (Gemini CLI), `kiro` or `copilot` (GitHub Copilot, also inside VS Code). Without `--from`, vetto never opens it. Claude Code can also keep servers for one project only: run vetto in that project's folder, and it finds them.
 
 ## What vetto asks
 
@@ -38,6 +38,31 @@ A command you typed yourself is never questioned, and neither is a `vetto.yaml` 
 The command is shown in full, because a config can come from anyone. A word that may decide which code runs is never hidden: the package or script, and variables such as `NODE_OPTIONS` or `PATH`. Other secrets show as `***`, with a line that says how many and which file they are in. A value that comes from your shell is shown by its name, such as `${API_TOKEN}`.
 
 What you type into a hidden question stays in memory: it is in no file, no report and no repro line.
+
+## One tool by hand: `vetto call`
+
+Without a tool name, it lists the tools, says whether each one only reads, and gives a line that calls it with arguments its schema allows:
+
+```
+$ vetto call "python server.py"
+read   get_price  vetto call 'python server.py' get_price '{"item": "example"}'
+write  add_item   vetto call 'python server.py' add_item '{"item": "example", "price": 5}'
+```
+
+`write?` means that neither the annotations nor the name say it. Copy a line, change the arguments, run it. The answer goes to stdout as JSON. Two more things go to stderr, so a pipe gets the JSON alone:
+
+- what the server logged during this call: the last 40 lines, with your secrets masked;
+- a block for `expect:` in `vetto.yaml`, which checks this answer in every scan ([config](config.md)). For this, vetto calls a tool that only reads a second time. When both answers are the same, the block has the answer in it. Otherwise `contains:` is left open for you to fill in. A tool that may write is called once, never twice.
+
+```yaml
+expect:
+- tool: get_price
+  arguments:
+    item: coffee
+  exact: 2.50 EUR
+```
+
+vetto prints the block and changes no file, so the comments in your `vetto.yaml` stay.
 
 ## When the server does not start
 
