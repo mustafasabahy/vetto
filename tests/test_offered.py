@@ -42,10 +42,12 @@ BUGS = [
     ("resources", "template file:///docs/{+path} · path: path traversal", F, "payload was executed"),
     ("resources", "template page://{number} · number: unusual values", F, "process died"),
     ("resources", "unknown resource uri", F, "RPC-CODE-002"),
-    ("missing", "template note://item/{id} · read with usable values", F, "RES-ERR-002"),
+    ("missing", "template note://item/{id} · read with usable values", N, "RES-ERR-002"),
     ("missing", "unknown resource uri", F, "RES-ERR-003"),
+    ("internal", "unknown resource uri", F, "RES-ERR-002"),
+    (f"internal {OLD}", "unknown resource uri", N, "RES-ERR-001"),
     ("missing", "unknown prompt name", N, "PRM-ERR-001"),
-    ("prompts", "prompt greet · missing required argument", F, "-32603"),
+    ("prompts", "prompt greet · missing required argument", N, "PRM-ERR-002"),
     ("prompts", "prompt greet · unknown argument and wrong types", F, "process died"),
     ("prompts", "prompt report · missing required argument", N, "PRM-ERR-002"),
     ("prompts", "prompt sum · who: template {{a*b}}", F, "payload was executed"),
@@ -86,7 +88,7 @@ def test_planted_bug_is_found(mode: str, title: str, level: Evidence, text: str)
 
 # one more than the planted bugs where two cases show the same bug: traversal has two payloads, a template two kinds of values
 @pytest.mark.parametrize(("mode", "count"), [
-    ("resources", 11), ("missing", 4), ("prompts", 8), ("completion", 4), ("undeclared", 2), ("silent", 2), ("unfinished", 3),
+    ("resources", 11), ("missing", 4), ("internal", 1), ("prompts", 8), ("completion", 4), ("undeclared", 2), ("silent", 2), ("unfinished", 3),
     ("pages", 4), ("grows", 2), (f"resources {OLD}", 10), (f"undeclared {OLD}", 2), (f"pages {OLD}", 3)])
 def test_nothing_else_is_reported(mode: str, count: int) -> None:
     found = scan_server(f"buggy_offers {mode}").findings()
@@ -99,6 +101,16 @@ def test_every_quote_belongs_to_the_version_the_server_speaks() -> None:
             assert set(re.findall(r"MCP (\d{4}-\d\d-\d\d) says", f.actual)) <= {version}, f.actual
             for rule in re.findall(r"\(([A-Z]+-[A-Z]+-\d{3})\)", f.actual):
                 assert applies(rule, version), f.actual
+
+
+def test_an_ordinary_server_on_the_official_sdk_gets_no_fail() -> None:
+    """A template that raises ValueError for an unknown id, one that needs an API key, a prompt with a required argument:
+    none of it breaks a rule that vetto can prove, whatever the SDK turns it into."""
+    run = scan_server("tutorial_server")
+    assert [f.actual for f in run.findings() if f.evidence == F] == []
+    notes = [f.actual for f in run.findings()]
+    assert notes and all("-32603" in n and ("made this value up" in n or "Python SDK before 2.4" in n) for n in notes), notes
+    assert row(run, "template", "notes://item/{note_id}").status == row(run, "prompt", "summarize").status == TESTED
 
 
 # ----------------------------------------------------------------- the client that declines

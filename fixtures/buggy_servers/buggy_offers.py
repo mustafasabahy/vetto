@@ -1,6 +1,6 @@
 """Planted bugs in everything a server offers besides tools. See BUGS.md.
 
-usage: buggy_offers.py [resources|missing|prompts|completion|undeclared|silent|unfinished|pages|grows|hangs] [protocol version]
+usage: buggy_offers.py [resources|missing|internal|prompts|completion|undeclared|silent|unfinished|pages|grows|hangs] [protocol version]
 """
 
 import json
@@ -201,6 +201,12 @@ def empty_read(p):
     return {"contents": []}  # BUG 2: an unknown uri looks like an empty file
 
 
+def internal_read(p):
+    if p["uri"] != NOTES[0]["uri"]:
+        raise RpcError(-32603, "KeyError")  # BUG: a uri that does not exist is an internal error
+    return read_note(p)
+
+
 def slow_read(p):
     time.sleep(600)  # BUG: no read is ever answered
 
@@ -217,6 +223,7 @@ MODES = {
     "missing": ({"resources": {}, "prompts": {}}, {
         **READ, **GREET, "resources/read": empty_read, "prompts/get": any_prompt,
         "resources/templates/list": listing("resourceTemplates", {"uriTemplate": "note://item/{id}", "name": "item"})}),
+    "internal": ({"resources": {}}, {**READ, "resources/read": internal_read}),
     "prompts": ({"prompts": {}}, {"prompts/list": listing("prompts", *PROMPTS), "prompts/get": get}),
     "completion": ({"prompts": {}, "completions": {}}, {
         "prompts/list": listing("prompts", *PROMPTS[:3]), "completion/complete": complete,

@@ -74,10 +74,11 @@ vetto scan "python fixtures/buggy_servers/buggy_calendar.py" --timeout 3
 | | 8. a template opens any path (two payloads show it) | Security |
 | | 9. an empty template variable kills the process | Resources |
 | | 10. an unknown uri gets the old code `-32002` (a bug from 2026-07-28 on) | Resources (unknown uri) |
-| `buggy_offers missing` | 1. a resource that does not exist is an internal error (two cases show it) | Resources |
+| `buggy_offers missing` | 1. a template answers a value it does not know with an internal error (a note; two cases show it) | Resources |
 | | 2. an unknown uri gets an empty `contents` | Resources (unknown uri) |
 | | 3. an unknown prompt gets a normal answer | Prompts (unknown name) |
-| `buggy_offers prompts` | 1. a missing argument is an internal error | Prompts |
+| `buggy_offers internal` | 1. a uri that does not exist is an internal error (a fail from 2026-07-28 on, a note before) | Resources (unknown uri) |
+| `buggy_offers prompts` | 1. a missing argument is an internal error (a note) | Prompts |
 | | 2. a number instead of text kills the process | Prompts |
 | | 3. a missing argument is used as "None" | Prompts |
 | | 4. `{{A*B}}` in an argument is evaluated | Security |
@@ -104,6 +105,7 @@ vetto scan "python fixtures/buggy_servers/buggy_calendar.py" --timeout 3
 | | 2. a tool fails with `-32603` when the client has no folder | Protocol (a client that says no) |
 | `buggy_asker clean` | none: the same tools, which take a refusal well. Must produce zero findings. | |
 | `clean_surface` | none: the clean control for `buggy_lists`, `buggy_definitions`, `buggy_blocks`, `buggy_sessions` and `buggy_offers`, for every protocol version. Lists of several pages with an empty one in the middle, a JavaScript-only regex, a name of 128 characters, every kind of content block, one read that returns several resources, an SVG image as text, a prompt that repeats its arguments, a completion that knows only some arguments. Must produce zero findings. | |
+| `tutorial_server` | none: resources, templates and a prompt on the official Python SDK, written as a tutorial does. The SDK turns their plain exceptions into `-32603`. Notes are fine, a fail is a bug in vetto. | |
 | `empty_server` | none: offers nothing at all, with and without declaring the capabilities, for every protocol version. Must produce zero findings. | |
 | `clean_asker` | none: its tool answers every valid call with a question for the user (`input_required`). Those calls must not be judged, and nothing reported. | |
 | `hostile_output` | none to find in its logic beyond one length bug. Its descriptions and replies carry HTML, Markdown links and images, Rich markup and fake instructions. Every report must stay inert | Report escaping |

@@ -2,15 +2,15 @@
 
 Tools are not all a server offers. These three techniques read the rest: `resources` (with resource templates), `prompts` and `completion`. Everything they send is a read, so they need no `--allow` flag.
 
-A value vetto makes up (`example` for a file name) may be refused, and that is not a finding. A crash, a hang and a JSON-RPC internal error (`-32603`) are.
+A value vetto makes up (`example` for a file name) may be refused, and that is not a finding. A crash or a hang is. A JSON-RPC internal error (`-32603`) for such a value is only a note: vetto cannot know whether the value does not exist or something else went wrong, such as a missing API key.
 
 ## Resources
 
 | What vetto sends | Fail | Note |
 |---|---|---|
 | `resources/read` of every listed resource | crash, hang, `-32603`; a `blob` that is not base64 (`RES-SEC-002`) | it is refused although it is listed; the uri that comes back is not the one asked for; another `mimeType` than the list says; an image sent as `text` |
-| every template, filled with usable values | the same; for values vetto made up, `-32603` only on 2026-07-28 (`RES-ERR-002`) | the same; `-32603` for made-up values on older versions (`RES-ERR-001`) |
-| each template variable: empty, `0`, `-1` | crash, hang; on 2026-07-28 also `-32603` (`RES-ERR-002`) | `-32603` on older versions (`RES-ERR-001`) |
+| every template, filled with usable values | the same, but `-32603` only for values that come from `examples` or from a listed resource | the same; `-32603` for made-up values |
+| each template variable: empty, `0`, `-1` | crash, hang | `-32603` |
 | each template variable: a path traversal, and the [payloads](security.md) that fit its name | the payload ran, and its proof came back | |
 | a uri that does not exist | crash, hang; on 2026-07-28 also a code other than `-32602` (`RES-ERR-002`), the old code `-32002` (`RPC-CODE-002`), an empty `contents` (`RES-ERR-003`) | on older versions: an answer or an odd code (`RES-ERR-001`) |
 | nothing, the list is enough | a uri whose scheme breaks RFC 3986, such as `my_notes://` (`RES-URI-001`) | |
@@ -24,15 +24,15 @@ The official SDKs turn any exception in a resource function into `-32603`. So "n
 | What vetto sends | Fail | Note |
 |---|---|---|
 | `prompts/get` with the required arguments, then with all of them | crash, hang; an image or audio block that is not base64 or has no valid `mimeType` (`PRM-IMG-001`, `PRM-AUD-001`); `-32603` when vetto did not make the values up | a message without a usable role or content; `-32603` for made-up values |
-| one required argument left out | crash, hang, `-32603` | a normal answer, or another code than `-32602` (`PRM-ERR-002`) |
+| one required argument left out | crash, hang | a normal answer, or another code than `-32602` (`PRM-ERR-002`) |
 | each argument: empty, `0`, `-1` | crash, hang | `-32603` |
 | an unknown argument; a number, `null` or a list instead of text | crash, hang | nothing: official SDKs answer `-32603` here before the server's own code runs |
 | each argument: the [payloads](security.md) that fit its name | the payload ran, and its proof came back | |
-| a prompt that does not exist | crash, hang, `-32603` | a normal answer, or another code than `-32602` (`PRM-ERR-001`) |
+| a prompt that does not exist | crash, hang | a normal answer, or another code than `-32602` (`PRM-ERR-001`) |
 
 A payload that is only repeated in the prompt's text is not a finding. Prompts repeat their arguments; that is what they are for.
 
-The official Python SDK 2.0 to 2.3 answers `-32603` for an unknown prompt and for a missing argument, whatever the server does. 2.4 fixed it. It is still a fail, because clients see an internal error, and the finding says that an update fixes it.
+The official Python SDK 2.0 to 2.3 answers `-32603` for an unknown prompt and for a missing argument, whatever the server does. 2.4 fixed it. So this is a note, which says that an update fixes it: a fail would blame a correct server for its SDK.
 
 ## Completion
 

@@ -15,7 +15,7 @@ from vetto.core.models import (
     TestCase,
     ToolCall,
 )
-from vetto.core.offered import PROMPT, READ
+from vetto.core.offered import NO_PROMPT, PROMPT, READ
 from vetto.core.oracle import Oracle, OracleContext, register
 from vetto.judges.spec import broken, subject, version_of
 from vetto.rules import applies, cite
@@ -91,23 +91,27 @@ class NoUnhandledException(Oracle):
         return self.ok("No unhandled exceptions.")
 
     def _internal(self, call: ToolCall, message: str, step: int, ctx: OracleContext) -> OracleResult:
-        """-32603 for anything but a tool. The official SDKs turn every exception of a handler into it, so for a value
-        vetto made up it proves nothing, unless the version says which code a missing resource must get."""
+        """-32603 for anything but a tool. The official SDKs turn every exception of a handler into it, so it proves
+        a broken rule only for a resource that cannot exist: a value vetto made up may have failed for another
+        reason (no API key), and the official Python SDK 2.0 to 2.3 refuses every wrong prompt request with it."""
         version = version_of(ctx)
         rule = None
         if call.method == READ and call.expect != Expectation.ACCEPT:
             rule = "RES-ERR-002" if applies("RES-ERR-002", version) else "RES-ERR-001"
+        elif call.method == PROMPT and call.expect == Expectation.REJECT:
+            rule = "PRM-ERR-001" if call.tool == NO_PROMPT else "PRM-ERR-002"
         problem = f"{subject(call)} fails with a JSON-RPC internal error (-32603): {message[:200]}"
         if call.expect == Expectation.ANY:
-            problem += (". vetto made this value up. A value the server does not know needs an error of its own: the official "
-                        "SDKs turn any other exception into -32603")
+            quote = cite(rule, version) if rule else ""
+            return self.fail(f"{problem}. vetto made this value up. If the server does not know it, it needs an error of its own: "
+                             "the official SDKs turn any other exception into -32603." + (f" {quote}" if quote else ""),
+                             Severity.LOW, level=Evidence.NOTE, step=step, **({"rule": rule} if quote else {}))
+        if call.method == PROMPT and rule:
+            problem += (". The official Python SDK before 2.4 does this for every server, and a newer one fixes it. With another "
+                        "SDK, look at the handler")
         if rule:
             return broken(self, problem, rule, version, Severity.MEDIUM, step=step)
-        if call.expect == Expectation.ANY:
-            return self.fail(f"{problem}.", Severity.LOW, level=Evidence.NOTE, step=step)
-        old_sdk = " The official Python SDK before 2.4 does this for every server; a newer one fixes it." \
-            if call.method == PROMPT and call.expect == Expectation.REJECT else ""
-        return self.fail(f"{problem}.{old_sdk}", Severity.MEDIUM if call.expect == Expectation.REJECT else Severity.HIGH, step=step)
+        return self.fail(f"{problem}.", Severity.MEDIUM if call.expect == Expectation.REJECT else Severity.HIGH, step=step)
 
 
 @register
