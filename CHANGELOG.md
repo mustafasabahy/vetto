@@ -114,7 +114,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 - Output that breaks only a `format` of its `outputSchema` is a fail when the official TypeScript client refuses it, and says
-  so. Any other broken format is a note. Before, all of them were a fail.
+  so. Any other broken format is a note. No fail any more: a `date-time` with a space, a `time` with a time zone, a `color`.
+  **New fails for a server that was clean before**: a `time` without a time zone, a `duration` with a fraction (`PT1.5S`) or a
+  minus, and an `email` that this client refuses, such as `admin@localhost`.
 - One harmless word such as "phishing" in a description no longer hides an order for the model in the same text.
 - When no tool, resource or prompt was seen at work, a scan says that it could not really test the server. The verdict is
   NO DATA instead of READY. The exit code is still 0.
