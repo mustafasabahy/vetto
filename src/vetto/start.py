@@ -26,7 +26,7 @@ from vetto.consent import shown
 DEMO = "vetto:demo"
 PACKAGES = {"pypi": ("PyPI", "uvx"), "npm": ("npm", "npx -y")}
 IN_FOLDER = (".mcp.json", ".cursor/mcp.json", ".vscode/mcp.json", "claude_desktop_config.json")
-SOURCES = ("claude-desktop", "cursor", "windsurf", "vscode")
+SOURCES = ("claude-desktop", "cursor", "windsurf", "vscode", "claude-code", "gemini", "kiro", "copilot")
 _FILL = re.compile(r"\$\{(?:(env|input):)?([\w.-]+)(?::-([^}]*))?\}")
 _PLACEHOLDER = re.compile(r"(?i)<.*>|\[.*\]|x{3,}|\.{3}|(your|my|insert|enter|replace|paste|put)[ _-].*|.*[ _-]here|change[ _-]?me")
 
@@ -174,8 +174,10 @@ def home_config(source: str) -> Path:
     apps = home / "Library/Application Support" if mac else Path(
         os.environ.get("APPDATA") or home / "AppData/Roaming") if sys.platform == "win32" else Path(
         os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+    # the last four paths: Snyk agent-scan, src/agent_scan/well_known_clients.py (Apache-2.0, see THIRD_PARTY.md)
     paths = dict(zip(SOURCES, (apps / "Claude/claude_desktop_config.json", home / ".cursor/mcp.json",
-                               home / ".codeium/windsurf/mcp_config.json", apps / "Code/User/mcp.json"), strict=True))
+                               home / ".codeium/windsurf/mcp_config.json", apps / "Code/User/mcp.json", home / ".claude.json",
+                               home / ".gemini/settings.json", home / ".kiro/settings/mcp.json", home / ".copilot/mcp-config.json"), strict=True))
     if source not in paths:
         raise ConfigError(f"--from takes one of: {', '.join(SOURCES)}")
     return paths[source]
@@ -214,6 +216,9 @@ def _configs_in(folder: Path) -> list[Server]:
 def client_config(path: Path) -> list[Server]:
     data = _json(path)
     servers = data.get("mcpServers") or data.get("servers")
+    if path == home_config("claude-code"):  # it also keeps the servers that somebody added for one project only
+        here = ((data.get("projects") or {}).get(str(Path.cwd())) or {}).get("mcpServers")
+        servers = {**(servers or {}), **(here or {})}
     if not isinstance(servers, dict) or not servers:
         raise ConfigError(f'{_short(path)} lists no MCP servers (no "mcpServers" or "servers" in it)')
     inputs = {str(i.get("id")): str(i.get("description") or "") for i in data.get("inputs") or [] if isinstance(i, dict)}
@@ -227,8 +232,8 @@ def _entry(path: Path, name: str, raw: dict[str, Any], inputs: dict[str, str], g
     places = {"workspaceFolder": str(folder.resolve()), "userHome": str(Path.home()), "workspaceFolderBasename": folder.resolve().name}
     missing: dict[str, str] = {}
     filled: dict[str, str] = {}  # value -> the name it was filled in for
-    url, program = raw.get("url") or raw.get("serverUrl"), raw.get("command")
-    if raw.get("type") == "sse":
+    url, program = raw.get("httpUrl") or raw.get("url") or raw.get("serverUrl"), raw.get("command")
+    if raw.get("type") == "sse" or (path.parent.name == ".gemini" and url and not raw.get("httpUrl") and not raw.get("type")):  # Gemini: "url" is SSE
         return Server(name, problem="it uses the old SSE transport, which vetto cannot test")
     if not isinstance(url or program, str):
         return Server(name, problem='it has no "command" and no "url"')

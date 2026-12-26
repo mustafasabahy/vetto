@@ -26,7 +26,7 @@ In place of `.mcp.json` you can give:
 | a PyPI package | `vetto scan pypi:your-mcp` |
 | a project folder | `vetto scan ./my-server` (package.json `bin`, pyproject `[project.scripts]`, or `server.py`) |
 | the config of an MCP client | `vetto scan .mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json` or `claude_desktop_config.json` |
-| a server in an app on your computer | `vetto scan --from claude-desktop` (or `cursor`, `windsurf`, `vscode`) |
+| a server in an app on your computer | `vetto scan --from claude-desktop` (or `cursor`, `windsurf`, `vscode`, `claude-code`, `gemini`, `kiro`, `copilot`) |
 | nothing yet | `vetto demo` scans a small server that comes with vetto |
 
 A command you typed runs at once. A package, or a command that comes from a file (also from a `vetto.yaml` that vetto finds in the folder), is shown first, and vetto asks before it runs it. vetto only calls tools that read. More in [docs/first-steps.md](https://github.com/mustafasabahy/vetto/blob/main/docs/first-steps.md).
