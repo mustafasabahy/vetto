@@ -15,6 +15,7 @@ import dataclasses
 import math
 import re
 from collections.abc import Iterator
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Any
@@ -929,13 +930,12 @@ def _nested_extra_probes(name: str, value: Any, base: dict[str, Any], root: dict
     return probes
 
 
-_EXAMPLES: dict[str, dict[str, Any]] = {}
+_EXAMPLES: ContextVar[dict[str, dict[str, Any]]] = ContextVar("examples")  # scans that run at the same time keep their own
 
 
 def set_examples(examples: dict[str, dict[str, Any]]) -> None:
     """Known-good inputs per tool (from config ``examples``). Real test data beats generated data."""
-    _EXAMPLES.clear()
-    _EXAMPLES.update(examples or {})
+    _EXAMPLES.set(dict(examples or {}))
 
 
 def tool_probes(input_schema: dict[str, Any], tool_name: str | None = None) -> ToolProbes:
@@ -954,8 +954,9 @@ def tool_probes(input_schema: dict[str, Any], tool_name: str | None = None) -> T
             base[name] = v
             confident = confident and c
     refs = [n for n in required if is_reference_field(n, resolve(props.get(n, {}), root))]
-    if tool_name and tool_name in _EXAMPLES:
-        base = {**base, **copy.deepcopy(_EXAMPLES[tool_name])}
+    examples = _EXAMPLES.get({}).get(tool_name or "")
+    if examples is not None:
+        base = {**base, **copy.deepcopy(examples)}
         confident = True
         refs = []
     ok, why = is_valid(base, root)
@@ -964,11 +965,10 @@ def tool_probes(input_schema: dict[str, Any], tool_name: str | None = None) -> T
         confident = False
         notes.append(f"Could not build a schema-valid base input ({why}); 'must accept' checks downgraded.")
 
-    examples = _EXAMPLES.get(tool_name or "", {})
     probes: list[Probe] = []
     for name, sub in props.items():
         field = field_probes(name, sub, root, name in required)
-        sample = examples.get(name)
+        sample = (examples or {}).get(name)
         if isinstance(sample, list) and sample:
             # item-count boundaries: fill the list with real items from the example, not generated ones
             unique = bool(resolve(sub, root).get("uniqueItems"))

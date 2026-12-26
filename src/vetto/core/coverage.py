@@ -29,6 +29,7 @@ from vetto.core.models import (
     Verdict,
 )
 from vetto.core.offered import COMPLETE, PROMPT, READ
+from vetto.core.scenario import draft
 from vetto.core.surface import LISTS, MODERN
 from vetto.core.toolspec import wants_key
 from vetto.safety import is_allowed, slow_by_design
@@ -43,6 +44,7 @@ ONLY_ERRORS = "error handling only"  # how the reason starts when nothing vetto 
 TIME_LIMIT = "time limit: "  # how the reason of a case starts that runs.max_seconds left out
 DECLARED = "declared by the server"
 TEXTS, CHANGES = "hidden text and orders in definitions", "definitions compared with the lock file"
+OWN = "valid input only, on items that vetto made itself"
 TASKS_EXTENSION = "io.modelcontextprotocol/tasks"
 
 MRTR = "multi round-trip requests (MRTR)"
@@ -168,7 +170,10 @@ def _tool_rows(run: RunResult, surface: Surface, cfg: Config, needs_client: dict
     slow = {st.call.tool for r in run.results if r.verdict == Verdict.SKIPPED
             for x in r.runs for st in x.observation.steps if st.record.timed_out}
     specs = {t.name: t for t in reversed(run.tools)}
+    account = cfg.safety.sandbox == "account"
+    left = {r.case.tags[0]: r.skip_reason for r in run.results if account and r.skip_reason and ("skipped" in r.case.tags or r.case.meta.get("own"))}
     times = Counter(surface.tool_names)
+    playable = {n for s in [*cfg.scenarios, *draft(run.tools)] for n in (s.create, s.update, s.delete)}
     rows = []
     for name in dict.fromkeys([*surface.tool_names, *specs]):
         notes = [f"listed {times[name]} times under one name, and a call reaches only one of them"] if times[name] > 1 else []
@@ -180,14 +185,15 @@ def _tool_rows(run: RunResult, surface: Surface, cfg: Config, needs_client: dict
             row = _row("tool", name, TESTED, f"{ONLY_ERRORS}: a valid call needs a client feature vetto only declines")
             notes.append(needs_client[name])
         elif name in refused:
-            row = _row("tool", name, TESTED, f"{ONLY_ERRORS}: the tool refused every call",
-                       unlock="--example <parameter>=<real value>, or real arguments under examples: in vetto.yaml")
+            row = _row("tool", name, TESTED, f"{ONLY_ERRORS}: the tool refused every call", unlock=(
+                "--example <parameter>=<real value>, or " if spec.risk == Risk.SAFE else "") + "real arguments under examples: in vetto.yaml")
         elif name in decided:
             row = _row("tool", name, TESTED)
+            notes += [OWN] if account and not is_allowed(spec, cfg.safety)[0] else []
             if name in needs_client:
                 notes.append("a valid call was tested only with a client that declines")
         elif not is_allowed(spec, cfg.safety)[0]:
-            reason, unlock, why = _policy(spec, cfg)
+            reason, unlock, why = (left[name], "", "") if name in left and name not in cfg.safety.tool_denylist else _policy(spec, cfg, name in playable)
             notes += [why] if why else []
             row = _row("tool", name, SKIPPED, reason, unlock=unlock)
         elif name in needs_client:
@@ -239,18 +245,19 @@ def _key(name: str) -> str:
     return json.dumps(name, ensure_ascii=False)  # any name is safe as a quoted YAML key
 
 
-def _policy(tool: ToolSpec, cfg: Config) -> tuple[str, str, str]:
+def _policy(tool: ToolSpec, cfg: Config, playable: bool) -> tuple[str, str, str]:
     """(reason, unlock, detail) for a tool the safety policy keeps vetto from calling."""
     allow = f"safety.tool_allowlist: [{_key(tool.name)}]"
     if tool.name in cfg.safety.tool_denylist:
         return "listed in safety.tool_denylist", "remove it from safety.tool_denylist", ""
     if slow_by_design(tool):
         return "slow by design: it says that it waits on purpose", allow, ""
+    account = "--sandbox account (a test account), or " if playable else ""
     if tool.risk == Risk.DESTRUCTIVE:
-        return "may delete data", "--allow-destructive (sandbox only)", tool.risk_reason
+        return "may delete data", account + "--allow-destructive (throwaway data only)", tool.risk_reason
     if tool.risk == Risk.UNKNOWN:
         return "vetto cannot tell whether it only reads", f"--allow-tool {tool.name}, if it does", ""
-    return "may change data", "--allow-side-effects (sandbox only), or --allow-tool <name> if it only reads", tool.risk_reason
+    return "may change data", account + "--allow-side-effects (throwaway data only)", tool.risk_reason
 
 
 # ----------------------------------------------------------------------------- the rest

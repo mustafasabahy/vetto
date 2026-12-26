@@ -85,6 +85,21 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `run.json` has `surface` (server, protocol version, capabilities, lists) and `coverage`.
 - The `official-servers` workflow also scans empty servers built with six releases of the Python and TypeScript SDKs.
 
+- **Tools that write can be tested without harm.** See `docs/safe-writes.md`. Without one of these, they stay SKIPPED as before:
+  - `--sandbox account` (`safety.sandbox: account`), for a test account. vetto creates items whose names start with
+    `vetto-test-`, with valid input only, and updates or deletes only an item whose id came from its own create call in the
+    same run. A bare `id` counts only after vetto saw it next to its own text. Tools whose name or description says that they
+    act on many items, reach people, cost money or start something stay SKIPPED. At the end, also after Ctrl+C, a time limit or
+    a crash, vetto deletes its items, looks whether they are gone, and names what is left.
+  - `--sandbox ci-ephemeral`: every tool, but only inside a CI job. Anywhere else vetto stops.
+  - `safety.reset`: a command that brings the test data back after each scenario. It is shown before anything runs.
+- **`vetto plan`** shows which tools a scan would call, how often and why it may. It calls no tool. `--details` shows every argument.
+- **Scenarios** (`scenarios:`): what has to hold between create, get, update, delete and list. `vetto init` drafts them as
+  comments. New oracle `relation`. **A fail only for a relation you accepted**, when it breaks again with new items in a fresh
+  process.
+- **`expect:`**: calls with a known answer (`exact`, `contains`, `regex`, `schema`). New oracle `expected`, a fail.
+- The first screen says how many tools were not tested because they may write, and the one command that tests them.
+- An error in `vetto.yaml` names the line.
 - `--example NAME=VALUE` (or `values:` in `vetto.yaml`) gives one real value to every parameter of that name, in
   tools that only read. When a server
   refused every call, the first screen says which value or key would change that.

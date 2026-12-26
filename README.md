@@ -106,7 +106,7 @@ vetto has no checks for change notifications, sampling, tasks or OAuth login, an
 Coverage: what this run tested and what it did not · MCP 2026-07-28
  lists               TESTED             4   tools/list, resources/list, resources/templates/list, prompts/list
  tools               TESTED            13   echo, get-annotated-message, get-env, …
- tools               SKIPPED            9   gzip-file-as-resource, …   may change data → --allow-side-effects (sandbox only)
+ tools               SKIPPED            9   gzip-file-as-resource, …   may change data → --allow-side-effects (throwaway data only)
  resources           TESTED             8   demo://resource/static/document/architecture.md, …
  resource templates  TESTED             4   demo://resource/dynamic/text/{resourceId}, …
  prompts             TESTED             4   simple-prompt, args-prompt, completable-prompt, resource-prompt
@@ -134,6 +134,8 @@ A tool that answers bad input with `isError: true` is doing its job, and that is
 
 Accepting input the schema forbids is a **note**: many servers coerce `"5"` to `5` on purpose. Run with `--strict` (Action: `strict: true`) to make clear violations (out of range, wrong type, a missing required field) fail.
 
+You can add rules of your own in `vetto.yaml`: what has to hold between create, get, update, delete and list (`scenarios:`, which `vetto init` drafts for you), and calls with a known answer (`expect:`). Only rules you accepted can fail.
+
 Every finding comes with what was expected, what actually happened, a reproduce command and a stable id (`vf-...`) for baselines and waivers. Findings that share a tool, a failing check and a message are grouped into **root causes**, because nineteen symptoms are often four bugs.
 
 ## Options you may need
@@ -145,7 +147,8 @@ vetto scan "npx -y my-server" --env API_KEY           # pass on one variable of 
 vetto scan "python my_server.py" --example path=/data/a.csv   # one real value, when every call is refused
 vetto scan https://host/mcp --header "Authorization: Bearer $TOKEN"
 vetto scan "python my_server.py" --allow-tool add     # also call one tool that vetto took for a write
-vetto scan "python my_server.py" --allow-side-effects --allow-destructive   # all of them: only with test data
+vetto plan "python my_server.py" --sandbox account    # show every call first, and call nothing
+vetto scan "python my_server.py" --sandbox account    # on a test account: test the tools that write, with items of vetto's own
 vetto doctor                                          # is everything there that vetto may need?
 ```
 
@@ -193,6 +196,7 @@ Exit codes: `0` passed, `1` a fail at or above `fail-on` (default `low`), `2` in
 vetto is built to be pointed at real systems, so it is careful by default:
 
 - Tools that may write or delete are **never called** unless you allow it. Risk comes from MCP annotations first, then from the tool name.
+- With `--sandbox account` vetto updates and deletes **only items it made itself in the same run**. Tools whose name or description says that they act on many items, reach people or cost money stay out. At the end it deletes its items and names what is left. See [testing tools that write](https://github.com/mustafasabahy/vetto/blob/main/docs/safe-writes.md).
 - Security payloads are harmless proofs (`expr A \* B` with random numbers, reading `/etc/passwd`), never destructive commands, and only go to tools you allowed.
 - A package, or a command from a config file, is shown and confirmed before it runs. Without a terminal it needs `--yes`.
 - The configs in your home folder are read only when you name the app with `--from`.

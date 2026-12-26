@@ -45,3 +45,13 @@
 **A number sent as text is said to be harmless.** The Python SDK turns `"7"` into 7 for every server, so the note is true but tells the author nothing about their code. It stays a note in every report, and comes last on the first screen.
 
 **The first screen says what was seen.** A suggested fix is only given for what a finding shows, and a clean result says "no problems in what it checked", because vetto cannot know more than that.
+
+**On a test account only the answer of a create call says what is vetto's.** Not a name that looks right, not the newest entry of a list. A bare `id` in that answer may be the number of something else, so it counts only after vetto saw it next to its own text. When there is no id, or nothing confirms it, vetto leaves the item and names it. One item too many is a nuisance, a deleted item of a user is damage.
+
+**Missing is not the same as gone.** A list may leave something out for many reasons. Before the delete vetto takes only the get tool's word that an item is gone, and only when the same tool showed it before.
+
+**The same gate stands before every tool call.** The scan, the raw messages, the confirmation and the cleanup all pass `Ledger.refuse`. A mistake in the code that builds a call then leads to a skipped check, not to a write.
+
+**The plan runs the code of the scan.** `vetto plan` puts a stand-in in place of the server and lets the ordinary steps run. A list written by hand would be wrong after the next change.
+
+**A guess from tool names is a draft.** Earlier versions judged create, read, update and delete by their names, and were often wrong. Now vetto writes its guess into `vetto.yaml` as comments, and only a line that a person accepted can fail.

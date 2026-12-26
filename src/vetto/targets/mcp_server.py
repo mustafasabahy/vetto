@@ -13,6 +13,7 @@ from mcp_types import MISSING_REQUIRED_CLIENT_CAPABILITY
 
 from vetto.config import MCPTargetConfig
 from vetto.core.frames import Watch
+from vetto.core.ledger import answer_of, as_asked, dicts, fields_of, plain, purpose
 from vetto.core.models import (
     TOOL_CALL,
     Observation,
@@ -41,23 +42,11 @@ _ID_RE = re.compile(r'(?i)"?\b(?:[a-z_]*id)\b"?\s*[:=]\s*"?([A-Za-z0-9_\-]+)"?')
 
 
 def extract_capture(rec: ToolCallRecord) -> Any:
-    """Pull an identifier out of a create-style response (structured content first, then text)."""
-    s = rec.structured
-    if isinstance(s, dict):
-        for key in ("id", *[k for k in s if k.lower().endswith("id")]):
-            if key in s and isinstance(s[key], (str, int)):
-                return s[key]
-        for v in s.values():
-            if isinstance(v, dict) and "id" in v:
-                return v["id"]
-    try:
-        data = json.loads(rec.result_text)
-        if isinstance(data, dict):
-            for key in ("id", *[k for k in data if k.lower().endswith("id")]):
-                if key in data:
-                    return data[key]
-    except (ValueError, TypeError):
-        pass
+    """The id in the answer of a create call: note_id for create_note, else "id", else the first other one, else one in a text."""
+    own = plain(purpose(ToolSpec(name=rec.tool))[1]) + "id"
+    found = [(plain(k), v) for d in dicts(answer_of(rec)) for k, v in d.items() if plain(k).endswith("id") and type(v) in (str, int)]
+    if found:
+        return min(found, key=lambda f: (f[0] != own, f[0] != "id"))[1]
     m = _ID_RE.search(rec.result_text or "")
     return m.group(1) if m else None
 
@@ -165,6 +154,8 @@ class MCPServerTarget(Target):
     async def call(self, tool: str, args: dict[str, Any], method: str = TOOL_CALL,
                    timeout: float | None = None) -> tuple[ToolCallRecord, bool]:
         """Returns (record, server_alive_after)."""
+        if method == TOOL_CALL:
+            self._allow(tool, args)
         rec, answer = await self.conn.call(tool, args, timeout, method)
         if method == TOOL_CALL:
             self._check_output_schema(tool, rec, answer)
@@ -185,6 +176,10 @@ class MCPServerTarget(Target):
                         await self.conn.reconnect()
         return rec, alive
 
+    def _allow(self, tool: str, args: dict[str, Any]) -> None:
+        if self.refuse is not None and (why := self.refuse(tool, args)):
+            raise CaseSkipped(f"vetto did not call {tool}: {why}")
+
     def _check_output_schema(self, tool: str, rec: ToolCallRecord, answer: Answer | None) -> None:
         spec = next((t for t in self._tools if t.name == tool), None)
         if spec is None or not spec.output_schema or rec.is_error or rec.protocol_error or rec.timed_out:
@@ -202,6 +197,7 @@ class MCPServerTarget(Target):
         obs = Observation()
         t0 = time.perf_counter()
         captures: dict[str, Any] = {}
+        shown: dict[str, Any] = {}  # the fields of the answers so far, for "item.version"
         if "wire" in case.meta:
             await self._raw(case, obs)
             return obs
@@ -212,12 +208,17 @@ class MCPServerTarget(Target):
         for call in case.calls or []:
             args = dict(call.arguments)
             for arg_name, cap in call.use_captures.items():
-                if cap in captures:
-                    args[arg_name] = captures[cap]
+                name, _, field = cap.strip("[]").partition(".")
+                if (value := shown.get(field) if field else captures.get(name)) is None:
+                    raise CaseSkipped(f"'{call.tool}' needs '{arg_name}', and no answer before it gave one")
+                if spec := next((t for t in self._tools if t.name == call.tool), None):
+                    value = as_asked(value, fields_of(spec)[0].get(arg_name, {}), spec.input_schema or {})
+                args[arg_name] = [value] if cap.startswith("[") else value
             rec, alive = await self.call(call.tool, args, call.method, case.meta.get("timeout"))
             schema_err = rec.output_schema_error
             if call.capture_as:
                 captures[call.capture_as] = extract_capture(rec)
+            shown |= {plain(k): v for d in dicts(answer_of(rec)) for k, v in d.items() if v is not None}
             obs.steps.append(StepOutcome(call=call.model_copy(update={"arguments": args}), record=rec,
                                          server_alive_after=alive, output_schema_error=schema_err))
         obs.duration_ms = (time.perf_counter() - t0) * 1000
@@ -237,6 +238,9 @@ class MCPServerTarget(Target):
         obs.exchange, obs.meta = ex, {"limit": self._limit, "messages": ex.shown()}
 
     async def _play(self, scripts: list[list[Any]], greet: bool, grace: float) -> list[Exchange]:
+        for m in (m for script in scripts for m in script if isinstance(m, dict) and m.get("method") == TOOL_CALL):
+            params = m.get("params")
+            self._allow(str(params.get("name")), params.get("arguments") or {}) if isinstance(params, dict) else None
         await self.conn.close()
         hs = self.conn.handshake
         assert hs is not None
@@ -258,6 +262,8 @@ class MCPServerTarget(Target):
 
         calls = case.calls or []
         results: list[tuple[ToolCallRecord, bool] | None] = [None] * len(calls)
+        for c in calls:  # before the first of them goes out
+            self._allow(c.tool, c.arguments)
 
         async def one(i: int) -> None:
             results[i] = await self.call(calls[i].tool, dict(calls[i].arguments))

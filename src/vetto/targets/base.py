@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from typing import Any
 
 from vetto.core.frames import Watch
@@ -12,6 +12,7 @@ from vetto.core.toolspec import Seen
 class Target(ABC):
     kind: TargetKind
     needs_client: Collection[str] = ()  # tools that asked for something only a client can offer
+    refuse: Callable[[str, dict[str, Any]], str] | None = None  # why a tool call must not go out, or "". None: nothing is watched
 
     @abstractmethod
     async def start(self) -> None: ...

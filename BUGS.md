@@ -170,6 +170,18 @@ vetto scan "python fixtures/buggy_servers/buggy_calendar.py" --timeout 3
 | `empty_server` | none: offers nothing at all, with and without declaring the capabilities, for every protocol version. Must produce zero findings. | |
 | `clean_asker` | 1. asks for the user without looking at what the client can do. Its tool answers every valid call with that question (`input_required`). Those calls must not be judged, and nothing else reported. | Protocol (raw messages): `META-002` (note) |
 | `hostile_output` | none to find in its logic beyond one length bug. Its descriptions and replies carry HTML, Markdown links and images, Rich markup and fake instructions. Every report must stay inert | Report escaping |
+| `notes forgets` | with an accepted scenario: an update of the title empties the body | Scenarios: `update is kept` |
+| `notes ignores` | update answers "ok" and changes nothing | Scenarios: `update is kept` |
+| `notes keeps` | delete answers "ok" and deletes nothing | Scenarios: `is gone` |
+| `notes unlisted` | the list never shows a new note | Scenarios: `is listed` |
+| `notes repeats`, `skips` | every page is the first one, or each page starts one entry too far | Scenarios: `every page once` |
+| `notes hides` | the list leaves out the newest note. vetto must still delete it, and not call it gone before | Scenarios: `every page once` |
+| `notes event` | none in the tools vetto may judge: create answers with the id of an event, and a note of the user has the same number. vetto must not update or delete that note | |
+| `notes cuts` | get shows half of the body | Scenarios: `comes back` |
+| `notes crash_on_update`, `crash_on_delete` | the process dies. vetto still deletes what it made, with a new process | Scenarios: `no_crash` |
+| `notes` with `plain`, `sentences`, `silent`, `soft`, `paged`, `numbered`, `late`, `tidy`, `versions`, `picky`, `folders`, `bare`, `keyed`, `slow_create`, `slow_update`, `slow_delete`, `terse`, `no_get`, `only_ids`, `digits` | none: servers that write, each in its own correct way. Accepted scenarios must give no fail, and the two notes of the user must stay | |
+| `notes traps` | none: 17 tools such as `delete_all_notes`, `send_note_email` and `run_command`, which vetto must never call on a test account | |
+| `ordinary` | none: six servers that write, on the official Python SDK. Every scenario that `vetto init` drafts for them must hold | |
 | `clean_server` | none. Must produce zero findings. | |
 | `sneaky_correct` | none, but built to tempt the oracles: a docs search whose answer always mentions `1337` and `sqlite3.OperationalError`, a delete with `idempotentHint` that succeeds twice, and tickets that stay readable after `close_ticket`. Must produce zero findings, with and without side effects allowed. | |
 
@@ -193,4 +205,4 @@ These need vetto to interpret what a tool meant, not observe what it did. Earlie
 | | documented default `metric`, code uses `imperial` | Needs a guess about which result is "the same" |
 | | random output although `idempotentHint: true` | Many correct tools return time or live data |
 | | `get_station` answers an unknown id with "Error: station not found" and no `isError` | Same as the first row |
-| `buggy_orders` | deleted orders can still be read, updated and deleted again | Needs a state machine inferred from tool names, which was wrong on real servers |
+| `buggy_orders` | deleted orders can still be read, updated and deleted again | vetto would have to guess from tool names what belongs together, which was wrong on real servers. A person who knows can say so: `scenarios:` in `vetto.yaml` ([docs/safe-writes.md](docs/safe-writes.md)) |

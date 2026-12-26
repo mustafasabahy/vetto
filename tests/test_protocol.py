@@ -103,10 +103,10 @@ def raw_messages(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(Runner, "_raw_messages", RAW_MESSAGES)
 
 
-def scan_all(jobs: list[tuple[str, dict[str, Any]]], server: str = "buggy_protocol ") -> list[RunResult]:
+def scan_all(jobs: list[tuple[str, dict[str, Any]]], server: str = "buggy_protocol ", seconds: float = 2.5) -> list[RunResult]:
     configs = [server_config(f"{server}{args}".strip(), **runs) for args, runs in jobs]
     for cfg in configs:
-        cfg.runs.timeout_seconds, cfg.techniques = 2.5, ["protocol"]
+        cfg.runs.timeout_seconds, cfg.techniques = seconds, ["protocol"]
     return run_all(configs)
 
 
@@ -165,7 +165,8 @@ def test_correct_servers_get_no_fail_from_raw_messages() -> None:
     """Three of them are ordinary servers on the official SDK. tutorial_server and shop have notes of their own."""
     clean = ["clean_server", "sneaky_correct", *(f"{s} {v}" for v in VERSIONS for s in ("clean_surface", "empty_server bare", "empty_server declared"))]
     names = ["tutorial_server", "shop", *clean]
-    for name, result in zip(names, scan_all([(n, {}) for n in names], server=""), strict=True):
+    # they answer everything, so a long limit costs nothing. A busy computer may take 3 seconds to start one
+    for name, result in zip(names, scan_all([(n, {}) for n in names], server="", seconds=15), strict=True):
         assert not [f for f in result.findings() if f.evidence == F], (name, said(result))
         assert name not in clean or not result.findings(), (name, said(result))
         assert next(r for r in result.coverage if r.name == coverage.RAW).status == coverage.TESTED, name

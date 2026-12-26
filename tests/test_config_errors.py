@@ -59,16 +59,16 @@ def test_top_level_list_is_rejected(tmp_path: Path) -> None:
 def test_unknown_field_shows_its_path(tmp_path: Path) -> None:
     msg = _error(_write(tmp_path, VALID + "runs:\n  repeets: 3\n"))
     assert "1 problem:" in msg
-    assert "  runs.repeets: unknown field (check the spelling)" in msg
+    assert "  line 6, runs.repeets: unknown field (check the spelling)" in msg
 
 
 def test_every_problem_is_listed_with_its_path(tmp_path: Path) -> None:
     text = VALID + "runs:\n  seed: not-a-number\ntechniques: [boundary, 7]\n"
     msg = _error(_write(tmp_path, text.replace("mcp_server", "spaceship")))
     assert "problems:" in msg
-    assert "  target.kind: " in msg
-    assert "  runs.seed: " in msg
-    assert "  techniques[1]: " in msg
+    assert "  line 2, target.kind: " in msg
+    assert "  line 6, runs.seed: " in msg
+    assert "  line 7, techniques[1]: " in msg
 
 
 def test_missing_required_section(tmp_path: Path) -> None:

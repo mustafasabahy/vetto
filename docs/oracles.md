@@ -21,6 +21,8 @@ An oracle decides whether a test passed. Every oracle is a rule about what the s
 | `environment` | no value of an environment variable comes back in anything the server sends |
 | `definition_text` | a definition holds no hidden text and no orders for the model |
 | `definition_change` | a definition is as it was when the lock file was written |
+| `relation` | a relation that a person accepted under `scenarios:` holds between create, get, update, delete and list |
+| `expected` | the answer to a call under `expect:` is as `vetto.yaml` says |
 | `refuses` | a request for something that does not exist, or is not declared, gets the error the specification names |
 
 A tool that answers bad input with `isError: true` passes. Slowness on its own is never a finding.
@@ -42,6 +44,7 @@ What follows:
 - **Exit code.** A fail at or above `--fail-on` (default `low`) fails the run. Notes never do.
 - **SARIF.** A fail gets the level of its severity. A note is a `note`.
 - **Confirmation.** Each fail runs again, alone, in a fresh server process (up to `runs.max_confirmations`, default 40 per scan; past that, a fail is reported without it; raw messages do not count towards it). If it happens again, the report says "Happened again in a fresh server process". If it does not, it becomes a note, except a crash during a call: the process really died, so it stays a fail and the report says it may depend on earlier calls. A hang that does not happen again is a note, because a busy computer looks the same. Over HTTP, vetto cannot restart the server, so the second run goes to the same server.
+- **What a person accepted.** vetto drafts scenarios from names, and a draft never judges anything. Only a relation that stands uncommented in `vetto.yaml` can fail, and only after it broke again with new items ([safe-writes.md](safe-writes.md)).
 - **Raw messages.** A crash or a hang after a message that follows the protocol is a fail. After a message that breaks it (a line that is not JSON, `"jsonrpc": "1.0"`, two requests with one id, a request before `initialize`) it is a note: the client was wrong first, and the official Go SDK ends the process for the first two by itself.
 - **Silence.** That something did not arrive can only be seen by waiting. So a check for silence listens for a fixed time and then sends one more request. It passes only when that one is answered, and says how long vetto waited.
 - **Precedence.** When one case has a fail and a note, the fail decides, whatever the note's severity.

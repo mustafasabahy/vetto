@@ -12,7 +12,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated, Any, NoReturn
+from typing import Annotated, Any, Literal, NoReturn
 
 import typer
 import yaml
@@ -41,6 +41,7 @@ from vetto.config import (
     TargetConfig,
     format_validation_error,
     load_config,
+    sandbox_problem,
     secrets_in,
 )
 from vetto.core.models import RunResult
@@ -181,9 +182,12 @@ def _resolve_config(target: str | None, config: Path | None, *, source: str | No
             if (mcp := cfg.target.mcp) and (mcp.env or mcp.headers or mcp.cwd):
                 mcp._ref = shlex.quote(str(config))
             if found and run:  # it may have come with a cloned folder
-                _say("\n     ".join(["Found vetto.yaml:", *Server("vetto.yaml", mcp, source="vetto.yaml").shown()]))
+                reset = [f"then, after each scenario: {cfg.safety._written}"] if cfg.safety.reset else []
+                _say("\n     ".join(["Found vetto.yaml:", *Server("vetto.yaml", mcp, source="vetto.yaml").shown(), *reset]))
                 if sys.stdin.isatty() and not yes:  # without a terminal it runs, as in 0.2: that is what CI jobs rely on
                     _confirm(Server("vetto.yaml", mcp))
+                elif reset and not yes:
+                    _stop("vetto.yaml has a second command, under safety.reset. Read it above, then add --yes, or name the file: -c vetto.yaml")
         else:
             note, servers = find(target, source)
             if note:
@@ -199,6 +203,10 @@ def _resolve_config(target: str | None, config: Path | None, *, source: str | No
     for key in ("allow_side_effects", "allow_destructive"):
         if flags.get(key):
             setattr(cfg.safety, key, True)
+    if flags.get("sandbox") == "auto":
+        _say("vetto cannot start servers in a sandbox yet, so tools that write are not tested. This scan stays read-only.", "yellow")
+    elif flags.get("sandbox"):
+        cfg.safety.sandbox = flags["sandbox"]
     cfg.safety.tool_allowlist += flags.get("allow_tool") or []
     for text in flags.get("example") or []:
         name, equals, value = text.partition("=")
@@ -217,7 +225,22 @@ def _resolve_config(target: str | None, config: Path | None, *, source: str | No
         Config.model_validate(cfg.model_dump())
     except ValidationError as e:
         _stop(format_validation_error(e))
+    if run and (problem := sandbox_problem(cfg)):
+        _stop(problem)
     return cfg
+
+
+def _warn(cfg: Config) -> None:
+    """What this scan may change, before it starts."""
+    safety = cfg.safety
+    if (deletes := safety.allows("allow_destructive")) or safety.allows("allow_side_effects"):
+        _say("Warning: vetto will call tools that write" + (" and delete" if deletes else "")
+             + ", for real. Use a server with test data only.", "bold yellow")
+    if safety.sandbox == "account":
+        _say("vetto will write to this account: only items of its own, with names that start with vetto-test. It deletes them again "
+             "and says what is left. To see every call first: vetto plan", "yellow")
+    if safety.reset:
+        _say(f"After each scenario vetto runs: {safety._written or safety.reset}", "yellow")
 
 
 def _failed(mcp: MCPTargetConfig) -> str:
@@ -254,9 +277,8 @@ def _ask_and_retry(e: StartFailure, mcp: MCPTargetConfig, asked: set[str]) -> bo
     return bool(got)
 
 
-def _scan(cfg: Config, lock: bool = False, diff: bool = False) -> RunResult:
-    """Run a scan with live progress, or only compare what the server lists. A server that does not start ends vetto here,
-    with exit code 4."""
+def _scan(cfg: Config, what: Literal["run", "diff", "plan"] = "run", lock: bool = False) -> Any:
+    """Run a scan with live progress, or only compare or plan it. A server that does not start ends vetto here, with exit code 4."""
     from vetto.core.runner import Runner
 
     assert cfg.target.mcp
@@ -273,9 +295,14 @@ def _scan(cfg: Config, lock: bool = False, diff: bool = False) -> RunResult:
             runner.say = lambda text, prog=prog: prog.console.print(Text(text, style="dim"))  # type: ignore[misc]
             runner.locks = lock
             try:
-                return asyncio.run(runner.diff() if diff else runner.run())
+                return asyncio.run(getattr(runner, what)())
+            except ConfigError as e:
+                _stop(str(e))
             except TargetUnreachable as e:
                 failure = e
+            finally:  # also after Ctrl+C
+                for line in runner.book.summary():
+                    prog.console.print(Text(printable(line)), soft_wrap=True)
         if not (isinstance(failure, StartFailure) and _ask_and_retry(failure, cfg.target.mcp, asked)):
             _not_started(failure, cfg.target.mcp)
 
@@ -345,6 +372,9 @@ ExampleOpt = Annotated[list[str] | None, typer.Option(
     "--example", help="NAME=VALUE: a real value for every parameter called NAME, such as path=/data/a.csv. Repeatable.")]
 BaselineOpt = Annotated[Path | None, typer.Option(
     "--baseline", help="vetto.lock.json from 'vetto lock': findings listed there do not fail the run")]
+SandboxOpt = Annotated[str | None, typer.Option(
+    "--sandbox", help="account: also test tools that write, on a test account, and only with items vetto makes itself. "
+                      "ci-ephemeral: call every tool, only in a CI job whose data is thrown away")]
 ChangeOpt = Annotated[bool, typer.Option(
     "--fail-on-change", help="A tool, resource or prompt that is not as it was in the lock file is a fail, not a note")]
 TechOpt = Annotated[str | None, typer.Option("--techniques", "-t", help=f"Comma list. Default: all ({','.join(ALL_TECHNIQUES)})")]
@@ -355,8 +385,8 @@ def scan(
     target: Target = None,
     config: ConfigOpt = None,
     techniques: TechOpt = None,
-    allow_side_effects: Annotated[bool, typer.Option("--allow-side-effects", help="Also call tools that may write data (sandbox only!)")] = False,
-    allow_destructive: Annotated[bool, typer.Option("--allow-destructive", help="Also call tools that may delete data (sandbox only!)")] = False,
+    allow_side_effects: Annotated[bool, typer.Option("--allow-side-effects", help="Also call every tool that may write, for real. Only with data you can lose")] = False,
+    allow_destructive: Annotated[bool, typer.Option("--allow-destructive", help="Also call every tool that may delete, for real. Only with data you can lose")] = False,
     timeout: Annotated[float | None, typer.Option(help="Per-call timeout in seconds")] = None,
     seed: Annotated[int | None, typer.Option(help="Random seed")] = None,
     output: Annotated[Path | None, typer.Option("--output", "-o", help="Report directory")] = None,
@@ -377,25 +407,36 @@ def scan(
     quick: Annotated[bool, typer.Option("--quick", help="One minute at most: the most telling checks of each tool")] = False,
     full: Annotated[bool, typer.Option("--full", help="Every check, however long it takes (the default in CI)")] = False,
     details: Annotated[bool, typer.Option("--details", help="Print every finding, not only the first screen")] = False,
-    sandbox: Annotated[str | None, typer.Option("--sandbox", help="auto: not available yet, the scan stays read-only")] = None,
+    sandbox: SandboxOpt = None,
 ) -> None:
     """Test a server: a command, a package, a URL, a folder or a client config. Read-only unless you say otherwise."""
     cfg = _resolve_config(target, config, source=source, server=server, yes=yes, env=env, header=header, techniques=techniques,
                           allow_side_effects=allow_side_effects, allow_destructive=allow_destructive, allow_tool=allow_tool,
                           timeout=timeout, seed=seed, output=output, formats=formats, fail_on=fail_on, strict=strict,
-                          baseline=baseline, fail_on_change=fail_on_change, example=example)
+                          baseline=baseline, fail_on_change=fail_on_change, example=example, sandbox=sandbox)
     if quick and full:
         _stop("--quick and --full exclude each other.")
     if quick or full:
         cfg.runs.max_seconds = QUICK_SECONDS if quick else None
     elif "max_seconds" not in cfg.runs.model_fields_set and not os.environ.get("CI"):
         cfg.runs.max_seconds = DEFAULT_SECONDS
-    if sandbox:
-        _say("vetto cannot start servers in a sandbox yet, so tools that write are not tested. This scan stays read-only.", "yellow")
-    if cfg.safety.allow_side_effects or cfg.safety.allow_destructive:
-        _say("Warning: vetto will call tools that write" + (" and delete" if cfg.safety.allow_destructive else "")
-             + ", for real. Use a server with test data only.", "bold yellow")
+    _warn(cfg)
     raise typer.Exit(_execute(cfg, details))
+
+
+@app.command()
+def plan(target: Target = None, config: ConfigOpt = None, server: ServerOpt = None, source: FromOpt = None, yes: YesOpt = False, env: EnvOpt = None,
+         header: HeaderOpt = None, sandbox: SandboxOpt = None, allow_side_effects: Annotated[bool, typer.Option("--allow-side-effects")] = False,
+         allow_destructive: Annotated[bool, typer.Option("--allow-destructive")] = False, allow_tool: AllowToolOpt = None, example: ExampleOpt = None,
+         techniques: TechOpt = None, details: Annotated[bool, typer.Option("--details", help="Print every argument of every call")] = False) -> None:
+    """Show which tools a scan would call, how often and why it may. Starts the server and calls no tool."""
+    from vetto.core.plan import lines
+
+    cfg = _resolve_config(target, config, source=source, server=server, yes=yes, env=env, header=header, techniques=techniques, sandbox=sandbox,
+                          allow_side_effects=allow_side_effects, allow_destructive=allow_destructive, allow_tool=allow_tool, example=example)
+    assert cfg.target.mcp
+    for text, style in lines(_scan(cfg, "plan"), cfg, details, " ".join(["vetto plan", *map(shlex.quote, sys.argv[2:])])):
+        _out(text, style)
 
 
 @app.command()
@@ -454,13 +495,15 @@ def lock(
     header: HeaderOpt = None,
     allow_tool: AllowToolOpt = None,
     example: ExampleOpt = None,
+    sandbox: SandboxOpt = None,
 ) -> None:
     """Scan, then save today's findings and definitions. Later runs with --baseline fail only on new findings."""
     from vetto.analysis.definitions import counted
     from vetto.baseline import write_lock
 
     cfg = _resolve_config(target, config, source=source, server=server, yes=yes, env=env, header=header, allow_tool=allow_tool,
-                          allow_side_effects=allow_side_effects, allow_destructive=allow_destructive, example=example)
+                          allow_side_effects=allow_side_effects, allow_destructive=allow_destructive, example=example, sandbox=sandbox)
+    _warn(cfg)
     # a lock records everything found now, whatever the old baseline said and however long it takes
     cfg.report.baseline = cfg.runs.max_seconds = None
     result = _scan(cfg, lock=True)
@@ -495,7 +538,7 @@ def diff(
                           baseline=baseline, fail_on_change=fail_on_change)
     cfg.report.baseline = path = cfg.report.baseline or "vetto.lock.json"
     _check_lock(cfg)
-    run = _scan(cfg, diff=True)
+    run = _scan(cfg, "diff")
     assert cfg.target.mcp and run.surface
     if run.surface.unsupported:
         err.print(f"[red]Nothing was compared:[/] {escape(printable(run.surface.unsupported))}")
@@ -623,6 +666,8 @@ def replay(
         t.offer_client(offer_client_features)
         await t.start()
         try:
+            if any(c.use_captures for c in calls):
+                await t.tools()  # an id goes out in the type that the tool asks for
             obs = await t.execute(case)
         finally:
             await t.stop()
@@ -722,21 +767,34 @@ def schema(
 
 @app.command()
 def init(path: Annotated[Path, typer.Option("--path")] = Path("vetto.yaml")) -> None:
-    """Interactive wizard that writes vetto.yaml."""
+    """Interactive wizard that writes vetto.yaml. It starts the server once, to read its list of tools, and calls none."""
+    from vetto.core.scenario import as_yaml, draft
+
     if path.exists() and not typer.confirm(f"{path} exists. Overwrite?", default=False):
         raise typer.Exit()
     cmd = typer.prompt("Command that starts your MCP server (or its http URL)", default="python server.py")
     transport = "http" if cmd.startswith("http") else "stdio"
     where = "url" if transport == "http" else "command"
+    cfg = Config.model_validate({"target": {"mcp": {"transport": transport, where: cmd}}})
     for value, name in secrets_in(MCPTargetConfig.model_validate({"transport": transport, where: cmd})).items():
         cmd = cmd.replace(value, f"${{{name}}}")  # a secret never goes into the file
         console.print(f"[yellow]Kept a secret out of {path}: set {name} in your shell before you scan.[/]")
     mcp = {"transport": transport, where: cmd}
     data: dict[str, Any] = {"target": {"kind": "mcp_server", "mcp": mcp}}
-    side = typer.confirm("Is this a sandbox where tools may create/change data?", default=False)
-    data["safety"] = {"allow_side_effects": side, "allow_destructive": False}
+    if typer.confirm("Is this a sandbox: a test account where vetto may create, change and delete items of its own?", default=False):
+        data["safety"] = {"sandbox": "account"}
     data["report"] = {"formats": ["terminal", "json", "markdown"], "fail_on": "low"}
     path.write_text("# vetto configuration. Docs: docs/config.md\n" + yaml.safe_dump(data, sort_keys=False))
+    try:
+        guessed = draft(_scan(cfg, "plan").tools)
+    except typer.Exit:
+        guessed = []
+        _say(f"So {path} has no draft of scenarios. The rest of it is ready.")
+    if guessed:
+        with path.open("a", encoding="utf-8") as f:
+            f.write("\n" + as_yaml(guessed))
+        console.print(f"vetto drafted {len(guessed)} scenario(s) at the end of the file, as comments: what create, get, update and delete have to do. "
+                      "Read them, and take the # away from what is right.")
     console.print(f"[green]Wrote {path}.[/] Next: [bold]vetto scan -c {path}[/]")
 
 
