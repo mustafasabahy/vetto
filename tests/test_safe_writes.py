@@ -571,15 +571,16 @@ def _command(cfg: Config, *more: str) -> list[str]:
     return [sys.executable, "-m", "vetto", "scan", cfg.target.mcp.command, "--sandbox", "account", "--techniques", "boundary", "-o", str(OUT), *more]
 
 
-def test_ctrl_c_while_the_server_makes_an_item(tmp_path: Path) -> None:
-    cfg = notes(tmp_path, "slow_create", None)
+@pytest.mark.parametrize("kinds", ["slow_create", "slow_update", "slow_delete", "slow_delete no_get"])
+def test_ctrl_c_while_the_server_writes(tmp_path: Path, kinds: str) -> None:
+    cfg, step = notes(tmp_path, kinds, None), kinds.split()[0].removeprefix("slow_")
     p = subprocess.Popen(_command(cfg), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env={**os.environ, "HOME": str(tmp_path)})
     log, end = folder(cfg) / "log", time.monotonic() + 40
-    while not (log.exists() and "create_note" in log.read_text().rpartition("tools/call")[2]) and time.monotonic() < end:
+    while not (log.exists() and f"{step}_note" in log.read_text().rpartition("tools/call")[2]) and time.monotonic() < end:
         time.sleep(0.1)
     p.send_signal(signal.SIGINT)
     out, _ = p.communicate(timeout=40)
-    assert p.returncode in (130, -2, 2) and [n for n, _ in calls(cfg)][-3:].count("delete_note") == 1, out
+    assert p.returncode in (130, -2, 2) and [n for n, _ in calls(cfg)].count("delete_note") == 1, out
     assert set(stored(cfg)) == set(USERS) and "vetto made 1 test item: 1 deleted and gone." in out, out
 
 

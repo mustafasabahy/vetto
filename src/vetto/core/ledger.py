@@ -220,6 +220,7 @@ class Item:
     sure: bool = False  # it is vetto's beyond doubt: it may be updated and deleted
     readable: bool = False  # a get showed it, so a refusal afterwards means that it is gone
     visible: bool = False  # a list showed it, so after a delete that went well a missing entry means that it is gone
+    leaving: asyncio.Future[ToolCallRecord] | None = None  # the delete call that is on its way
     looked: bool = False  # vetto gave it the time to show up before the delete
     deleted: bool = False  # a delete answered without an error. Never a second one: the id may name something new by then
 
@@ -568,17 +569,19 @@ class Ledger:
     async def remove(self, item: Item, steps: list[StepOutcome]) -> float:
         """Delete one item, unless that is done, and look. Returns the seconds until it was gone."""
         tool = self.tools.get(item.scenario.delete or "")
-        (state, _), _ = await self.settle(steps, lambda: self.now(item, steps), lambda x: x[0] != "unknown" or bool(x[1]) or item.looked)
-        item.looked = True
-        if state == "gone" or item.deleted:
-            item.state = state
-            return 0
-        args, uses, why = self.fill(tool, DELETE, item.thing, item) if tool else ({}, {}, "the server has no tool that vetto could delete it with")
-        if why or not tool:
-            item.state, item.why = state, item.why or why
-            return 0
-        rec = await self.send(tool.name, args, uses, steps)
-        item.deleted, item.why = not failed(rec), outcome(rec)
+        if item.leaving is None:
+            (state, _), _ = await self.settle(steps, lambda: self.now(item, steps), lambda x: x[0] != "unknown" or bool(x[1]) or item.looked)
+            item.looked = True
+            if state == "gone" or item.deleted:
+                item.state = state
+                return 0
+            args, uses, why = self.fill(tool, DELETE, item.thing, item) if tool else ({}, {}, "the server has no tool that vetto could delete it with")
+            if why or not tool:
+                item.state, item.why = state, item.why or why
+                return 0
+            item.leaving = asyncio.ensure_future(self.send(tool.name, args, uses, steps))
+        rec = await asyncio.shield(item.leaving)  # or the scan was stopped while the server was deleting it
+        item.leaving, item.deleted, item.why = None, not failed(rec), outcome(rec)
         (item.state, _), took = await self.settle(steps, lambda: self.now(item, steps), lambda x: x[0] != "there" or not item.deleted)
         item.why += ", and no tool shows whether it is gone" if item.state == "unknown" else ""
         return took

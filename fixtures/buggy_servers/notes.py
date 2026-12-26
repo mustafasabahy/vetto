@@ -7,9 +7,10 @@ Ordinary kinds, all correct: ``plain``, ``sentences`` (a uuid in a sentence, not
 new note after a second), ``tidy`` (values are trimmed, in lower case and with more fields), ``versions`` (an update needs the
 current version), ``picky`` (only letters and digits, at most 20), ``folders`` (a note lives in a folder), ``bare`` (no get and no
 list), ``keyed`` (keys such as NOTE-7), ``traps`` (next to the notes, tools that no test may ever call on an account),
-``slow_create`` (create takes 3 seconds), ``terse`` (create answers only {"id": 3}), ``no_get``, ``only_ids`` (the list shows only
-ids), ``digits`` (an id is a text of digits, and a number in its place is refused), ``event`` (create answers with the id of an event, which is also the id of a note
-of the user, and the list shows ten of twelve notes without saying so).
+``slow_create``, ``slow_update`` and ``slow_delete`` (the answer takes 3 seconds), ``terse`` (create answers only {"id": 3}), ``no_get``,
+``only_ids`` (the list shows only ids), ``digits`` (an id is a text of digits, and a number in its place is refused), ``event``
+(create answers with the id of an event, which is also the id of a note of the user, and the list shows ten of twelve notes
+without saying so).
 
 Planted bugs: ``forgets`` (an update of the title empties the body), ``ignores`` (update answers "ok" and changes nothing),
 ``keeps`` (delete answers "ok" and deletes nothing), ``unlisted`` (the list never shows a new note), ``repeats`` (every page is
@@ -116,6 +117,8 @@ def update(a: dict[str, Any]) -> dict[str, Any]:
         if "forgets" in KINDS:
             note["body"] = a.get("body")
         NOTES.save()
+    if "slow_update" in KINDS:
+        time.sleep(3)
     return answer({"ok": True}, "Saved.")
 
 
@@ -129,6 +132,8 @@ def delete(a: dict[str, Any]) -> dict[str, Any]:
         note["deleted"] = True
     elif "keeps" not in KINDS:
         del NOTES[str(a["note_id"])]
+    if "slow_delete" in KINDS:
+        time.sleep(3)
     NOTES.save()
     return answer({"ok": True}, "Deleted.")
 

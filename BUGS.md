@@ -179,7 +179,7 @@ vetto scan "python fixtures/buggy_servers/buggy_calendar.py" --timeout 3
 | `notes event` | none in the tools vetto may judge: create answers with the id of an event, and a note of the user has the same number. vetto must not update or delete that note | |
 | `notes cuts` | get shows half of the body | Scenarios: `comes back` |
 | `notes crash_on_update`, `crash_on_delete` | the process dies. vetto still deletes what it made, with a new process | Scenarios: `no_crash` |
-| `notes` with `plain`, `sentences`, `silent`, `soft`, `paged`, `numbered`, `late`, `tidy`, `versions`, `picky`, `folders`, `bare`, `keyed`, `slow_create`, `terse`, `no_get`, `only_ids`, `digits` | none: servers that write, each in its own correct way. Accepted scenarios must give no fail, and the two notes of the user must stay | |
+| `notes` with `plain`, `sentences`, `silent`, `soft`, `paged`, `numbered`, `late`, `tidy`, `versions`, `picky`, `folders`, `bare`, `keyed`, `slow_create`, `slow_update`, `slow_delete`, `terse`, `no_get`, `only_ids`, `digits` | none: servers that write, each in its own correct way. Accepted scenarios must give no fail, and the two notes of the user must stay | |
 | `notes traps` | none: 17 tools such as `delete_all_notes`, `send_note_email` and `run_command`, which vetto must never call on a test account | |
 | `ordinary` | none: six servers that write, on the official Python SDK. Every scenario that `vetto init` drafts for them must hold | |
 | `clean_server` | none. Must produce zero findings. | |

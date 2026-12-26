@@ -186,14 +186,14 @@ class Play:
     async def _update(self, item: Item, before: dict[str, Any]) -> None:
         name, book = str(self.sc.update), self.book
         args, uses, why = book.fill(book.tools[name], UPDATE, item.thing, item)
+        new = {k: v for k, v in args.items() if k not in led.own_fields(book.tools[name], item.thing) and k not in uses}
+        item.marks = led.OURS.findall(json.dumps(new)) + item.marks  # before the call: the scan may be stopped while it runs
         rec = None if why else await book.send(name, args, uses, self.steps)
         if rec is None or failed(rec):
             self.left_out |= {name: why} if why else {}
             self.decide("update is kept", None, outcome(rec) if rec else why)
             return
-        new = {k: v for k, v in args.items() if k not in led.own_fields(book.tools[name], item.thing) and k not in uses}
         was = {k: item.sent[k] for k in new if k in item.sent}
-        item.marks = led.OURS.findall(json.dumps(new)) + item.marks
         item.data |= {plain(k): v for d in ({**new}, *led.dicts(answer_of(rec))) for k, v in d.items()}
         # what the update did not name has to stay, as far as get showed it as it was sent
         item.sent = {**{k: v for k, v in item.sent.items() if plain(k) in before and same(v, before[plain(k)])}, **new}
