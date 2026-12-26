@@ -56,7 +56,7 @@ Use an account made for testing. vetto takes care, but it cannot know what a ser
 - `delete_note(id, folder_id)` or `move_note(id, to)`, because the folder is not vetto's;
 - a delete without an id, or with a filter, a pattern or `recursive: true`.
 
-**What stays SKIPPED:**
+**What stays SKIPPED.** vetto can only go by names and descriptions:
 
 - tools that act on more than one item (`delete_all_notes`, `purge`, `bulk_update`);
 - tools that reach people, cost money or start something (`send_email`, `invite`, `pay`, `publish`, `deploy`, `run_command`);
