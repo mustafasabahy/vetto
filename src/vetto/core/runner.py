@@ -9,6 +9,14 @@ from typing import Any
 
 from vetto import __version__
 from vetto.config import Config, Redactor
+from vetto.core import coverage
+from vetto.core.conformance import (
+    definition_cases,
+    list_cases,
+    output_cases,
+    result_checks,
+    stability_checks,
+)
 from vetto.core.evidence import case_level, level_of, stamp
 from vetto.core.models import (
     CaseResult,
@@ -19,6 +27,7 @@ from vetto.core.models import (
     Risk,
     RunResult,
     Severity,
+    Surface,
     TargetKind,
     TestCase,
     ToolSpec,
@@ -27,6 +36,7 @@ from vetto.core.models import (
 from vetto.core.oracle import OracleContext, get_oracle
 from vetto.core.scoring import score_run
 from vetto.core.technique import GenerationContext, all_techniques
+from vetto.rules import applies
 from vetto.safety import is_allowed
 from vetto.targets.base import CaseSkipped, Target
 
@@ -128,7 +138,7 @@ class Runner:
             cfg.target.mcp.command, why = resolve_interpreter(cfg.target.mcp.command)
             launch_notes += [why] if why else []
         target = build_target(cfg)
-        from vetto.targets.mcp_conn import MCPConnection
+        from vetto.targets.mcp_conn import MCPConnection, UnsupportedProtocol
 
         MCPConnection.reset_stdout_noise()
         run = RunResult(vetto_version=__version__, target=self.redactor.tree(target.describe()),
@@ -138,20 +148,38 @@ class Runner:
             await target.start()
             tools = await target.tools()
             run.tools = tools
+            self.progress("listing what the server declares", 0, 0)
+            surface = await target.surface()
+            run.surface = self.octx.extra["surface"] = surface
             run.notes += example_problems(cfg.examples, tools)
             if cases is None and cfg.harvest.enabled:
                 await self._harvest(target, tools, run)
+            planned = cases is None
             if cases is None:
                 self.progress("planning", 0, 0)
                 cases, notes = generate_cases(cfg, tools)
                 run.notes += notes
+                if surface is not None:
+                    if "protocol" in cfg.techniques:
+                        allowed = [t for t in tools if is_allowed(t, cfg.safety)[0]]
+                        cases = [*definition_cases(surface), *cases, *output_cases(allowed, cases)]
+                    cases = [*list_cases(surface), *cases]
             run.results += skipped_tool_results(cfg, tools, cfg.target.kind)
             self.progress("baseline calls", 0, 0)
             self.octx.extra["baselines"] = await self._baselines(target, tools, run)
             for i, case in enumerate(cases):
                 self.progress(case.title, i + 1, len(cases))
                 run.results.append(await self.run_case(target, case))
+            if planned and surface is not None and "protocol" in cfg.techniques:
+                run.results += result_checks(target.answers(), surface, str(target.describe().get("target", "")))
+                run.results += await self._stability(target, surface)
             run.results.append(self._stdout_check(target))
+            if surface is not None:
+                run.coverage = coverage.build(run, surface, cfg)
+        except UnsupportedProtocol as e:
+            # nothing can be tested, and the report must say why instead of not existing
+            run.surface = Surface(supported_versions=e.versions, unsupported=str(e))
+            run.coverage = coverage.build(run, run.surface, cfg)
         finally:
             await target.stop()
         run.finished_at = datetime.now(UTC)
@@ -160,6 +188,18 @@ class Runner:
         apply(run, cfg.waivers, read_lock(cfg.report.baseline) if cfg.report.baseline else None)
         score_run(run)
         return self._redact(run)
+
+    async def _stability(self, target: Target, surface: Surface) -> list[CaseResult]:
+        """List the tools on the connection the scan used, then at once on a new one."""
+        if not applies("TOOLS-LIST-001", surface.protocol_version) or not surface.tool_names:
+            return []
+        self.progress("listing again on a new connection", 0, 0)
+        try:
+            used = await target.list_tool_names()
+            await target.fresh()
+            return stability_checks(used, await target.list_tool_names(), surface.protocol_version)
+        except Exception:  # noqa: BLE001 - the server is gone: the crash that caused it is reported already
+            return []
 
     def _stdout_check(self, target: Target) -> CaseResult:
         from vetto.core.models import OracleResult as _OR
@@ -265,8 +305,14 @@ class Runner:
         self._confirmations += 1
         try:
             await target.fresh()
-            obs = await target.execute(case)
-            results = await self.evaluate(case, obs)
+            before = self.octx.extra.get("surface")
+            if case.meta.get("inspect"):  # judged from the surface: list everything again
+                self.octx.extra["surface"] = await target.surface()
+            try:
+                obs = await target.execute(case)
+                results = await self.evaluate(case, obs)
+            finally:
+                self.octx.extra["surface"] = before
         except Exception:  # noqa: BLE001 - the observed fail stands
             return
         again = [r for r in results if r.passed is False and r.level == Evidence.FAIL]

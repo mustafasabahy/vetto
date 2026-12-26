@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from vetto.core.coverage import untested_tools
 from vetto.core.models import CaseResult, Evidence, RunResult, Severity, TechniqueScore, Verdict
 from vetto.core.technique import technique_title
 
@@ -42,6 +43,8 @@ def score_run(run: RunResult) -> None:
     if not decided:
         run.verdict = "NO DATA"
         run.verdict_reasons = ["No tool was executed and decided. Check skipped reasons and safety settings."]
+        if run.surface is not None and run.surface.unsupported:
+            run.verdict_reasons = [f"Nothing was tested. {run.surface.unsupported}"]
     elif blocking:
         run.verdict = "NOT READY"
         run.verdict_reasons = [_reason(f) for f in blocking[:3]]
@@ -52,6 +55,8 @@ def score_run(run: RunResult) -> None:
     else:
         run.verdict = "READY"
         run.verdict_reasons = [f"All {len(decided)} decided tests passed."]
+    if decided and (left := untested_tools(run.coverage)):
+        run.verdict_reasons.append(f"{left} tool(s) were not tested. The coverage table says why.")
 
 
 def _reason(f: CaseResult) -> str:

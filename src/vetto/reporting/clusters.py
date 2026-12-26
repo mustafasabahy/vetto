@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 
 from vetto.core.models import CaseResult, Evidence, Verdict
 
-_CUT = re.compile(r"\s*(Response|Reply|Trace|Args|Indicator|When it failed)\b.*$", re.S)
+_CUT = re.compile(r"\s*(Response|Reply|Trace|Args|Indicator|When it failed|MCP \d{4}-\d\d-\d\d says)\b.*$", re.S)
 _QUOTED = re.compile(r"('[^']*'|\"[^\"]*\")")
 _NUM = re.compile(r"\b\d+(\.\d+)?\b")
 

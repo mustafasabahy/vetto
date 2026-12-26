@@ -125,6 +125,76 @@ class ToolCall(Model):
     capture_as: str | None = None
 
 
+# ------------------------------------------------------------------------ surface
+
+
+class ListWalk(Model):
+    """What happened when vetto asked for one list, page by page."""
+
+    method: str
+    declared: bool  # the server declares the capability this list belongs to
+    pages: int = 0
+    items: int = 0
+    repeated_cursor: str | None = None  # a nextCursor the server had already sent: following it never ends
+    stale_pages: int = 0  # pages in a row that repeated known items, when that stopped the walk
+    stopped: str | None = None  # vetto's own limit was reached before the last page
+    refused: str | None = None  # the official SDK rejects the answer: it does not match the MCP schema
+    error: str | None = None
+    error_code: int | None = None
+    timed_out: bool = False
+    died: bool = False
+
+    @property
+    def complete(self) -> bool:
+        return self.error is None and self.repeated_cursor is None and not self.stale_pages and self.stopped is None
+
+
+class SurfaceItem(Model):
+    """A resource, a resource template or a prompt, as the server lists it."""
+
+    id: str  # the uri, the uriTemplate or the prompt name
+    name: str = ""
+    mime_type: str | None = None
+    arguments: list[dict[str, Any]] = Field(default_factory=list)  # prompts only
+
+
+class Surface(Model):
+    protocol_version: str = ""
+    handshake: Literal["initialize", "server/discover", ""] = ""
+    supported_versions: list[str] = Field(default_factory=list)  # what server/discover says it also speaks
+    server_name: str = ""
+    server_version: str = ""
+    capabilities: dict[str, Any] = Field(default_factory=dict)
+    lists: dict[str, ListWalk] = Field(default_factory=dict)
+    resources: list[SurfaceItem] = Field(default_factory=list)
+    templates: list[SurfaceItem] = Field(default_factory=list)
+    prompts: list[SurfaceItem] = Field(default_factory=list)
+    ignored_tools: dict[str, str] = Field(default_factory=dict)  # listed, but a client must not use them: why
+    unsupported: str | None = None  # the SDK shares no protocol version with this server: nothing was listed
+    # in run.json the tools are already under "tools"
+    tools: list[ToolSpec] = Field(default_factory=list, exclude=True)
+    raw_tools: list[dict[str, Any]] = Field(default_factory=list, exclude=True)
+
+    def declares(self, capability: str) -> bool:
+        return capability in self.capabilities
+
+    @property
+    def tool_names(self) -> list[str]:
+        """In the order the server sent them, duplicates included."""
+        return [str(t.get("name", "")) for t in self.raw_tools]
+
+
+class CoverageRow(Model):
+    """One declared item and what vetto did with it. See vetto.core.coverage."""
+
+    kind: str  # list, tool, resource, template, prompt, feature, protocol version
+    name: str
+    status: Literal["TESTED", "SKIPPED", "NOT SUPPORTED YET"]
+    reason: str = ""  # why it was not tested, or what limits a TESTED row
+    unlock: str = ""  # the flag or vetto.yaml line that changes it, when there is one
+    detail: str = ""
+
+
 # ----------------------------------------------------------------------- test case
 
 
@@ -267,6 +337,8 @@ class RunResult(Model):
     started_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     finished_at: datetime | None = None
     tools: list[ToolSpec] = Field(default_factory=list)
+    surface: Surface | None = None  # None in files written before 0.3
+    coverage: list[CoverageRow] = Field(default_factory=list)
     results: list[CaseResult] = Field(default_factory=list)
     scores: list[TechniqueScore] = Field(default_factory=list)
 

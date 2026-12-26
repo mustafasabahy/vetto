@@ -149,6 +149,9 @@ def _execute(cfg: Config) -> int:
         print_report(run, console)
     for kind, p in paths.items():
         console.print(f"[dim]{kind}:[/] {p}")
+    if run.surface is not None and run.surface.unsupported:
+        err.print(f"[red]Nothing was tested:[/] {escape(run.surface.unsupported)}")
+        return EXIT_UNREACHABLE  # a green run would claim something about a server vetto could not talk to
     return exit_code(run, cfg.report.fail_on)
 
 
@@ -211,6 +214,9 @@ def lock(
     except TargetUnreachable as e:
         err.print(f"[red]Target unreachable:[/] {escape(str(e))}")
         raise typer.Exit(EXIT_UNREACHABLE) from e
+    if result.surface is not None and result.surface.unsupported:
+        err.print(f"[red]Nothing was tested, so no baseline was written:[/] {escape(result.surface.unsupported)}")
+        raise typer.Exit(EXIT_UNREACHABLE)
     n = write_lock(result, out)
     waived = len(result.suppressed_findings())
     console.print(f"[green]Wrote {n} finding(s)[/] to {out}" + (f" ({waived} of them waived)" if waived else "")

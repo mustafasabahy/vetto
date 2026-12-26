@@ -104,6 +104,28 @@ def finding_block(r: CaseResult, i: int) -> Panel:
                  border_style=SEV_STYLE[r.severity].split()[-1] if r.severity != Severity.CRITICAL else "red")
 
 
+STATUS_STYLE = {"TESTED": "green", "SKIPPED": "yellow", "NOT SUPPORTED YET": "dim"}
+
+
+def coverage_table(run: RunResult) -> Table:
+    """Every declared item, grouped by what vetto did with it. All text is inert: names come from the server."""
+    from vetto.core.coverage import PLURAL, groups
+
+    s = run.surface
+    version = f" · MCP {s.protocol_version}" if s and s.protocol_version else ""
+    t = Table(title=f"Coverage: what this run tested and what it did not{version}", title_justify="left",
+              show_lines=False, expand=True)
+    t.add_column("What", no_wrap=True)
+    t.add_column("Status", no_wrap=True)
+    t.add_column("#", justify="right", no_wrap=True)
+    t.add_column("Names", ratio=3, overflow="fold")
+    t.add_column("Why, and what changes it", ratio=4, style="dim")
+    for g in groups(run.coverage):
+        t.add_row(Text(PLURAL.get(g.kind, g.kind)), Text(g.status, style=STATUS_STYLE[g.status]), str(len(g.names)),
+                  Text(g.shown()), Text(g.why))
+    return t
+
+
 def print_report(run: RunResult, console: Console | None = None, max_findings: int = 12) -> None:
     console = console or Console()
     console.print(report_card(run))
@@ -131,5 +153,11 @@ def print_report(run: RunResult, console: Console | None = None, max_findings: i
             console.print(finding_block(f, i))
         if len(findings) > max_findings:
             console.print(Text(f"... {len(findings) - max_findings} more in run.json and summary.md.", style="dim"))
+    if run.coverage:
+        from vetto.core.coverage import not_declared
+
+        console.print(coverage_table(run))
+        if missing := not_declared(run.surface):
+            console.print(Text(f"Not declared by the server: {', '.join(missing)}.", style="dim"))
     for note in run.notes[:8]:
         console.print(Text(f"note: {note}", style="dim"))

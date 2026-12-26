@@ -78,6 +78,6 @@ def _load() -> None:
     _loaded = True
     # techniques may define their own oracles (hostile_file_handled), including plugin techniques
     from vetto.core.technique import all_techniques
-    from vetto.judges import deterministic  # noqa: F401
+    from vetto.judges import deterministic, spec  # noqa: F401
 
     all_techniques()
