@@ -4,6 +4,7 @@ version = "0.2.0"
 description = "Contract tests for MCP servers, generated from your tools' own JSON Schemas. A finding is a fact (crash, hang, protocol or outputSchema break, executed payload), with a repro."
 readme = "README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE", "THIRD_PARTY.md", "licenses/*.txt"]
 authors = [
     { name = "Mustafa Youssef", email = "61670926+mustafasabahy@users.noreply.github.com" }
 ]

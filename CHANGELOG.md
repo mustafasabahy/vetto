@@ -9,8 +9,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 - **`vetto scan` takes what you already have**: a command, an npm or PyPI package, a URL, a project folder, or the config of
   an MCP client (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `claude_desktop_config.json`). Without an argument it
-  looks in the current folder. `--from claude-desktop | cursor | windsurf | vscode` reads the config of an app, `--server`
-  picks a server. See `docs/first-steps.md`.
+  looks in the current folder. `--from claude-desktop | cursor | windsurf | vscode | claude-code | gemini | kiro | copilot` reads
+  the config of an app, `--server` picks a server. See `docs/first-steps.md`.
 - A package, or a command from a file, is shown and confirmed before it runs. Without a terminal it needs `--yes`.
 - Missing values are asked for with hidden input. Where nobody can be asked, vetto names the repository secrets to add.
 - A server that does not start gets one cause, one fix and its last lines, never a traceback.
@@ -69,11 +69,19 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   without the secret is a note. `safety.env_canary: false` turns it off. See `docs/techniques/security.md`.
 - **Hidden text and orders for the model** in descriptions, parameters and the server's instructions: always a note. New oracle
   `definition_text`. See `docs/techniques/definitions.md`.
+  Orders in disguise are read too: lookalike letters, struck-out letters, blank fillers and base64.
+- **An error that hides a crash.** From 2.1 on, the official Python SDK answers an unexpected exception with nothing but "Error
+  executing tool NAME". That is a note now. **This can fail a server that was clean before**: when the server's own log shows that
+  Python itself stopped the tool (`ZeroDivisionError`, `TypeError`, `AttributeError`, `NameError`), at a line of the server that
+  is no `raise`, and again in a new process. New oracle `hidden_error`. See `docs/oracles.md`.
+- **`vetto call` without a tool name lists the tools**, each with a line that calls it. After a call it also shows what the server
+  logged meanwhile and a block for `expect:`, both on stderr. For that block a tool that only reads is called twice.
+- `THIRD_PARTY.md` and `licenses/`: what vetto took from other open-source projects.
 - **`vetto diff`**: which tools, resources and prompts are new, gone or described in another way since `vetto lock`. It calls no
   tool. `vetto scan --baseline` compares too. A note, and **a fail only with `--fail-on-change`** (`report.fail_on_change`). New
   oracle `definition_change`.
-- **Tips for AI models** in the full report and in `summary.md`: missing descriptions, names that are nearly the same, very long
-  descriptions, and about how many tokens the tool list takes. They change no verdict, exit code or lock file.
+- **Tips for AI models** in the full report and in `summary.md`: missing descriptions, names that are nearly the same, the same
+  description twice, very long descriptions, about how many tokens the tool list takes, and the three biggest tools. They change no verdict, exit code or lock file.
 - Coverage rows for these checks.
 - As notes: a crash or a hang after a message that itself breaks the protocol, `LC-VER-003`, `LC-INIT-002`, `LC-CAP-001`,
   `CAP-LOG-001`, `META-002`, `META-003`, `DISC-002`, `VER-002`, `CANCEL-001` to `CANCEL-003`, `LOG-002`, `LOG-003`, `STDIO-004`.
@@ -105,6 +113,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   refused every call, the first screen says which value or key would change that.
 
 ### Changed
+- Output that breaks only a `format` of its `outputSchema` is a fail when the official TypeScript client refuses it, and says
+  so. Any other broken format is a note. Before, all of them were a fail.
+- One harmless word such as "phishing" in a description no longer hides an order for the model in the same text.
 - When no tool, resource or prompt was seen at work, a scan says that it could not really test the server. The verdict is
   NO DATA instead of READY. The exit code is still 0.
 - An unknown tool that is answered with `-32603` is a note now, not a fail: the code is wrong, but nothing broke.

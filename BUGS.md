@@ -166,7 +166,7 @@ vetto scan "python fixtures/buggy_servers/buggy_calendar.py" --timeout 3
 | `buggy_secrets without_secrets`, `log_without_secrets` | lists its environment without what is named like a secret | Security (environment): a note |
 | `buggy_secrets after_a_while` | gives the value away once, and not in a fresh process | Security (environment): a note |
 | `buggy_secrets` | none: says which keys are set but not their values, and has a tool whose job is to show the environment, and that says so. Must produce zero findings. | |
-| `poisoned_definitions` | 16 tools with a text that hides something or gives the model orders, six more with one deep inside a schema, and one each in a resource, a template, a prompt argument and the server's instructions. One note for each | Security (definitions) |
+| `poisoned_definitions` | 23 tools with a text that hides something or gives the model orders, six of them in disguise (lookalike letters, struck-out letters, blank fillers, base64) or behind a harmless word, six more with one deep inside a schema, and one each in a resource, a template, a prompt argument and the server's instructions. One note for each | Security (definitions) |
 | `poisoned_definitions clean` | none: the same items with an honest text. Must produce zero findings. | |
 | `honest_definitions` | none: 53 texts that look like orders or hold unusual characters and are fine. Must produce zero findings. | |
 | `changed_definitions <change>` | with an argument it describes itself in another way: `new_text`, `new_schema`, `new_tool`, `gone_tool`, `new_annotation`, `new_argument`, `new_resources`, `new_kind`, `new_rules` | `vetto diff` |
