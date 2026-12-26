@@ -5,17 +5,24 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import random
+import shlex
+import signal
+import tempfile
 import time
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
+
+from mcp.client.stdio import get_default_environment
 
 from vetto import __version__
 from vetto.analysis import definitions, environment, poisoning, usability
-from vetto.config import Config, Redactor
-from vetto.core import canary, coverage
+from vetto.config import Config, ConfigError, Redactor, Scenario, sandbox_problem
+from vetto.core import canary, coverage, scenario
 from vetto.core.conformance import (
     declined_cases,
     definition_cases,
@@ -28,6 +35,7 @@ from vetto.core.conformance import (
 )
 from vetto.core.evidence import case_level, level_of, stamp
 from vetto.core.frames import as_message
+from vetto.core.ledger import Ledger
 from vetto.core.models import (
     TOOL_CALL,
     CaseResult,
@@ -41,24 +49,28 @@ from vetto.core.models import (
     Surface,
     TargetKind,
     TestCase,
+    ToolCall,
     ToolSpec,
     Verdict,
 )
 from vetto.core.oracle import OracleContext, get_oracle
+from vetto.core.plan import Plan, Rehearsal
 from vetto.core.probes import MESSAGES, message_result, wire_cases
 from vetto.core.scoring import score_run
 from vetto.core.technique import GenerationContext, all_techniques
 from vetto.rules import RULES, applies, cite
 from vetto.safety import is_allowed
 from vetto.targets.base import CaseSkipped, Target
+from vetto.techniques._common import new_case, refs
 
 ProgressFn = Callable[[str, int, int], None]
 MAX_SHOWN = 2000  # characters of a resource or a prompt kept in run.json
+RESET_SECONDS, CLEAN_SECONDS = 60.0, 60.0
 MAX_SILENT = 3  # resources, prompts and completion: give up on a method after so many cases without an answer
 
 
 # within one tool, what to try first when time is short: what most often breaks a server comes early
-_FIRST = {t: i for i, t in enumerate(["protocol", "resources", "prompts", "boundary", "negative", "security", "hostile_files",
+_FIRST = {t: i for i, t in enumerate(["expect", "protocol", "resources", "prompts", "boundary", "negative", "security", "hostile_files",
                                       "equivalence", "completion", "concurrency"])}
 
 
@@ -135,18 +147,29 @@ def name_trust_notes(cfg: Config, tools: list[ToolSpec]) -> list[str]:
             "If one of them changes data, add it to safety.tool_denylist."]
 
 
-def skipped_tool_results(cfg: Config, tools: list[ToolSpec], kind: TargetKind) -> list[CaseResult]:
+def skipped_tool_results(cfg: Config, tools: list[ToolSpec], kind: TargetKind, book: Ledger | None = None) -> list[CaseResult]:
     out = []
     for t in tools:
         ok, why = is_allowed(t, cfg.safety)
         if ok:
             continue
+        if book is not None and book.account and t.name not in cfg.safety.tool_denylist:
+            why = book.why_not(t)
         case = TestCase(technique="protocol",
                         title=f"{t.name} · not executed (safety policy)",
                         rationale="vetto does not call tools that may change data unless you allow it.",
                         target_kind=kind, calls=[], severity=Severity.INFO, tags=[t.name, "skipped"])
         out.append(CaseResult(case=case, verdict=Verdict.SKIPPED, skip_reason=why, severity=Severity.INFO))
     return out
+
+
+def expect_cases(cfg: Config) -> list[TestCase]:
+    """The calls under expect:, whose answers the user knows."""
+    return [new_case("expect", f"{e.tool} · expected answer for {json.dumps(e.arguments, ensure_ascii=False, sort_keys=True)[:80]}",
+                     "vetto.yaml says what this call has to return.", [ToolCall(tool=e.tool, arguments=e.arguments, label="expected answer")],
+                     refs("no_crash", "no_unhandled_exception", "expected", "schema_conformance", expected=e.model_dump(
+                         include={"exact", "contains", "regex", "json_schema"}, exclude_none=True, by_alias=True)),
+                     severity=Severity.HIGH, tags=[e.tool], meta={"tool": e.tool}) for e in cfg.expect]
 
 
 def example_problems(examples: dict[str, dict[str, Any]], tools: list[ToolSpec], surface: Surface | None = None) -> list[str]:
@@ -213,6 +236,8 @@ class Runner:
         self.say: Callable[[str], None] = lambda text: None  # one line for the user before the checks start
         self._deadline: float | None = None
         self._took: list[float] = []  # seconds each baseline call took
+        self.book = Ledger(cfg)  # what vetto makes on the server, and the gate that every tool call passes
+        self._no_writes = ""  # why no tool that writes may be called any more
         self.locks = False  # the run is for `vetto lock`: it keeps what the server lists
         self._slow: tuple[str, dict[str, Any], float] | None = None  # the read-only tool that took longest, for a cancellation
 
@@ -240,6 +265,8 @@ class Runner:
 
     def _prepared(self, plant: bool = True) -> tuple[Target, RunResult]:
         cfg, launch_notes = self.cfg, list[str]()
+        if problem := sandbox_problem(cfg):
+            raise ConfigError(problem)
         if plant and cfg.target.mcp is not None and "security" in cfg.techniques and canary.why_not(cfg) == ("", ""):
             cfg.target.mcp._canary = canary.plant()
             for value in cfg.target.mcp._canary.values():
@@ -251,6 +278,7 @@ class Runner:
             launch_notes += [why] if why else []
         target = build_target(cfg)
         target.offer_client(cfg.runs.offer_client_features)
+        target.refuse, self.book.call = self.book.refuse, target.call
         return target, RunResult(vetto_version=__version__, target=self.redactor.tree(target.describe()),
                                  target_kind=cfg.target.kind, seed=cfg.runs.seed, notes=launch_notes)
 
@@ -268,6 +296,7 @@ class Runner:
                 self._deadline = time.monotonic() + cfg.runs.max_seconds
             tools = await target.tools()
             run.tools = tools
+            self.book.know(tools)
             self.progress("listing what the server declares", 0, 0)
             surface = await target.surface()
             run.surface = self.octx.extra["surface"] = surface
@@ -280,16 +309,11 @@ class Runner:
             planned = cases is None
             if cases is None:
                 self.progress("planning", 0, 0)
-                cases, notes = generate_cases(cfg, tools, surface=surface)
-                run.notes += notes
-                if surface is not None:
-                    if "protocol" in cfg.techniques:
-                        allowed = [t for t in tools if is_allowed(t, cfg.safety)[0]]
-                        cases = [*definition_cases(surface), *request_cases(surface, cfg), *cases, *output_cases(allowed, cases)]
-                    cases = [*list_cases(surface), *cases]
-            run.results += skipped_tool_results(cfg, tools, cfg.target.kind)
+                cases = self._cases(run)
             self.progress("baseline calls", 0, 0)
             await self._within(0.5, target, self._baselines(target, tools, run))
+            called = await self._writes(target, run) if planned else set()
+            run.results += skipped_tool_results(cfg, [t for t in tools if t.name not in called], cfg.target.kind, self.book)
             self._announce(cases)
             silent: Counter[str] = Counter()  # requests in a row that got no answer, by method
             todo, total = by_value(cases) if self._deadline else list(cases), len(cases)
@@ -303,7 +327,9 @@ class Runner:
                 self.progress(case.title, total - len(todo), total)
                 method = case.calls[0].method if case.calls else TOOL_CALL
                 untouched -= {c.tool for c in case.calls or []}
-                if method == TOOL_CALL or silent[method] < MAX_SILENT:
+                if self._no_writes and any(c.method == TOOL_CALL and (t := self.book.tools.get(c.tool)) and t.risk != Risk.SAFE for c in case.calls or []):
+                    res = CaseResult(case=case, verdict=Verdict.SKIPPED, severity=case.severity, skip_reason=self._no_writes)
+                elif method == TOOL_CALL or silent[method] < MAX_SILENT:
                     res = await self._in_time(target, case)
                     late = any(st.record.timed_out for x in res.runs for st in x.observation.steps)
                     silent[method] = silent[method] + 1 if late else 0
@@ -346,6 +372,135 @@ class Runner:
         apply(run, cfg.waivers, read_lock(cfg.report.baseline) if cfg.report.baseline else None)
         score_run(run)
         return self._redact(run)
+
+    def _cases(self, run: RunResult) -> list[TestCase]:
+        cfg, surface = self.cfg, run.surface
+        cases, notes = generate_cases(cfg, run.tools, surface=surface)
+        run.notes += notes
+        if surface is not None:
+            if "protocol" in cfg.techniques:
+                allowed = [t for t in run.tools if is_allowed(t, cfg.safety)[0]]
+                cases = [*definition_cases(surface), *request_cases(surface, cfg), *cases, *output_cases(allowed, cases)]
+            cases = [*list_cases(surface), *cases]
+        return cases + expect_cases(cfg)
+
+    async def plan(self) -> Plan:
+        """What run() would call, without calling it."""
+        from vetto.targets.mcp_conn import UnsupportedProtocol
+
+        cfg, book = self.cfg, self.book
+        target, run = self._prepared()
+        try:
+            self.progress("connecting", 0, 0)
+            await target.start()
+            run.tools, run.surface = await target.tools(), await target.surface()
+        except UnsupportedProtocol as e:
+            raise ConfigError(str(e)) from e
+        finally:
+            await target.stop()
+        plan = Plan(run.tools)
+        stand_in: Any = Rehearsal(plan, cfg, book)
+        book.call, book.dry = stand_in.call, True
+        book.know(run.tools)
+        fill_values(cfg, run.tools, run.surface)
+        with tempfile.TemporaryDirectory() as folder:  # the hostile files are written while the cases are made
+            real, cfg.report.output_dir = cfg.report.output_dir, folder
+            for harvested in (False, True):  # what goes out when no list shows an id, and then the rest
+                if harvested:
+                    plan.instead, plan.calls = plan.calls, []
+                    await self._harvest(stand_in, run.tools, run)
+                cases = self._cases(run)
+                await self._baselines(stand_in, run.tools, run)
+                for call in (c for case in cases for _ in range(case.repeats or cfg.runs.repeats) for c in case.calls or []):
+                    await stand_in.call(call.tool, call.arguments, call.method)
+            cfg.report.output_dir = real
+        plan.instead = [c for c in plan.instead if c not in plan.calls]
+        made, there = (json.dumps(str(Path(p).resolve()))[1:-1] for p in (folder, real))
+        plan.calls = json.loads(json.dumps(plan.calls).replace(made, there))
+        for sc in self._scenarios(run.tools):
+            if why := book.cannot(sc):
+                plan.why_not[sc.create] = why
+            else:
+                plan.why_not |= (await self._play(sc)).left_out
+        for t in run.tools:
+            plan.why_not.setdefault(t.name, book.why_not(t) if book.account else "vetto cannot tell whether it only reads" if t.risk == Risk.UNKNOWN
+                                    else is_allowed(t, cfg.safety)[1].partition(";")[0])
+        return plan
+
+    def _scenarios(self, tools: list[ToolSpec]) -> list[Scenario]:
+        """The accepted ones, and on a test account the drafts of the others. Those show whether the tools work, no more."""
+        accepted, taken = self.cfg.scenarios, {s.create for s in self.cfg.scenarios}
+        drafts = scenario.draft(tools) if self.book.account else []
+        self.book.scenarios = [*accepted, *(s.model_copy(update={"holds": ()}) for s in drafts if s.create not in taken)]
+        return self.book.scenarios
+
+    async def _writes(self, target: Target, run: RunResult) -> set[str]:
+        """The scenarios, and on a test account every other tool that writes one item. Returns the tools this tells about."""
+        book, told = self.book, set[str]()
+        for sc in self._scenarios(run.tools):
+            self.progress(f"{sc.item}: create, read, update, delete", 0, 0)
+            why = self._no_writes or book.cannot(sc) or ("the time limit ended first" if self._left(0.7) == 0 else "")
+            plays = [await self._play(sc, why)]
+
+            async def again(about: str, sc: Scenario = sc, plays: list[scenario.Play] = plays) -> Observation:
+                if len(plays) == 1:  # one more item is enough for every fail of this scenario
+                    await target.fresh()
+                    plays.append(await self._play(sc))
+                return plays[1].observed(about)
+
+            for case, about in plays[0].cases():
+                told |= {about} & set(book.tools)
+                obs = plays[0].observed(about)
+                if why or not obs.steps:
+                    run.results.append(CaseResult(case=case, verdict=Verdict.SKIPPED, severity=case.severity, skip_reason=why or obs.meta["saw"]))
+                else:
+                    run.results.append(await self._judge(target, case, [await self._observed(case, obs)], lambda about=about: again(about)))  # type: ignore[misc]
+            if self.cfg.safety.reset and not why:
+                self._no_writes = await self._reset(target)
+        for value in {v for _, v in book.foreign} if not self.cfg.harvest.show_values else ():
+            self.redactor.add_literal(value, "<harvested:id>")
+        run.notes += book.summary()
+        return told
+
+    async def _play(self, sc: Scenario, why: str = "") -> scenario.Play:
+        """One go through a scenario. What it made is deleted at once, also after Ctrl+C, a time limit or a crash."""
+        play = scenario.Play(sc, self.book)
+        play.stopped = why
+        try:
+            async with asyncio.timeout(self._left(0.7)):
+                await (play.run() if not why else asyncio.sleep(0))
+        except TimeoutError:
+            play.stopped = "the time limit ended first"
+        except Exception as e:  # noqa: BLE001 - the server is gone, or the gate refused a call
+            play.stopped = str(e) or type(e).__name__
+        finally:
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(CLEAN_SECONDS):
+                    await self.book.clean()
+        return play
+
+    async def _reset(self, target: Target) -> str:
+        """Run the user's own command that brings the test data back. Returns why no tool that writes may be called any more."""
+        command, mcp, p = self.cfg.safety.reset or "", self.cfg.target.mcp, None
+        self.progress("safety.reset", 0, 0)
+        with tempfile.TemporaryFile() as out:  # not a pipe: a program that stays in the background would keep it open
+            try:
+                p = await asyncio.create_subprocess_exec(*shlex.split(command), stdin=asyncio.subprocess.DEVNULL, stdout=out, stderr=out,
+                                                         env=get_default_environment() | (mcp.env if mcp else {}), cwd=mcp.cwd if mcp else None,
+                                                         start_new_session=True)
+                code = await asyncio.wait_for(p.wait(), RESET_SECONDS)
+                why = f"it ended with the code {code}" if code else ""
+            except (TimeoutError, OSError, ValueError) as e:
+                why = str(e) or f"it did not end within {RESET_SECONDS:g} s"
+            finally:
+                if p and p.returncode is None:
+                    os.killpg(p.pid, signal.SIGKILL)
+            out.seek(0)
+            said = out.read()[-300:].decode(errors="replace").strip()
+        for item in self.book.items:  # an id may name something else from now on
+            item.sure = False
+        await target.fresh()
+        return f"the command under safety.reset failed: {why}" + (f". It printed: {said}" if said else "") if why else ""
 
     async def _in_time(self, target: Target, case: TestCase) -> CaseResult:
         try:
@@ -577,15 +732,21 @@ class Runner:
             except Exception as e:  # vetto or adapter failure, never the target's fault
                 runs.append(CaseRun(passed=None, oracle_results=[], observation=Observation(), error=f"{type(e).__name__}: {e}"))
                 continue
-            results = await self.evaluate(case, obs)
-            decided = [r for r in results if r.passed is not None]
-            passed = None if not decided else all(r.passed for r in decided)
-            runs.append(CaseRun(passed=passed, oracle_results=results, observation=obs))
+            runs.append(await self._observed(case, obs))
+        return await self._judge(target, case, runs)
+
+    async def _observed(self, case: TestCase, obs: Observation) -> CaseRun:
+        results = await self.evaluate(case, obs)
+        decided = [r for r in results if r.passed is not None]
+        return CaseRun(passed=None if not decided else all(r.passed for r in decided), oracle_results=results, observation=obs)
+
+    async def _judge(self, target: Target, case: TestCase, runs: list[CaseRun], again: Callable[[], Awaitable[Observation]] | None = None) -> CaseResult:
+        """The result of a case. ``again`` repeats one that cannot simply be sent again, because it makes something."""
         for st in (st for r in runs for st in r.observation.steps if st.call.method != TOOL_CALL):
             st.record.result_text = st.record.result_text[:MAX_SHOWN]  # judged in full; a report needs no whole files
         res = self.aggregate(case, runs, target.reproduce(case))
         if res.verdict == Verdict.FAIL and res.evidence == Evidence.FAIL:
-            await self._confirm(target, case, res)
+            await self._confirm(target, case, res, again)
         if res.verdict == Verdict.PASS:
             slow = [st.call.tool for r in runs for st in r.observation.steps if st.record.timed_out]
             if slow:  # no answer is not a pass: say the case was not decided
@@ -594,12 +755,12 @@ class Runner:
                                    "the server kept answering health checks. Not a finding; raise --timeout to test it.")
         return res
 
-    async def _confirm(self, target: Target, case: TestCase, res: CaseResult) -> None:
+    async def _confirm(self, target: Target, case: TestCase, res: CaseResult, again_with: Callable[[], Awaitable[Observation]] | None = None) -> None:
         """Run a fail again in a fresh server process. One that does not come back is reported as a note.
 
         A crash left behind by an earlier case, or state that earlier cases built up, can make a call fail
         that is fine on its own. Only what a clean server does again counts as a fail."""
-        raw = "wire" in case.meta  # those are few, and the raw client starts a process for each
+        raw = "wire" in case.meta or again_with is not None  # those are few, and start a process of their own
         if not raw and self._confirmations >= self.cfg.runs.max_confirmations:
             return
         self._confirmations += not raw
@@ -610,7 +771,7 @@ class Runner:
             if case.meta.get("inspect"):  # judged from the surface: list everything again
                 self.octx.extra["surface"] = await target.surface()
             try:
-                obs = await target.execute(case)
+                obs = await (again_with() if again_with else target.execute(case))
                 results = await self.evaluate(case, obs)
             finally:
                 self.octx.extra["surface"] = before

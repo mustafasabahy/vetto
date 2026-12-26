@@ -169,7 +169,7 @@ def test_the_first_screen_fits_and_claims_nothing(name: str) -> None:
     result = scan_server(name)
     lines = [line for line, _ in first_screen(result, f"vetto scan 'python {name}.py'")]
     assert sum(max(1, -(-len(x) // WIDTH)) for x in lines) <= LINES == 25
-    assert all(len(x) <= 100 or x.startswith(("   Try:", "To test the tools")) or " may work with a real '" in x for x in lines)
+    assert all(len(x) <= 100 or x.startswith("   Try:") or "may write. " in x or " may work with a real '" in x for x in lines)
     text = "\n".join(lines)
     for word in ("oracle", "partition", "boundary", "equivalence", "server is correct", "no bugs"):
         assert word not in text.lower()
@@ -252,7 +252,7 @@ def test_the_unlock_command_is_one_line_to_copy() -> None:
     from vetto.reporting.first_screen import first_screen
 
     text = [line for line, _ in first_screen(scan_server("clean_server"), "vetto scan 'python clean_server.py'")]
-    assert text[-1].endswith("vetto scan 'python clean_server.py' --allow-side-effects --allow-destructive")
+    assert text[-1].endswith("2 tools were not tested, because they may write. On a test account: vetto scan 'python clean_server.py' --sandbox account")
 
 
 # ------------------------------------------------------------------ arithmetic

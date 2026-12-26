@@ -77,14 +77,35 @@ class TargetConfig(_M):
         return self
 
 
+# Two variables that a CI service sets in every job. CI=true alone is on many ordinary computers.
+_CI = (("GITHUB_ACTIONS", "GITHUB_RUN_ID"), ("GITLAB_CI", "CI_JOB_ID"), ("CIRCLECI", "CIRCLE_BUILD_NUM"), ("TF_BUILD", "BUILD_BUILDID"),
+       ("BUILDKITE", "BUILDKITE_BUILD_ID"), ("TRAVIS", "TRAVIS_JOB_ID"), ("JENKINS_URL", "BUILD_ID"), ("BITBUCKET_COMMIT", "BITBUCKET_BUILD_NUMBER"))
+
+
+def in_ci() -> bool:
+    return any(os.environ.get(a) and os.environ.get(b) for a, b in _CI)
+
+
 class SafetyConfig(_M):
     allow_side_effects: bool = False
     allow_destructive: bool = False
+    # account: tools that write get valid input, and only on items vetto made itself in this run. It deletes those at the end.
+    # ci-ephemeral: every tool may be called, but only in a CI job, whose data is thrown away
+    sandbox: Literal["account", "ci-ephemeral"] | None = None
+    reset: str | None = None  # a command that brings the test data back. vetto runs it after each scenario
     allow_security_payloads: bool = True  # only ever sent to tools that are otherwise allowed
     # give the server two variables with random values, VETTO_CANARY and VETTO_CANARY_SECRET, and see whether they come back
     env_canary: bool = True
     tool_allowlist: list[str] = Field(default_factory=list)
     tool_denylist: list[str] = Field(default_factory=list)
+    _written: str = PrivateAttr(default="")  # reset with ${NAME} left in, to show it
+
+    def allows(self, key: Literal["allow_side_effects", "allow_destructive"]) -> str:
+        """The setting that lets vetto call every tool of this kind. Empty: none does. On an account only vetto.core.ledger
+        lets a call through, whatever the flags say."""
+        if self.sandbox == "ci-ephemeral" and in_ci():
+            return "safety.sandbox: ci-ephemeral"
+        return f"safety.{key}" if getattr(self, key) and self.sandbox != "account" else ""
 
 
 class HarvestConfig(_M):
@@ -140,6 +161,60 @@ class Waiver(_M):
     expires: date | None = None
 
 
+Relation = Literal["comes back", "update is kept", "is listed", "every page once", "is gone"]
+
+
+class Scenario(_M):
+    """The tools that work on one kind of item, and what has to hold between them. Somebody read it and accepted it."""
+
+    item: str = Field(min_length=1)
+    create: str
+    get: str | None = None
+    update: str | None = None
+    delete: str | None = None
+    list: str | None = None
+    holds: tuple[Relation, ...] = ()
+
+    @model_validator(mode="after")
+    def _has_its_tools(self) -> Scenario:
+        needs = {"comes back": ("get",), "update is kept": ("get", "update"), "is listed": ("list",), "every page once": ("list",),
+                 "is gone": ("delete",)}
+        for relation in self.holds:
+            if missing := [k for k in needs[relation] if getattr(self, k) is None]:
+                raise ValueError(f"'{relation}' needs a tool under {' and '.join(missing)}:")
+        if "is gone" in self.holds and not (self.get or self.list):
+            raise ValueError("'is gone' needs a tool under get: or list:, to look")
+        return self
+
+
+class Expected(_M):
+    """One call, and what its answer has to be. A mapping names fields of the answer, anything else is about all of it."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    tool: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    exact: Any = None
+    contains: Any = None
+    regex: Any = None
+    json_schema: dict[str, Any] | None = Field(default=None, alias="schema")
+
+    @field_validator("regex")
+    @classmethod
+    def _regex(cls, v: Any) -> Any:
+        for pattern in v.values() if isinstance(v, dict) else [v] if v is not None else []:
+            try:
+                re.compile(pattern)
+            except (re.error, TypeError) as e:
+                raise ValueError(f"{pattern!r} is not a regular expression: {e}") from None
+        return v
+
+    @model_validator(mode="after")
+    def _says_something(self) -> Expected:
+        if self.exact is self.contains is self.regex is self.json_schema is None:
+            raise ValueError("say what to expect: exact, contains, regex or schema")
+        return self
+
+
 ALL_TECHNIQUES = [
     "resources",
     "prompts",
@@ -167,6 +242,10 @@ class Config(_M):
     examples: dict[str, dict[str, Any]] = Field(default_factory=dict)
     # A real value for every parameter of this name, in all tools, prompts and templates, e.g. {"path": "/data/a.csv"}
     values: dict[str, Any] = Field(default_factory=dict)
+    # What has to hold between create, get, update, delete and list. vetto init drafts them, and a person accepts them
+    scenarios: list[Scenario] = Field(default_factory=list)
+    # Calls with a known answer
+    expect: list[Expected] = Field(default_factory=list)
 
     @field_validator("techniques")
     @classmethod
@@ -176,6 +255,21 @@ class Config(_M):
         if unknown:
             raise ValueError(f"unknown technique {', '.join(unknown)}; choose from {', '.join(ALL_TECHNIQUES)}")
         return v
+
+
+def sandbox_problem(cfg: Config) -> str:
+    """Why vetto must not start with these settings, in a sentence or two, or ""."""
+    s, url = cfg.safety, cfg.target.mcp.url if cfg.target.mcp else None
+    if s.sandbox == "account" and (s.allow_side_effects or s.allow_destructive):
+        return ("sandbox: account lets vetto change only what it made itself, and allow_side_effects or allow_destructive lets it change "
+                "everything. Keep one of the two.")
+    if s.sandbox != "ci-ephemeral":
+        return ""
+    why = "works only in a CI job (GitHub Actions, GitLab and others)" if not in_ci() else \
+        "is not for a runner on your own machine" if os.environ.get("RUNNER_ENVIRONMENT") == "self-hosted" else \
+        "is only for a server that the job itself starts" if url and urlsplit(url).hostname not in ("localhost", "127.0.0.1", "::1") else ""
+    return why and (f"sandbox: ci-ephemeral {why}, because vetto may then delete everything the server can reach. "
+                    "Here use --sandbox account, with a test account.")
 
 
 def config_json_schema() -> dict[str, Any]:
@@ -365,15 +459,31 @@ def _field_path(loc: tuple[Any, ...]) -> str:
     return path or "(top level)"
 
 
-def format_validation_error(e: ValidationError) -> str:
-    """One line per problem: ``field.path: message``.
+def _line_of(node: Any, loc: tuple[Any, ...]) -> int:
+    """The line of a setting in the file, or of the nearest one around it. 0: not known."""
+    line = 0
+    for part in loc:
+        if isinstance(node, yaml.MappingNode) and (pair := next((p for p in node.value if p[0].value == str(part)), None)):
+            line, node = pair[0].start_mark.line + 1, pair[1]
+        elif isinstance(node, yaml.SequenceNode) and isinstance(part, int) and part < len(node.value):
+            node = node.value[part]
+            line = node.start_mark.line + 1
+        else:
+            break
+    return line
+
+
+def format_validation_error(e: ValidationError, text: str = "") -> str:
+    """One line per problem: ``field.path: message``, with its line when ``text`` is the file.
 
     Input values are left out on purpose: after ``${VAR}`` interpolation they can hold secrets.
     """
-    lines = []
+    lines, tree = [], yaml.compose(text) if text else None
     for item in e.errors(include_url=False, include_input=False):
-        msg = "unknown field (check the spelling)" if item["type"] == "extra_forbidden" else item["msg"]
-        lines.append(f"  {_field_path(tuple(item['loc']))}: {msg}")
+        loc = tuple(item["loc"])
+        msg = "unknown field (check the spelling)" if item["type"] == "extra_forbidden" else item["msg"].removeprefix("Value error, ")
+        line = _line_of(tree, loc)
+        lines.append(f"  {f'line {line}, ' if line else ''}{_field_path(loc)}: {msg}")
     count = len(lines)
     return f"{count} problem{'s' if count != 1 else ''}:\n" + "\n".join(lines)
 
@@ -385,7 +495,7 @@ def load_config(path: str | Path) -> Config:
     if not p.is_file():
         raise ConfigError(f"Config path is not a file: {p}")
     try:
-        raw = yaml.safe_load(p.read_text(encoding="utf-8"))
+        raw = yaml.safe_load(text := p.read_text(encoding="utf-8"))
     except UnicodeDecodeError as e:
         raise ConfigError(f"Cannot read {p}: the file is not UTF-8 text") from e
     except yaml.YAMLError as e:
@@ -397,8 +507,9 @@ def load_config(path: str | Path) -> Config:
     try:
         cfg = Config.model_validate(interpolate_env(raw))
     except ValidationError as e:
-        raise ConfigError(f"Invalid config {p}, {format_validation_error(e)}") from e
+        raise ConfigError(f"Invalid config {p}, {format_validation_error(e, text)}") from e
     cfg._source = str(p)
+    cfg.safety._written = interpolate_env((raw.get("safety") or {}).get("reset") or "", named=True)
     if cfg.target.mcp:
         written = interpolate_env(raw["target"].get("mcp"), named=True)
         cfg.target.mcp._written = MCPTargetConfig.model_validate({**written, "transport": cfg.target.mcp.transport})

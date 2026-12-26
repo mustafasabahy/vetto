@@ -32,6 +32,8 @@ DEFAULT_LEVEL: dict[str, Evidence] = {
     "definition_text": N,           # hidden text, or an order for the model, in what a tool says about itself
     "definition_change": N,         # not what the lock file says (a fail with report.fail_on_change)
     "result_shape": N,              # a content block a client cannot use, structured output without text
+    "relation": F,                  # a relation between tools that the user accepted in vetto.yaml does not hold
+    "expected": F,                  # an answer is not what the user wrote under expect:
     "rejects_invalid": N,           # input its own schema forbids was accepted (a fail with --strict)
     "accepts_valid": N,             # valid input was rejected: the tool is not covered
 }

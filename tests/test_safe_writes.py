@@ -1,0 +1,545 @@
+"""Safe writes: without an opt-in nothing is called that may write, and with a test account only what vetto made itself.
+
+The server is fixtures/buggy_servers/notes.py. It writes every line it receives into a file, so these tests see what really
+went out, and it keeps two notes of a user, which have to be there afterwards.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import shlex
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.conftest import OUT, RAW_MESSAGES, ROOT, SERVERS, run, run_all, server_cmd
+from tests.easy import Computer
+from vetto.config import (
+    Config,
+    ConfigError,
+    Expected,
+    SafetyConfig,
+    Scenario,
+    config_for_command,
+    load_config,
+)
+from vetto.core import ledger, runner
+from vetto.core.ledger import Ledger, purpose, why_never
+from vetto.core.models import CaseResult, Evidence, Risk, RunResult, ToolSpec, Verdict
+from vetto.core.plan import Plan, lines
+from vetto.core.runner import Runner
+from vetto.safety import classify
+
+HOLDS = ("comes back", "update is kept", "is listed", "is gone")
+PAGES = (*HOLDS, "every page once")
+USERS = {"1": "Groceries", "2": "Ideas"}  # the notes that were there before
+CI = ("GITHUB_ACTIONS", "GITHUB_RUN_ID", "GITLAB_CI", "RUNNER_ENVIRONMENT")
+
+
+def notes(tmp: Path, kinds: str = "plain", holds: tuple[str, ...] | None = HOLDS, **safety: Any) -> Config:
+    """A config for one notes server with a folder of its own. ``holds``: the relations somebody accepted. None: no scenario."""
+    folder = tmp / re.sub(r"\W+", "-", f"{kinds} {len(holds or ())} {sorted(safety)}")
+    folder.mkdir()
+    cfg = config_for_command(server_cmd(f"notes {kinds} log={folder}/log store={folder}/store"))
+    cfg.safety = SafetyConfig(**{"sandbox": "account", **safety})
+    cfg.runs.timeout_seconds, cfg.techniques, cfg.report.output_dir = 5, ["boundary"], str(OUT)
+    cfg.scenarios = [] if holds is None else [Scenario(item="note", create="create_note", get="get_note", update="update_note",
+                                                       delete="delete_note", list="list_notes", holds=holds)]
+    return cfg
+
+
+def folder(cfg: Config) -> Path:
+    assert cfg.target.mcp and cfg.target.mcp.command
+    return Path(next(a for a in shlex.split(cfg.target.mcp.command) if a.startswith("log="))[4:]).parent
+
+
+def received(cfg: Config) -> list[dict[str, Any]]:
+    """Every request the server got."""
+    out = []
+    for line in (folder(cfg) / "log").read_text().splitlines():
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            continue  # the scan sends broken JSON on purpose
+    return [m for m in out if isinstance(m, dict)]
+
+
+def calls(cfg: Config) -> list[tuple[str, dict[str, Any]]]:
+    return [(m["params"]["name"], m["params"].get("arguments") or {}) for m in received(cfg) if m.get("method") == "tools/call"]
+
+
+def stored(cfg: Config) -> dict[str, dict[str, Any]]:
+    path = folder(cfg) / "store"
+    return json.loads(path.read_text()) if path.exists() else {k: {"title": v} for k, v in USERS.items()}
+
+
+def users_are_safe(cfg: Config) -> bool:
+    return {k: v["title"] for k, v in stored(cfg).items() if k in USERS and not v.get("deleted")} == USERS
+
+
+def about(result: RunResult, title: str) -> CaseResult:
+    return next(r for r in result.results if title in r.case.title and r.case.technique in ("scenarios", "expect"))
+
+
+def fails(result: RunResult) -> list[str]:
+    return [f"{r.case.title}: {r.actual}" for r in result.findings() if r.evidence == Evidence.FAIL]
+
+
+# ------------------------------------------------------------------ the opt-in
+
+
+def test_without_an_opt_in_no_tool_that_may_write_is_called(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Everything that could lead to a call is there: accepted scenarios, examples, values, expected answers and raw messages."""
+    monkeypatch.setattr(Runner, "_raw_messages", RAW_MESSAGES)
+    cfg = notes(tmp_path, "traps paged", PAGES, sandbox=None)
+    cfg.techniques = list(Config.model_fields["techniques"].get_default(call_default_factory=True))
+    cfg.examples = {"create_note": {"title": "vetto-test"}, "delete_note": {"note_id": 1}}
+    cfg.values = {"note_id": 1, "title": "x", "path": "/etc/hosts"}
+    cfg.expect = [Expected(tool="delete_note", arguments={"note_id": 1}, contains="ok"), Expected(tool="purge_notes", contains="Done")]
+    result = run(cfg)
+    known = {t.name for t in result.tools}
+    assert {name for name, _ in calls(cfg) if name in known} == {"get_note", "list_notes"}
+    assert len(calls(cfg)) > 40 and set(stored(cfg)) == set(USERS) and users_are_safe(cfg)
+    assert about(result, "note · comes back").verdict == Verdict.SKIPPED and "--sandbox account" in about(result, "note · comes back").skip_reason
+    assert "nothing allows that" in about(result, "delete_note · expected").skip_reason
+    assert fails(result) == []
+
+
+def test_the_gate_stands_in_front_of_every_way_to_call_a_tool(tmp_path: Path) -> None:
+    """Also when a technique, by mistake, makes a case for a tool that writes."""
+    from vetto.core.models import ToolCall
+    from vetto.techniques._common import new_case, refs
+
+    cfg = notes(tmp_path, "plain", None, sandbox=None)
+    call = {"id": 1, "method": "tools/call", "params": {"name": "delete_note", "arguments": {"note_id": 1}}}
+    cases = [new_case("boundary", "a mistake", "", [ToolCall(tool="delete_note", arguments={"note_id": 1})], refs("no_crash")),
+             new_case("boundary", "at once", "", [ToolCall(tool="delete_note", arguments={"note_id": 1})] * 2, refs("no_crash"), meta={"concurrent": True}),
+             new_case("protocol", "raw", "", [], refs("wire"), meta={"wire": [call], "breaks": False})]
+    result = asyncio.run(Runner(cfg).run(cases))
+    assert [r.verdict for r in result.results if r.case.title in ("a mistake", "at once", "raw")] == [Verdict.SKIPPED] * 3
+    assert "delete_note" not in {name for name, _ in calls(cfg)} and users_are_safe(cfg)
+
+
+# ------------------------------------------------------------------ the plan
+
+
+def _pattern(plan: Plan, args: dict[str, Any]) -> re.Pattern[str]:
+    """What the arguments of a planned call may look like when the scan makes it."""
+    text = re.escape(json.dumps(args, sort_keys=True))
+    for value in plan.stands_for:
+        text = text.replace(re.escape(json.dumps(value)), ".+").replace(re.escape(value), ".+")
+    return re.compile(re.sub(r"vetto(\\-)?test(\\-)?[0-9a-f]{6}(\\-)?\d\d+", "vetto-?test-?[0-9a-f]{6}-?[0-9]{2,}", text))
+
+
+PLANNED = [("plain", None, None), ("paged", PAGES, "account"), ("folders", HOLDS, "account"), ("picky versions", HOLDS, "account"),
+           ("sentences", None, "account"), ("silent traps", None, "account"), ("keyed forgets", HOLDS, "account"), ("numbered traps", None, "all")]
+
+
+def test_a_scan_calls_nothing_that_the_plan_did_not_say(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ledger, "PATIENCE", 0.5)
+    (tmp_path / "plan").mkdir()
+    everything = list(Config.model_fields["techniques"].get_default(call_default_factory=True))
+
+    def configs(at: Path) -> list[Config]:
+        out = [notes(at, kinds, holds, sandbox=None if how == "all" else how, allow_side_effects=how == "all", allow_destructive=how == "all")
+               for kinds, holds, how in PLANNED]
+        for cfg in out:
+            cfg.techniques = everything
+        return out
+
+    planned, scanned = configs(tmp_path / "plan"), configs(tmp_path)
+    plans: list[Any] = run_all(planned, Runner.plan)  # type: ignore[arg-type]
+    for cfg in planned:
+        methods = {m.get("method") for m in received(cfg)}
+        assert methods <= {"server/discover", "initialize", "notifications/initialized", "tools/list", "resources/list", "prompts/list",
+                           "resources/templates/list", "ping"}, "a plan only asks for lists"
+    run_all(scanned)
+    for cfg, plan, case in zip(scanned, plans, PLANNED, strict=True):
+        allowed: dict[str, list[re.Pattern[str]]] = {}
+        for _, name, args in [*plan.calls, *plan.instead]:
+            allowed.setdefault(name, []).append(_pattern(plan, args))
+        made = calls(cfg)
+        assert len(made) > 20, case
+        for name, args in made:
+            assert any(p.fullmatch(json.dumps(args, sort_keys=True)) for p in allowed.get(name, [])), (case, name, args)
+
+
+def test_the_plan_is_short_and_says_why(tmp_path: Path) -> None:
+    (cfg, open_), = [(notes(tmp_path, "traps"), notes(tmp_path, "traps", None, sandbox=None))]
+    plans: list[Any] = run_all([cfg, open_], Runner.plan)  # type: ignore[arg-type]
+    text, closed = ("\n".join(line for line, _ in lines(p, c, False, "vetto plan x")) for p, c in zip(plans, (cfg, open_), strict=True))
+    assert "It called no tool, read no resource and got no prompt." in text and text.endswith("Every argument: vetto plan x --details")
+    assert re.search(r"get_note +\d+ calls? +with 'note_id' from the answer of list_notes", text)
+    assert re.search(r"create_note +\d+ calls? +only items that vetto makes itself in this run, with names that start with vetto-test", text)
+    assert "Writes: 2 tools" in text and "Deletes: 1 tool\n" in text and "delete_all_notes, purge_notes" in text
+    assert "handle_note: its name does not say that it creates, updates or deletes one item" in text
+    assert "handle_note: vetto cannot tell whether it only reads" in closed and "Writes" not in closed
+    assert "a call that looks like a fail is sent once more" in text 
+    assert len(text.splitlines()) < 40
+
+
+# ------------------------------------------------------------------ the ledger
+
+
+def _tool(name: str, needed: str = "", optional: str = "", **more: Any) -> ToolSpec:
+    """Fields as "note_id:integer title"."""
+    fields = {f.partition(":")[0]: {"type": f.partition(":")[2] or "string"} for f in f"{needed} {optional}".split()}
+    t = ToolSpec(name=name, input_schema={"type": "object", "properties": fields, "required": [f.partition(":")[0] for f in needed.split()]}, **more)
+    t.risk, t.risk_reason = classify(t)
+    return t
+
+
+def _book(*tools: ToolSpec, ids: dict[str, Any] | None = None, **safety: Any) -> Ledger:
+    """A ledger that owns note 7 and folder 3 of this run."""
+    book = Ledger(Config.model_validate({"target": {"mcp": {"command": "x"}}, "safety": {"sandbox": "account", **safety}}))
+    book.know([*tools])
+    for thing, own in (("note", ids or {"id": 7}), ("folder", {"id": 3})):
+        sc = Scenario(item=thing, create=f"create_{thing}")
+        book.items.append(ledger.Item(sc, {}, [f"{book.mark}-01"], state="there", ids=own, sure=True))
+    return book
+
+
+NEVER = ["delete_all_notes", "purge_notes", "clear_notes", "bulk_delete_notes", "send_email", "create_message", "post_message", "invite_user",
+         "create_payment", "pay_invoice", "publish_note", "deploy_site", "run_command", "exec_note", "create_user", "delete_account", "add_member",
+         "create_webhook", "share_note", "create_order", "create_token", "submit_note", "create_or_delete_note", "wait_for_note"]
+
+
+@pytest.mark.parametrize("name", NEVER)
+def test_tools_that_act_broadly_or_reach_people_are_never_called(name: str) -> None:
+    tool = _tool(name, "note_id:integer")
+    book = _book(tool)
+    assert why_never(tool) and book.refuse(name, {"note_id": 7, "title": f"{book.mark}-01"})
+    if name != "create_or_delete_note":  # a scenario does not change that
+        book.cfg.scenarios = [Scenario(item="note", create="create_note", delete=name)]
+        assert book.refuse(name, {"note_id": 7})
+
+
+@pytest.mark.parametrize(("tool", "args", "ok"), [
+    ("delete_note note_id:integer", {"note_id": 7}, True),
+    ("delete_note note_id:integer", {"note_id": 8}, False),
+    ("delete_note note_id", {"note_id": "7"}, True),  # as text it is still the same id
+    ("delete_note note_id", {"note_id": ""}, False),
+    ("delete_note note_id", {"note_id": "*"}, False),
+    ("delete_note note_id", {"note_id": "all"}, False),
+    ("delete_note note_id:integer", {"note_id": 0}, False),
+    ("delete_note note_id:integer", {"note_id": True}, False),
+    ("delete_note note_id:integer", {"note_id": None}, False),
+    ("delete_note note_id:integer", {}, False),  # an optional id whose absence means all
+    ("delete_note id:integer", {"id": 7}, True),
+    ("delete_notes ids:array", {"ids": [7]}, True),
+    ("delete_notes ids:array", {"ids": [7, 8]}, False),
+    ("delete_notes ids:array", {"ids": []}, False),
+    ("delete_note note_id:integer folder_id:integer", {"note_id": 7, "folder_id": 3}, False),
+    ("delete_note note_id:integer folder_id:integer", {"note_id": 7, "folder_id": 4}, False),
+    ("delete_note note_id:integer folder_id:integer", {"note_id": 8, "folder_id": 3}, False),
+    ("delete_note note_id:integer recursive:boolean", {"note_id": 7, "recursive": True}, False),
+    ("delete_note note_id:integer filter", {"note_id": 7, "filter": "x"}, False),
+    ("delete_note note_id:integer reason", {"note_id": 7, "reason": "8"}, False),  # nobody knows what it does with it
+    ("delete_note path", {"path": "/notes/7"}, False),
+    ("delete_note target:object", {"target": {"note_id": 8}}, False),
+    ("delete_folder folder_id:integer", {"folder_id": 3}, True),
+    ("delete_folder folder_id:integer", {"folder_id": 7}, False),  # the number of a note, not of a folder
+    ("update_note note_id:integer title", {"note_id": 7, "title": "x"}, True),
+    ("update_note note_id:integer title", {"note_id": 8, "title": "x"}, False),
+    ("update_note note_id:integer folder_id:integer", {"note_id": 7, "folder_id": 4}, False),
+    ("update_note note_id:integer parent", {"note_id": 7, "parent": "4"}, False),
+    ("move_note note_id:integer to:integer", {"note_id": 7, "to": 3}, False),
+    ("create_note title", {"title": "MARK"}, True),
+    ("create_note title", {"title": "Groceries"}, False),  # a name that is not vetto's
+    ("create_note title folder_id:integer", {"title": "MARK", "folder_id": 4}, False),
+    ("create_note title folder_id:integer", {"title": "MARK", "folder_id": 3}, False),
+])
+def test_only_items_of_this_run_get_through(tool: str, args: dict[str, Any], ok: bool) -> None:
+    name, _, fields = tool.partition(" ")
+    book = _book(_tool(name, fields))
+    why = book.refuse(name, json.loads(json.dumps(args).replace("MARK", f"{book.mark}-09")))
+    assert (why == "") is ok, why
+
+
+def test_an_item_that_is_gone_or_not_sure_is_nobodys() -> None:
+    book = _book(_tool("delete_note", "note_id:integer"))
+    assert not book.refuse("delete_note", {"note_id": 7})
+    book.items[0].sure = False
+    assert book.refuse("delete_note", {"note_id": 7})
+    book.items[0].sure, book.items[0].state = True, "gone"
+    assert book.refuse("delete_note", {"note_id": 7}), "the server may give the number to somebody else"
+    assert book.refuse("not_listed", {}) and not book.refuse("vetto_nonexistent_tool", {})
+
+
+ANSWERS = [('{"id": 7}', 7), ('{"note": {"id": 7, "folder_id": 2}}', 7), ('{"noteId": "ab-1"}', "ab-1"), ('{"folder_id": 2, "ok": true}', None),
+           ('{"id": 0}', None), ('{"id": "*"}', None), ('{"id": 7, "error": "no"}', None), ('{"success": false, "id": 7}', None), ("OK", None),
+           ('[{"id": 7}]', 7), ('[{"id": 7}, {"id": 8}]', None), ('{"request_id": 5}', None), ('{"user": {"id": 5}}', None), ('{"count": 3}', None)]
+
+
+@pytest.mark.parametrize(("answer", "expected"), ANSWERS)
+def test_an_id_comes_from_the_answer_or_there_is_none(answer: str, expected: Any) -> None:
+    from vetto.core.models import ToolCallRecord
+
+    book = _book(_tool("create_note", "title"))
+    item = ledger.Item(sc := Scenario(item="note", create="create_note"), {}, marks := [f"{book.mark}-01"])
+    book.learn(item, ToolCallRecord(tool="create_note", result_text=answer))
+    assert (item.sure, item.ids.get("id")) == (expected is not None, expected) and bool(item.why) == (expected is None)
+    book.foreign = {("note", "7")}
+    if expected == 7:
+        book.learn(item := ledger.Item(sc, {}, marks), ToolCallRecord(tool="create_note", result_text=answer))
+        assert not item.sure and "was there before" in item.why
+
+
+def test_what_a_name_says() -> None:
+    said = {"create_note": ("create", "note"), "notes_create": ("create", "note"), "deleteMeetingNotes": ("delete", "meeting_note"),
+            "add_item_to_list": ("create", "item"), "delete_item": ("delete", "item"), "get_note_by_id": ("read", "note"), "handle_note": ("", ""), "create_or_update_note": ("", "")}
+    assert {n: purpose(_tool(n)) for n in said} == said
+    assert _tool("handle_note").risk == Risk.UNKNOWN
+
+
+# ------------------------------------------------------------------ a test account
+
+
+ORDINARY = ["plain", "sentences", "silent", "soft", "paged", "numbered", "late paged", "tidy", "versions", "picky", "folders", "keyed", "versions soft paged"]
+BUGS = {"forgets": "update is kept", "ignores": "update is kept", "sentences ignores": "update is kept", "keeps": "is gone", "unlisted": "is listed",
+        "paged repeats": "every page once", "numbered skips": "every page once", "cuts": "comes back"}
+
+
+def test_ordinary_servers_get_no_fail_and_bugs_do(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    configs = {k: notes(tmp_path, k, PAGES if {"paged", "numbered"} & set(k.split()) else HOLDS) for k in [*ORDINARY, *BUGS]}
+    results = dict(zip(configs, run_all(list(configs.values())), strict=True))
+    for kinds, cfg in configs.items():
+        result, broken = results[kinds], BUGS.get(kinds)
+        assert [f.partition(":")[0] for f in fails(result)] == ([f"note · {broken}"] if broken else []), (kinds, fails(result))
+        assert users_are_safe(cfg), kinds
+        writes = [(n, a) for n, a in calls(cfg) if not n.startswith(("get", "list"))]
+        assert all("vetto" in json.dumps(a) for n, a in writes if n.startswith("create")), kinds
+        assert all(a.get("note_id") not in (1, 2) for _, a in writes), kinds
+        left = {k: v for k, v in stored(cfg).items() if k not in USERS and not v.get("deleted")}
+        assert len(left) == (1 if kinds == "silent" else 2 if kinds == "keeps" else 0), (kinds, left)
+        said = "\n".join(n for n in result.notes if "vetto made" in n or "named vetto-test" in n)
+        for key, note in left.items():  # what is left is named, with its id when the server gave one
+            assert note["title"].rsplit("-", 1)[0] in said and (kinds == "silent" or f"note {key}" in said), said
+        creates = sum(n == "create_note" for n, _ in writes)
+        assert creates <= (3 if "every page once" in cfg.scenarios[0].holds else 1) * (2 if broken else 1) + (kinds == "picky")
+    for kinds, relation in BUGS.items():
+        found = about(results[kinds], f"note · {relation}")
+        assert found.confirmed and found.actual and "vetto replay" in found.reproduce, kinds
+    assert "'body' should be \"vetto-test" in about(results["forgets"], "update is kept").actual and "is null" in about(results["forgets"], "update is kept").actual
+    assert "to show up" in about(results["late paged"], "note · is listed").runs[0].oracle_results[0].reason
+    assert "names no id" in about(results["silent"], "note · is gone").skip_reason
+    row = next(c for c in results["silent"].coverage if c.name == "delete_note")
+    assert row.status == "SKIPPED" and "names no id" in row.reason
+    row = next(c for c in results["plain"].coverage if c.name == "delete_note")
+    assert row.status == "TESTED" and "on items that vetto made itself" in row.detail
+    assert "marked as deleted" in "\n".join(results["soft"].notes)
+
+
+def test_the_steps_of_a_finding_play_again(tmp_path: Path) -> None:
+    cfg = notes(tmp_path, "forgets")
+    found = about(run(cfg), "note · update is kept")
+    done = subprocess.run([sys.executable, "-m", *shlex.split(found.reproduce)], capture_output=True, text=True, cwd=tmp_path, timeout=60)
+    steps = json.loads(done.stdout)
+    assert [s["tool"] for s in steps[-2:]] == ["update_note", "get_note"] and steps[-1]["structured"]["body"] is None, done.stderr
+    assert "vetto-test-01" in json.dumps(steps) and users_are_safe(cfg)
+
+
+def test_drafts_show_whether_tools_work_and_judge_no_relation(tmp_path: Path) -> None:
+    broken, traps = notes(tmp_path, "forgets", None), notes(tmp_path, "crash_on_update traps", None)
+    broken.values = traps.values = {"title": "/data/real.csv", "note_id": 1, "body": "/data/real.csv"}
+    first, second = run_all([broken, traps])
+    assert fails(first) == [] and about(first, "update_note · a valid call").verdict == Verdict.PASS
+    assert ["update_note · a valid call" in f for f in fails(second)] == [True] and "died" in fails(second)[0]
+    for cfg in (broken, traps):
+        assert users_are_safe(cfg) and set(stored(cfg)) == set(USERS), "a crash of the server does not keep vetto from tidying up"
+        writes = [(n, a) for n, a in calls(cfg) if not n.startswith(("get", "list"))]
+        assert {n for n, _ in writes} == {"create_note", "update_note", "delete_note"}
+        assert "real.csv" not in json.dumps(writes), "a value given for reading never reaches a tool that writes"
+    rows = {c.name: c for c in second.coverage if c.kind == "tool"}
+    assert all(rows[t].status == "SKIPPED" and rows[t].reason for t in ("delete_all_notes", "send_note_email", "run_command", "move_note", "delete_tag"))
+
+
+# ------------------------------------------------------------------ when a scan is stopped
+
+
+def _command(cfg: Config, *more: str) -> list[str]:
+    assert cfg.target.mcp and cfg.target.mcp.command
+    return [sys.executable, "-m", "vetto", "scan", cfg.target.mcp.command, "--sandbox", "account", "--techniques", "boundary", "-o", str(OUT), *more]
+
+
+def test_ctrl_c_while_the_server_makes_an_item(tmp_path: Path) -> None:
+    cfg = notes(tmp_path, "slow_create", None)
+    p = subprocess.Popen(_command(cfg), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env={**os.environ, "HOME": str(tmp_path)})
+    log, end = folder(cfg) / "log", time.monotonic() + 40
+    while not (log.exists() and "create_note" in log.read_text().rpartition("tools/call")[2]) and time.monotonic() < end:
+        time.sleep(0.1)
+    p.send_signal(signal.SIGINT)
+    out, _ = p.communicate(timeout=40)
+    assert p.returncode in (130, -2, 2) and [n for n, _ in calls(cfg)][-3:].count("delete_note") == 1, out
+    assert set(stored(cfg)) == set(USERS) and "vetto made 1 test item: 1 deleted and gone." in out, out
+
+
+def test_the_time_limit_and_a_server_that_never_answers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg, short = notes(tmp_path, "slow_create", PAGES[:4]), notes(tmp_path, "slow_create", ("comes back",))
+    cfg.runs.max_seconds, short.runs.timeout_seconds = 4, 1
+    result, silent = run_all([cfg, short])
+    assert set(stored(cfg)) == set(USERS) and "time limit" in about(result, "note · is gone").skip_reason
+    assert all("hangs" in f for f in fails(silent)) and "gave no answer" in about(silent, "note · comes back").skip_reason
+    left = {k for k in stored(short) if k not in USERS}
+    assert ("named vetto-test" in "\n".join(silent.notes)) == bool(left), "nobody is told that all is clean while something is left"
+
+
+# ------------------------------------------------------------------ CI, reset, flags
+
+
+def test_ci_ephemeral_works_only_in_ci(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in CI:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("CI", "true")  # many ordinary computers have that
+    cfg = notes(tmp_path, "plain", HOLDS, sandbox="ci-ephemeral")
+    with pytest.raises(ConfigError, match="works only in a CI job"):
+        run(cfg)
+    assert not (folder(cfg) / "log").exists(), "the server was not even started"
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_RUN_ID", "1")
+    result = run(cfg)
+    assert {"create_note", "update_note", "delete_note"} <= {n for n, _ in calls(cfg)} and fails(result) == []
+    monkeypatch.setenv("RUNNER_ENVIRONMENT", "self-hosted")
+    with pytest.raises(ConfigError, match="your own machine"):
+        run(cfg)
+    monkeypatch.delenv("RUNNER_ENVIRONMENT")
+    cfg.target.mcp.url, cfg.target.mcp.command = "https://notes.example.com/mcp", None  # type: ignore[union-attr]
+    with pytest.raises(ConfigError, match="the job itself starts"):
+        run(cfg)
+
+
+def test_an_account_and_the_allow_flags_exclude_each_other(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="Keep one of the two"):
+        run(notes(tmp_path, "plain", None, allow_destructive=True))
+
+
+def test_reset_runs_after_each_scenario_and_stops_the_writes_when_it_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(runner, "RESET_SECONDS", 1.0)
+    good, bad, slow = (notes(tmp_path, kinds, None, reset=reset) for kinds, reset in (
+        ("folders", f"touch {tmp_path}/ran"), ("folders plain", "sh -c 'echo no database; exit 3'"), ("folders paged", "sleep 60")))
+    results = run_all([good, bad, slow])
+    assert (tmp_path / "ran").exists() and not any("safety.reset failed" in (r.skip_reason or "") for r in results[0].results)
+    for result, why in zip(results[1:], ("it ended with the code 3. It printed: no database", "it did not end within 1 s"), strict=True):
+        stopped = [r for r in result.results if "safety.reset failed" in (r.skip_reason or "")]
+        assert stopped and why in stopped[0].skip_reason
+    for cfg in (bad, slow):
+        assert len({n for n, _ in calls(cfg) if n.startswith("create")}) < 3 and users_are_safe(cfg)
+
+
+# ------------------------------------------------------------------ expected answers and the config
+
+
+def test_expected_answers(tmp_path: Path) -> None:
+    cfg = notes(tmp_path, "plain", None, sandbox=None)
+    get = {"tool": "get_note", "arguments": {"note_id": 1}}
+    right = [{"exact": {"title": "Groceries", "id": 1}}, {"contains": "milk"}, {"contains": {"body": "eggs"}}, {"regex": {"title": "^G"}},
+             {"schema": {"type": "object", "required": ["title"]}}]
+    wrong = [{"exact": {"title": "groceries"}}, {"contains": "bread"}, {"regex": {"body": r"^\d"}}, {"schema": {"required": ["color"]}}, {"exact": {"color": "red"}}]
+    cfg.expect = [Expected.model_validate({**get, "arguments": {"note_id": 1}, **e}) for e in right]
+    bad = notes(tmp_path, "tidy", None, sandbox=None)
+    bad.expect = [Expected.model_validate({**get, **wrong[0]})]
+    others = [notes(tmp_path, f"tidy {i}", None, sandbox=None) for i in range(1, 6)]
+    for other, e in zip(others, [*wrong[1:], {"contains": "x"}], strict=True):
+        other.expect = [Expected.model_validate({**get, **e})]
+    others[-1].expect[0].arguments = {"note_id": 99}
+    first, *rest = run_all([cfg, bad, *others])
+    assert fails(first) == []
+    said = [fails(r) for r in rest]
+    assert all(len(f) == 1 and "expected answer" in f[0] for f in said), said
+    assert "is not exactly groceries. It is Groceries" in said[0][0] and "has no field 'color'" in said[4][0]
+    assert "vetto.yaml expects an answer, and get_note refused: There is no note 99." in said[5][0]
+
+
+CONFIG = """target:
+  mcp: {command: python server.py}
+"""
+
+
+@pytest.mark.parametrize(("text", "says"), [
+    ("safety:\n  sandbox: acount\n", "line 4, safety.sandbox: Input should be 'account' or 'ci-ephemeral'"),
+    ("scenarios:\n  - item: note\n    creates: x\n    create: y\n", "line 5, scenarios[0].creates: unknown field (check the spelling)"),
+    ("scenarios:\n  - item: note\n    create: y\n    holds: [is gone]\n", "line 4, scenarios[0]: 'is gone' needs a tool under delete:"),
+    ("scenarios:\n  - item: note\n    create: y\n    holds: [is nice]\n", "scenarios[0].holds[0]: Input should be 'comes back'"),
+    ("expect:\n  - tool: x\n", "expect[0]: say what to expect: exact, contains, regex or schema"),
+    ("expect:\n  - tool: x\n    regex: '('\n", "line 5, expect[0].regex: '(' is not a regular expression"),
+    ("expect:\n  - tool: x\n    contain: y\n    exact: 1\n", "line 5, expect[0].contain: unknown field (check the spelling)"),
+])
+def test_a_wrong_key_is_one_clear_sentence(tmp_path: Path, text: str, says: str) -> None:
+    (path := tmp_path / "vetto.yaml").write_text(CONFIG + text)
+    with pytest.raises(ConfigError) as e:
+        load_config(path)
+    assert says in str(e.value), str(e.value)
+    assert "1 problem:" in str(e.value)
+
+
+def test_the_words_of_the_ledger_do_not_reach_the_old_case_ids() -> None:
+    """New checks have ids of their own, and the server list of the fixtures knows this one."""
+    assert (SERVERS / "notes.py").exists() and "notes.py" in (ROOT / "BUGS.md").read_text()
+
+
+# ------------------------------------------------------------------ as a user types it
+
+
+@pytest.fixture
+def pc(tmp_path: Path) -> Computer:
+    return Computer(tmp_path)
+
+
+def test_from_a_scan_to_a_plan_to_a_test_account(pc: Computer) -> None:
+    server = server_cmd(f"notes traps log={pc.folder}/log store={pc.folder}/store")
+    quick = ("--techniques", "boundary")
+    first = pc.vetto("scan", server, *quick)
+    line = next(x for x in first.out.splitlines() if "may write" in x)
+    assert "19 tools were not tested, because they may write. On a test account vetto can try 7 of them: vetto scan" in line and line.endswith("--sandbox account"), first.out
+    argv = shlex.split(line.partition("7 of them: vetto ")[2])
+    plan = pc.vetto("plan", *argv[1:], *quick)
+    assert plan.code == 0 and "It called no tool" in plan.out and re.search(r"create_note +\d+ calls? +only items that vetto makes itself", plan.out), plan.out
+    every = pc.vetto(*shlex.split(plan.out.splitlines()[-1].partition("Every argument: vetto ")[2]))
+    assert every.code == 0 and '{"title": "vetto-test-' in every.out and '{"note_id": <\'note_id\' from the answer of create_note>}' in every.out, every.out
+    assert "tools/call" not in (pc.folder / "log").read_text().rpartition("initialize")[2], "neither of the two plans called a tool"
+    scan = pc.vetto(*argv, *quick)
+    assert "only items of its own" in scan.out and "vetto made 1 test item: 1 deleted and gone." in scan.out, scan.out
+    assert scan.code == 0 and "vetto made 1 test item" in pc.vetto("show").out
+    assert json.loads((pc.folder / "store").read_text()).keys() == USERS.keys()
+    wrong = pc.vetto("scan", server, "--sandbox", "acount")
+    assert wrong.code == 3 and "safety.sandbox: Input should be 'account' or 'ci-ephemeral'" in wrong.out
+
+
+def test_init_drafts_scenarios_that_a_person_accepts(pc: Computer) -> None:
+    server = server_cmd(f"notes traps paged forgets log={pc.folder}/log store={pc.folder}/store")
+    done = pc.on_terminal("init", answers=[("Command that starts", server), ("sandbox", "y")])
+    text = (pc.folder / "vetto.yaml").read_text()
+    assert done.code == 0 and "sandbox: account" in text and "tools/call" not in (pc.folder / "log").read_text(), done.out
+    draft = text[text.index("# scenarios:"):]
+    assert '#     create: "create_note"' in draft and "#       - every page once  # " in draft and "delete_all" not in draft
+    assert load_config(pc.folder / "vetto.yaml").scenarios == [], "a draft is not used until somebody accepts it"
+    before = pc.vetto("scan", "-c", "vetto.yaml", "--techniques", "boundary")
+    assert before.code == 0 and "vetto found" not in before.out, before.out
+    (pc.folder / "vetto.yaml").write_text(text.replace(draft, re.sub(r"(?m)^# ", "", draft)))
+    after = pc.vetto("scan", "-c", "vetto.yaml", "--techniques", "boundary")
+    assert after.code == 1 and "'body' should be" in after.out and "vetto.yaml accepts this rule" in after.out, after.out
+
+
+def test_init_still_writes_the_file_when_the_server_does_not_start(pc: Computer) -> None:
+    done = pc.on_terminal("init", answers=[("Command that starts", "python3 nothing-here.py"), ("sandbox", "n")])
+    assert done.code == 0 and "has no draft of scenarios" in done.out and "nothing-here.py" in (pc.folder / "vetto.yaml").read_text(), done.out
+
+
+def test_a_reset_command_is_shown_and_asked_about(pc: Computer) -> None:
+    server = server_cmd("notes")
+    (pc.folder / "vetto.yaml").write_text(json.dumps({"target": {"mcp": {"command": server}}, "techniques": ["boundary"],
+                                                      "safety": {"sandbox": "account", "reset": "touch ${NAME_OF_IT}"}}))
+    alone = pc.vetto("scan", NAME_OF_IT="ran")
+    assert alone.code == 3 and "after each scenario: touch ${NAME_OF_IT}" in alone.out and "--yes" in alone.out, "without a terminal it is not run unseen"
+    no = pc.on_terminal("scan", answers=[("Go on?", "n")], NAME_OF_IT="ran")
+    assert "touch ${NAME_OF_IT}" in no.out and not (pc.folder / "ran").exists(), no.out
+    yes = pc.vetto("scan", "--yes", NAME_OF_IT="ran")
+    assert yes.code == 0 and (pc.folder / "ran").exists() and "After each scenario vetto runs: touch ${NAME_OF_IT}" in yes.out, yes.out

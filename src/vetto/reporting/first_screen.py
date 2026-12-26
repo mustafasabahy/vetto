@@ -65,6 +65,9 @@ _PLAIN = {
                         "read that text. If it does not belong there, take it out, or do not use this server."),
     "definition_change": ("You read the old text once. A model follows the new one from now on.",
                           "read what is new. If you trust it, write the lock file again with vetto lock."),
+    "relation": ("vetto.yaml accepts this rule for these tools, and the server breaks it.",
+                 "run the line above and read the answers, or take the rule out of vetto.yaml."),
+    "expected": ("vetto.yaml says what this call has to return.", "correct the tool, or the example under expect: in vetto.yaml."),
     "result_shape": ("A client may refuse this content, or show it wrong.", "correct what the tool returns."),
 }
 
@@ -183,13 +186,13 @@ def verdict(run: RunResult) -> str:
 def checked(run: RunResult, again: str, width: int) -> list[str]:
     """The coverage table in a few lines; the full one names every item."""
     out = [f"What was checked{f' (MCP {run.surface.protocol_version})' if run.surface and run.surface.protocol_version else ''}"]
-    flags: list[str] = []
+    writes: list[str] = []
     unclear: list[str] = []
     listed = {r.kind for r in run.coverage}
     for kind in ("tool", "resource", "template", "prompt", "completion", "list"):
         if rows := [r for r in run.coverage if r.kind == kind]:
             why = Counter(re.sub(r"^error handling only: the \w+ ", "", r.reason) for r in rows if r.reason)
-            flags += [r.unlock.split()[0] for r in rows if r.unlock.startswith("--allow-") and "tool " not in r.unlock.split(",")[0] and r.status == SKIPPED]
+            writes += [r.unlock for r in rows if r.unlock.startswith(("--sandbox ", "--allow-side", "--allow-destr")) and r.status == SKIPPED]
             unclear += [r.name for r in rows if r.unlock.startswith("--allow-tool ") and r.status == SKIPPED]
             out.append(f"  {PLURAL[kind]:<19}{sum(r.status == TESTED for r in rows):>3} of {len(rows):<4}"
                        + "; ".join(f"{reason} ({n})" for reason, n in why.most_common(3)))
@@ -205,14 +208,17 @@ def checked(run: RunResult, again: str, width: int) -> list[str]:
         some = unclear if len(unclear) <= 3 else unclear[:1]
         out.append(f"If {', '.join(some) if len(unclear) <= 3 else 'one of them'} only read{'s' if len(some) == 1 else ''}: {again} "
                    + " ".join(f"--allow-tool {shlex.quote(name)}" for name in some))
-    if flags and again:
-        out.append(f"To test the tools that write too, on test data only: {again} {' '.join(dict.fromkeys(flags))}")
+    if writes and again:
+        own, n = sum(u.startswith("--sandbox") for u in writes), len(writes)
+        flags = "--sandbox account" if own else " ".join(dict.fromkeys(u.split()[0] for u in writes))
+        where = "With data you can throw away" if not own else "On a test account" + (f" vetto can try {own} of them" if own < n else "")
+        out.append(f"{n} tool{'s were' if n > 1 else ' was'} not tested, because {'they' if n > 1 else 'it'} may write. {where}: {again} {flags}")
     return out
 
 
 def missing_value(run: RunResult) -> tuple[str, str] | None:
     """(what to give vetto, the flag) when tools refused every call and one value is likely to change that."""
-    refused = {r.name for r in run.coverage if r.kind == "tool" and r.reason.startswith(ONLY_ERRORS)}
+    refused = {r.name for r in run.coverage if r.kind == "tool" and r.reason.startswith(ONLY_ERRORS) and "--example" in r.unlock}
     if not refused or not barely(run):
         return None
     if any(wants_key(st.record) for r in run.results for x in r.runs for st in x.observation.steps if st.call.tool in refused):

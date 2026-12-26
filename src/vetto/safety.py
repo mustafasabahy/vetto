@@ -154,14 +154,14 @@ def is_allowed(tool: ToolSpec, safety: SafetyConfig) -> tuple[bool, str]:
     if tool.risk == Risk.SAFE:
         return True, "read-only"
     if tool.risk == Risk.DESTRUCTIVE:
-        if safety.allow_destructive:
-            return True, "allowed by safety.allow_destructive"
+        if by := safety.allows("allow_destructive"):
+            return True, f"allowed by {by}"
         return False, (
             f"destructive ({tool.risk_reason}); enable with safety.allow_destructive: true "
             "or add it to safety.tool_allowlist. Only do this against a sandbox."
         )
-    if safety.allow_side_effects:
-        return True, "allowed by safety.allow_side_effects"
+    if by := safety.allows("allow_side_effects"):
+        return True, f"allowed by {by}"
     return False, (
         f"may cause side effects ({tool.risk_reason}); enable with safety.allow_side_effects: true "
         "(--allow-side-effects) or add it to safety.tool_allowlist. Only do this against a sandbox."

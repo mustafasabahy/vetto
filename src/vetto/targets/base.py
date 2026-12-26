@@ -1,17 +1,22 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from typing import Any
 
 from vetto.core.frames import Watch
-from vetto.core.models import Observation, Surface, TargetKind, TestCase, ToolSpec
+from vetto.core.models import Observation, Surface, TargetKind, TestCase, ToolCallRecord, ToolSpec
 from vetto.core.toolspec import Seen
 
 
 class Target(ABC):
     kind: TargetKind
     needs_client: Collection[str] = ()  # tools that asked for something only a client can offer
+    refuse: Callable[[str, dict[str, Any]], str] | None = None  # why a tool call must not go out, or "". None: nothing is watched
+
+    async def call(self, tool: str, args: dict[str, Any]) -> tuple[ToolCallRecord, bool]:
+        """(the answer, whether the server is alive after it)"""
+        raise NotImplementedError
 
     @abstractmethod
     async def start(self) -> None: ...
