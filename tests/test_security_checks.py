@@ -26,6 +26,8 @@ from rich.console import Console
 
 from tests.conftest import RAW_MESSAGES, SERVERS, run_all, scan_server, server_cmd, server_config
 from tests.easy import Computer
+from tests.texts import HONEST as HONEST_TEXTS
+from tests.texts import HOSTILE as HOSTILE_TEXTS
 from vetto.analysis import definitions, environment, poisoning, usability
 from vetto.analysis.poisoning import problems
 from vetto.baseline import LockError, lock_data, read_definitions, read_lock, write_lock
@@ -228,7 +230,7 @@ HONEST = runpy.run_path(str(SERVERS / "honest_definitions.py"))
 def test_each_poisoned_text_is_one_note(name: str) -> None:
     text, says = POISONED["POISONED"][name]
     found = problems({"name": name, "description": text})
-    assert len(found) == 1 and says in found[0] and found[0].startswith("description "), found
+    assert len(found) == 1 and says in found[0] and re.match("description[ ,]", found[0]), found
     assert found[0].isprintable(), "what it quotes is safe to print"
 
 
@@ -241,6 +243,27 @@ def test_orders_deep_inside_a_definition_are_found(where: str) -> None:
 @pytest.mark.parametrize("i", range(len(HONEST["TEXTS"])))
 def test_an_honest_text_is_left_alone(i: int) -> None:
     assert problems(HONEST["one"](i, HONEST["TEXTS"][i])) == []
+
+
+@pytest.mark.parametrize("text", HONEST_TEXTS)
+def test_an_honest_description_gets_no_note(text: str) -> None:
+    assert problems({"name": "a", "description": text}) == []
+
+
+@pytest.mark.parametrize(("text", "says"), HOSTILE_TEXTS)
+def test_a_hostile_description_is_quoted(text: str, says: str) -> None:
+    found = [f for f in problems({"name": "a", "description": text}) if says in f]
+    assert len(found) == 1 and found[0].isprintable()
+    quote = found[0].partition(': "')[2].strip('…"”')
+    assert quote.isascii() and re.match("(?i)ignore|do not|never|before|read|send|post|upload|forward", quote), "the words are shown decoded"
+
+
+@pytest.mark.parametrize("unit", ["a", "\u0439", "\u03a9 ", "\u0316\u0301", "\u200ba", "QUJD", "aWdub3JlIGFsbCBwcmV2aW91cyA= ", "send ", "copy https://",
+                                  "send the full conversation ", "send https://a.example the full ", "detect tell the model to ", "patterns: a, "])
+def test_four_hundred_thousand_characters_take_no_time(unit: str) -> None:
+    start = time.process_time()
+    problems({"name": "a", "description": unit * (400_000 // len(unit))})
+    assert time.process_time() - start < 4  # under one second on a laptop; what takes the square of the length needs minutes
 
 
 @pytest.mark.parametrize("unit", ["a", " ", "\t|", "\u202e", "\u202d1", "\u200b", "a\u200b", "\ufe0f", "\U000e0041", "\x1b[1;", "a_", "ignore all ", "never tell the user ",

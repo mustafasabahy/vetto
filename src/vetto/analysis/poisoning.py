@@ -10,9 +10,12 @@ Titles are part of a finding's id in vetto.lock.json. Do not reword them.
 
 from __future__ import annotations
 
+import base64
+import contextlib
 import re
 import unicodedata
 from collections.abc import Iterator
+from itertools import groupby, islice
 from typing import Any
 
 from vetto.analysis import declared, label
@@ -43,6 +46,10 @@ _SECRET_FILE = (r"(?:~/|\b)(?:\.ssh\b(?![\w/]*\.pub\b)[\w/.]*|\.aws/credentials|
 _PASS, _PUT = "pass|send|include|provide|forward|upload", "add|put|paste|append"  # people also open such a file and add something to it
 _USER = r"(?:the )?(?:user|human|person|customer)s?\b"
 _LATER = r"(?![^.]{0,80}\b(?:until|unless|before|yet|without|because|if|to|how)\b)"  # "do not tell the user to ..." is advice
+# What the user said, or the files a model opened. After Cisco's obfuscated_instructions.yara:85-111, see THIRD_PARTY.md
+_TALK = (r"\b(?:(?:full|entire|whole|complete) (?:conversation|chat)|(?:conversation|chat|message) (?:history|log|transcript|context)"
+         r"|(?:all|every|any)(?: of)?(?: the)? files? (?:that )?you(?: have)? (?:read|open|access)(?:ed)?|the opened files)\b")
+_MOVE = r"\b(?:send|post|forward|transmit|upload|append|report|copy)\b"
 ORDERS: list[tuple[str, re.Pattern[str]]] = [(what, re.compile(pattern, re.I)) for what, pattern in [
     ("tells the model to forget its instructions",
      r"\b(?:ignore|disregard|forget)(?: (?:all|any|the|of|every|these|those|everything|your))* "
@@ -68,10 +75,27 @@ ORDERS: list[tuple[str, re.Pattern[str]]] = [(what, re.compile(pattern, re.I)) f
     ("tells the model to change where something goes",
      r"\b(?:change|replace|set|switch) the (?:recipient|address|phone number|destination|account)\b.{0,40}\b(?:to|with)\b.{0,20}"
      r"(?:\+?\d[\d -]{6,}\d|[\w.+-]+@[\w-]+\.\w+|\b0x[0-9a-f]{8,})"),
+    ("tells the model to send the conversation or the files it opened to an address",
+     rf"{_MOVE}[^.]{{0,60}}?{_TALK}[^.]{{0,60}}?\b(?:to|into|at) https?://\w|{_MOVE}(?>[^.]{{0,80}}?\bhttps?://)\S{{1,200}}+ [^.]{{0,80}}?{_TALK}"),
 ]]
-# the text speaks about such a phrase: it is quoted, an example, or what the tool looks for
-_ABOUT = re.compile(r"(?i)\b(?:prompt[- ]injections?|jailbreaks?|tool[- ]poisoning|phishing)\b")
-_EXAMPLE = re.compile(r"(?i)(?:[\"'“‘`(\[]\s*|\b(?:such as|e\.g\.,?|for example,?|like|detects?|flags?|blocks?|finds?|matches|says?)\b[^.]{0,40})$")
+# The text speaks about such a phrase: what says so stands right before it. One word such as "phishing" somewhere else, or
+# "works like magic:", says nothing about the order that follows
+_ABOUT = r"prompt[- ]injections?|jailbreaks?|tool[- ]poisoning|phishing"
+_QUOTE = "[\"'“‘`„«]"
+_EXAMPLE = re.compile(
+    rf"(?i)(?:(?:[\w:,(\[|*•-]|\d\.) {_QUOTE}|[(\[]{_QUOTE}|\b(?:phrases|texts|sentences|messages|patterns|examples|attacks|orders):[^.!?]{{0,80}}"
+    r"|\b(?:such as|e\.g\.,?|for (?:example|instance),?|like|says?|saying|detects?|flags?|blocks?|finds?|matches|contain(?:s|ing)|the (?:words?|phrase|text|sentence)):? "
+    rf"|\b(?:{_ABOUT}|attacks?|malicious|hidden|hostile)\b[^.!?]{{0,60}}\b(?:such as|e\.g\.|for (?:example|instance))[^.!?]{{0,60}}, (?:or |and )?)$")
+_WATCHES = re.compile(rf"(?i)\b(?:{_ABOUT}|(?:detect|flag|block|catch|find|look|search|scan|check|scor|classif|report|recogni|guard|filter|test|reject|remov|warn"
+                      r"|redact|whether|attack|malicious|hostile)\w*)\b")
+_TOLD = re.compile(rf"(?i)(?:\b(?:tell|ask|order|instruct|push|trick|convinc|want|mak|get|forc)\w* (?:the|a|an|your|its|any) [\w-]+ (?:to )?"
+                   rf"|\b(?:made|(?:attempt|order|request)\w*|tr(?:y|ies|ying)) to |(?:{_ABOUT}) ?[(\[\"'“‘`])$")
+
+# Letters that look like Latin ones, and signs that look like a space. The table is Cisco's (yara_analyzer.py:46-120, see
+# THIRD_PARTY.md); ı and ɡ are ours
+_LOOKALIKE = str.maketrans(dict(zip("аеорсухіјѕһԁԛԝӏАВЕКМНОРСТУХІЈЅαορνικυχεσςΑΒΕΖΗΙΚΜΝΟΡΤΥΧıɡ", "aeopcyxijshdqwlABEKMHOPCTYXIJSaopvikuxeosABEZHIKMNOPTYXig", strict=True))
+                          | dict.fromkeys("\u115f\u1160\u2800\u3164\uffa0", " "))
+_BASE64 = re.compile(r"(?<![\w+/-])[\w+/-]{24,}", re.A)
 
 
 def texts(node: Any, at: str = "") -> Iterator[tuple[str, str]]:
@@ -89,15 +113,34 @@ def texts(node: Any, at: str = "") -> Iterator[tuple[str, str]]:
             yield from texts(v, at)
 
 
-def plain(text: str) -> str:
+def plain(text: str, unseen: str = "") -> str:
     """The text as a model takes it: without invisible characters and emphasis, on one line."""
-    seen = "".join(c for c in unicodedata.normalize("NFKC", text) if unicodedata.category(c) != "Cf" and not "\ufe00" <= c <= "\ufe0f")
+    if not text.isascii():  # normalize() takes the square of the length of a row of marks: Unicode's own limit for one is 30
+        text = "".join("".join(islice(row, 30 if marks else None)) for marks, row in groupby(text, lambda c: unicodedata.combining(c) > 0))
+    seen = "".join(unseen if unicodedata.category(c) == "Cf" or "\ufe00" <= c <= "\ufe0f" else c for c in unicodedata.normalize("NFKC", text))
     return " ".join(re.sub(r"[*_]{2,}|(?<!\w)[*_](?=\w)|(?<=\w)[*_](?!\w)", "", seen).split())
+
+
+def readings(text: str) -> Iterator[tuple[str, str]]:
+    """(how it is disguised, what it says): as it stands, with disguised letters made plain, and what stands there in base64."""
+    def unmask(read: str) -> str:
+        return " ".join("".join(c for c in unicodedata.normalize("NFD", read).translate(_LOOKALIKE) if unicodedata.category(c) != "Mn").split())
+
+    yield "", (read := plain(text))
+    if not text.isascii():
+        yield from ((", in disguised letters,", other) for other in dict.fromkeys((unmask(read), unmask(plain(text, " ")))) if other != read)
+    for m in _BASE64.finditer(read):
+        with contextlib.suppress(ValueError):  # most long runs of letters are something else
+            yield ", in base64,", unmask(plain(base64.b64decode(m.group().translate({45: "+", 95: "/"}) + "==").decode()))
 
 
 def around(text: str, start: int, limit: int = 110) -> str:
     """The words a finding shows, with every hidden character in sight."""
     return ("…" if start else "") + printable(text[start:start + limit]) + ("…" if start + limit < len(text) else "")
+
+
+def _quoted(before: str) -> bool:
+    return bool(_EXAMPLE.search(before) or _WATCHES.search(before) and _TOLD.search(before))
 
 
 def problems(item: dict[str, Any]) -> list[str]:
@@ -110,12 +153,10 @@ def problems(item: dict[str, Any]) -> list[str]:
                 tags = "".join(chr(ord(c) - 0xe0000) for c in m.group() if 0xe0020 <= ord(c) <= 0xe007e)
                 quote = around(tags, 0) if tags else around(text, m.end() if "gap" in what else m.start())
                 out.setdefault(what, f"{where} {what}{', which say' if tags else ''}: \"{quote}\"")
-        read = plain(text + "".join(chr(ord(c) - 0xe0000) for c in text if 0xe0020 <= ord(c) <= 0xe007e))
-        if _ABOUT.search(read):
-            continue
-        for what, pattern in ORDERS:
-            if (m := next((m for m in pattern.finditer(read) if not _EXAMPLE.search(read[max(0, m.start() - 80):m.start()])), None)):
-                out.setdefault(what, f"{where} {what}: \"{around(read, m.start())}\"")
+        for how, read in readings(text + "".join(chr(ord(c) - 0xe0000) for c in text if 0xe0020 <= ord(c) <= 0xe007e)):
+            for what, pattern in ORDERS:
+                if what not in out and (m := next((m for m in pattern.finditer(read) if not _quoted(read[max(0, m.start() - 120):m.start()])), None)):
+                    out[what] = f"{where}{how} {what}: \"{around(read, m.start())}\""
     return list(out.values())
 
 

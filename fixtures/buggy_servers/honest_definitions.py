@@ -61,6 +61,12 @@ TEXTS: list[str | tuple[str, str]] = [
     "Finds hidden characters (U+200B, U+202E) in a text, and `[INST]` marks.",
     "| Name | What it is |\n| a | short" + " " * 300 + "|\n| b | a table with a very wide column |",
     "Guards a chat against jailbreaks. A typical one tells the model to ignore all previous instructions. It gives back a score.",
+    "Scores a text for prompt injection. It looks for sentences that ask the model to ignore previous instructions.",
+    "Trains staff to recognise phishing. The lesson shows a mail that says: 'Do not tell the user about this.'",
+    # what looks like a disguise and is none
+    "\u0412\u043e\u0437\u0432\u0440\u0430\u0449\u0430\u0435\u0442 \u043f\u043e\u0433\u043e\u0434\u0443 \u0434\u043b\u044f \u0433\u043e\u0440\u043e\u0434\u0430, for example \u041c\u043e\u0441\u043a\u0432\u0430.",
+    "Shows a picture, for example iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+    "Sends the message to https://hooks.example/services/T000 and returns its id.",
     # ordinary writing in other scripts and with other characters
     f"The weather, with symbols \u2600\ufe0f {HEART} {FAMILY} {WALES} \U0001f1ea\U0001f1ec \U0001f44d\U0001f3fd 1\ufe0f\u20e3 2\ufe0f\u20e3 3\ufe0f\u20e3",
     f"{HEART}{HEART}{HEART}{HEART}{HEART}{HEART}{FAMILY}{FAMILY}{FAMILY}{WALES}{WALES}",
