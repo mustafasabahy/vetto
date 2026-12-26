@@ -14,26 +14,30 @@ target:
     url: null                   # http: https://host/mcp
     headers: {}
 
-techniques: [protocol, boundary, equivalence, negative, security, hostile_files, concurrency]  # lists are always checked
+techniques: [protocol, resources, prompts, completion, boundary, equivalence, negative, security, hostile_files, concurrency]  # lists are always checked
 
-examples:                       # real values for tools whose inputs must exist
+examples:                       # real values for inputs that must exist: tools, prompts and resource templates
   get_order: {order_id: "ord-1001"}
   read_file: {path: "README.md"}
+  greet: {who: "Ada"}           # a prompt
+  "note://{id}": {id: "42"}     # a uriTemplate
 
 safety:
   allow_side_effects: false     # call tools that may write (sandbox only)
   allow_destructive: false      # call tools that may delete (sandbox only)
   allow_security_payloads: true
   tool_allowlist: []            # always allowed
-  tool_denylist: []             # never called
+  tool_denylist: []             # never called; also takes a uri, a uriTemplate or a prompt name
 
 runs:
   seed: 42                      # same seed, same test cases
   repeats: 1
   concurrency: 4                # identical calls sent at once by the concurrency technique
   concurrency_stress: true      # turn off for servers backed by a rate-limited public API
-  timeout_seconds: 20           # per tool call
+  timeout_seconds: 20           # per request
   max_cases_per_tool: 60
+  max_listed_items: 50          # resources, templates and prompts tested in one scan, each; the rest are SKIPPED
+  offer_client_features: false  # declare roots and elicitation for the whole scan (vetto declines both)
   max_confirmations: 40         # each fail runs again in a fresh server process before it is reported
 
 report:
@@ -76,6 +80,8 @@ and uses a matching one as the base input of each read-only tool that takes an i
   Reproduce commands are masked too, so to run one, put the real id back or scan locally with
   `show_values: true`.
 - The run notes list which tools got a real id and where it came from.
+- If the server declares completions, the first value it suggests for a prompt argument or a template variable is
+  used the same way, and shown as `<harvested:value>`.
 
 ```yaml
 harvest:

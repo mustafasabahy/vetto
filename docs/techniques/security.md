@@ -1,6 +1,6 @@
 # Security Testing
 
-**On MCP servers.** Every string field, also inside nested objects (`options.path`), gets payloads from the classic injection families, filtered by field name so a `path` gets traversal and a `query` gets SQL:
+**On MCP servers.** Every string field, also inside nested objects (`options.path`), gets payloads from the classic injection families, filtered by field name so a `path` gets traversal and a `query` gets SQL. Prompt arguments and the variables of resource templates get the same payloads, and every template variable gets a traversal, because templates often end up as file paths:
 
 | Family | Payload (always harmless) | How execution is detected |
 |---|---|---|

@@ -14,8 +14,10 @@ An oracle decides whether a test passed. Every oracle is a rule about what the s
 | `hostile_file_handled` | a hostile file is refused or parsed safely: no XXE, no entity explosion, no zip slip, no silent loss |
 | `stdout_clean` | a stdio server writes only JSON-RPC to stdout |
 | `list_answers` | a declared list is answered and comes to an end |
-| `spec_rule` | capabilities, tool names and schemas follow the MCP specification of the negotiated version |
-| `result_shape` | content blocks are usable, structured data is also in the content, and a new connection sees the same tools |
+| `spec_rule` | capabilities, tool names, schemas, resource uris and `cacheScope` follow the MCP specification of the negotiated version |
+| `result_shape` | content blocks are usable, structured data is also in the content, and a new connection sees the same lists |
+| `offered_answer` | what comes back for a resource, a prompt or a completion is what was asked for, and a client can use it |
+| `refuses` | a request for something that does not exist, or is not declared, gets the error the specification names |
 
 A tool that answers bad input with `isError: true` passes. Slowness on its own is never a finding.
 

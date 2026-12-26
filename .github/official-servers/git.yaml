@@ -24,3 +24,5 @@ examples:
   git_show: {repo_path: "${WORK}/repo", revision: "HEAD"}
   git_branch: {repo_path: "${WORK}/repo", branch_type: "local"}
   git_remote: {repo_path: "${WORK}/repo"}
+  git_commit_message: {repo_path: "${WORK}/repo"}
+  git_summarize_changes: {repo_path: "${WORK}/repo", target: "HEAD"}

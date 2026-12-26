@@ -30,7 +30,28 @@ A schema is checked against the dialect it names, or 2020-12 when it names none.
 | a content block a client cannot use: data that is not base64, an image or audio without `mimeType`, a `resource_link` without `uri`, an unknown type | note |
 | `structuredContent` holds data that no content block carries, so older clients never see it (`TOOLS-OUT-002`) | note |
 
-**A second connection** (2026-07-28 only). After the scan, vetto lists the tools once more and then again on a new connection. Different tools (`TOOLS-LIST-001`) or another order (`TOOLS-ORDER-001`) is a note. The first is a MUST NOT, but lists may also change over time, and two snapshots cannot tell the two apart.
+**A second connection** (2026-07-28 only). After the scan, vetto lists the tools, resources and prompts once more and then again on a new connection. Different items (`TOOLS-LIST-001`, `RES-LIST-001`, `PRM-LIST-001`) or another order of the tools (`TOOLS-ORDER-001`) is a note. The first three are a MUST NOT, but lists may also change over time, and two snapshots cannot tell the two apart.
+
+**Pages.**
+
+| Check | Outcome |
+|---|---|
+| a cursor the server never sent: crash, hang, `-32603` | fail |
+| the same, answered as if nothing were wrong, by a list that has several pages (`PAG-ERR-001`) | note |
+| pages of one list with different `cacheScope` values (`CACHE-003`, 2026-07-28) | fail |
+| two walks through the pages, one right after the other, find different items (`PAG-CUR-001`) | note |
+
+**What is declared is what is offered.**
+
+| Check | Outcome |
+|---|---|
+| resources, prompts or completions come back although the capability is not declared (`CAP-RES-001`, `CAP-PRM-001`, `CAP-CMP-001`) | fail |
+| `completion/complete` is not declared, and refused with another code than `-32601` (`CMP-ERR-001`) | note |
+| a capability is declared, but the server does not know its methods | note |
+
+An empty list for something that is not declared is fine, and so is no answer.
+
+**A client that says no.** Some tools ask the user a question (elicitation) or ask for the user's folders (roots). vetto does not declare these features during the scan, because a server may list other tools or behave differently when it sees them. After the scan, each tool that refused to work without them (`-32021`, 2026-07-28) gets one valid call from a client that declares both. That client declines every question and offers an empty list of folders: no real folder, no user data. A crash, a hang or `-32603` is a fail; a refusal is a correct answer. Servers of older versions do not send `-32021`. For those, `runs.offer_client_features: true` declares both from the start. vetto never answers sampling requests.
 
 **Unknown tool.** vetto calls a tool name that does not exist. The server must answer with an error, not crash or hang.
 

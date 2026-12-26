@@ -27,3 +27,4 @@ examples:
   delete_directory: {path: "${WORK}/fs/empty"}
   search_files: {path: "${WORK}/fs", pattern: "*.txt"}
   get_file_info: {path: "${WORK}/fs/README.md"}
+  "file://{+path}": {path: "${WORK}/fs/README.md"}
