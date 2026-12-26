@@ -33,6 +33,7 @@ safety:
   allow_side_effects: false     # call every tool that may write (only with data you can lose)
   allow_destructive: false      # call every tool that may delete (only with data you can lose)
   allow_security_payloads: true
+  broken_messages: false        # also send messages that break the protocol to a server that is not on this computer
   env_canary: true              # give the server a random value and see whether it comes back
   tool_allowlist: []            # always allowed
   tool_denylist: []             # never called; also takes a uri, a uriTemplate or a prompt name

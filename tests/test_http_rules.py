@@ -3,20 +3,32 @@ all right in each version, and the same server with one mistake for each rule.""
 
 from __future__ import annotations
 
+import asyncio
 import http.server
 import json
+import threading
+import time
+from pathlib import Path
 from typing import Any
 
 import pytest
+from typer.testing import CliRunner
 
 import vetto.core.evidence as evidence
+import vetto.targets.http as over_http
 from tests.conftest import RAW_MESSAGES, run
 from tests.test_http import served
-from vetto.core import coverage
+from vetto.cli import app
+from vetto.config import Config
+from vetto.core import coverage, http_probes, runner
 from vetto.core.models import Evidence, RunResult, Verdict
+from vetto.core.probes import PROBES, ROUGH
 from vetto.core.runner import Runner
 from vetto.core.surface import MODERN
 from vetto.rules import RULES
+from vetto.targets import http_wire, mcp_conn
+from vetto.targets.mcp_server import MCPServerTarget
+from vetto.techniques import concurrency
 
 OLD, MIDDLE = "2025-06-18", "2025-11-25"
 KEY = "Bearer key-91827364"
@@ -212,7 +224,144 @@ def test_the_key_of_the_user_stays_where_it_belongs() -> None:
     assert opened == ended, "vetto leaves no session behind"
 
 
+class Proxied(Site):
+    """Something in front of the server answers whatever looks odd, or everything after the first requests."""
+
+    status, after = 502, 0
+    elsewhere = ""
+
+    def do_POST(self) -> None:
+        odd = "vetto" in self.headers.get("Mcp-Method", "") or "1999" in self.headers.get("MCP-Protocol-Version", "") or "attacker" in self.headers["Host"]
+        if odd or 0 < self.after < len(self.log):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.log.append(("POST", "odd", {}))
+            return self.out(self.status, b"Bad Gateway", "text/plain", **({"Location": self.elsewhere} if self.elsewhere else {}))
+        super().do_POST()
+
+
+@pytest.mark.parametrize("status", [429, 502, 503])
+def test_what_a_proxy_says_is_no_finding_about_the_server(status: int) -> None:
+    for more in ({}, {"after": 14}):
+        with served(Proxied, sessions=set(), log=[], version=MODERN, status=status, **more) as cfg:  # type: ignore[arg-type]
+            result = run(cfg)
+        assert [(f.case.title, f.actual) for f in result.findings()] == []
+        why = {r.case.title: r.skip_reason or "" for r in result.results if r.verdict == Verdict.SKIPPED}
+        assert f"HTTP {status} came back" in why["a wrong Mcp-Method header is refused"] and f"HTTP {status} came back" in why["an unknown method gets HTTP 404"]
+
+
+def test_a_redirect_takes_no_raw_message_and_no_key_elsewhere() -> None:
+    other: list[Any] = []
+    with served(Site, sessions=set(), log=other) as there:  # type: ignore[arg-type]
+        assert there.target.mcp and there.target.mcp.url
+        with served(Proxied, sessions=set(), log=(log := []), version=MODERN, status=307, elsewhere=there.target.mcp.url) as cfg:  # type: ignore[arg-type, var-annotated]
+            assert cfg.target.mcp
+            cfg.target.mcp.headers = {"Authorization": KEY}
+            result = run(cfg)
+    assert ("POST", "odd", {}) in log and other == [] and result.findings() == []
+
+
 def test_without_a_login_the_server_is_not_asked_for_one() -> None:
     assert rows(scan())["login metadata"][0] == coverage.SKIPPED
     [r] = [r for r in scan(header=KEY).results if r.case.title == "a client can find out where to log in"]
     assert r.verdict == Verdict.SKIPPED and "does not ask for a login" in (r.skip_reason or "")
+
+
+# ------------------------------------------------------------------ a server that is not on this computer
+
+@pytest.fixture
+def far_away(monkeypatch: pytest.MonkeyPatch) -> None:
+    """127.0.0.1 counts as somebody else's computer."""
+    for module in (over_http, coverage, runner, http_probes, http_wire, mcp_conn, concurrency):
+        monkeypatch.setattr(module, "is_local", lambda url: False)
+
+
+def test_a_server_of_somebody_else_gets_few_requests_and_none_that_break_the_protocol(far_away: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    now, most, times, lock = [0], [0], [], threading.Lock()
+
+    class Slow(Site):
+        def do_POST(self) -> None:
+            with lock:
+                times.append(time.monotonic())
+                now[0] += 1
+                most[0] = max(most[0], now[0])
+            try:
+                super().do_POST()
+            finally:
+                with lock:
+                    now[0] -= 1
+
+        def reply(self, ident: Any, method: str, params: dict[str, Any]) -> None:
+            time.sleep(0.6 if method == "tools/call" else 0)  # longer than the pace alone would keep apart
+            super().reply(ident, method, params)
+
+    log: list[Any] = []
+    with served(Slow, sessions=set(), log=log) as cfg:  # type: ignore[arg-type]
+        cfg.techniques = ["protocol", "concurrency"]
+        result = run(cfg)
+        assert cfg.target.mcp
+
+        async def eight() -> None:
+            async with MCPServerTarget(cfg.target.mcp, timeout=10) as target:  # type: ignore[arg-type]
+                await asyncio.gather(*(target.call("get_time", {}) for _ in range(8)))
+
+        asyncio.run(eight())
+    assert most[0] == over_http.AT_ONCE
+    assert all(b - a > 0.8 for a, b in zip(sorted(times), sorted(times)[over_http.PER_SECOND:], strict=False)), "10 in a second"
+    assert not [h for _, _, h in log if "attacker" in h["host"]]
+    titles = {r.case.title for r in result.results}
+    assert not titles & {PROBES[p].title for p in ROUGH} and PROBES["unknown_method"].title in titles
+    assert not [t for t in titles if "concurrent" in t] and any("Parallel calls were not tested" in n for n in result.notes)
+    assert rows(result)["DNS rebinding"] == (coverage.SKIPPED, "the server is not on this computer")
+    raw = next(c for c in result.coverage if c.name == coverage.RAW)
+    assert (raw.status, raw.unlock) == (coverage.TESTED, "--broken-messages") and "break the protocol" in raw.reason
+
+
+def replay(server: Config, steps: list[Any], *more: str) -> Any:
+    assert server.target.mcp and server.target.mcp.url
+    return CliRunner().invoke(app, ["replay", server.target.mcp.url, json.dumps(steps), "--raw", *more])
+
+
+def test_raw_messages_to_an_address_only_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    class Writes(Site):
+        tools = [("get_time", True), ("create_note", False)]
+
+        def reply(self, ident: Any, method: str, params: dict[str, Any]) -> None:
+            calls.extend([params["name"]] if method == "tools/call" else [])
+            super().reply(ident, method, params)
+
+    write = {"id": 1, "method": "tools/call", "params": {"name": "create_note"}}
+    with served(Writes, sessions=set(), log=[]) as cfg:  # type: ignore[arg-type]
+        seen = replay(cfg, [{**write, "params": {"name": "get_time"}}, {"http": {"method": "GET"}}, "{broken"])
+        assert seen.exit_code == 0 and calls == ["get_time"], seen.output
+        assert "< HTTP 405" in seen.output and "noon" in seen.output and "vetto ended the session." in seen.output
+        for step in (write, json.dumps({"jsonrpc": "2.0", **write}), json.dumps([write]), json.dumps(write), json.dumps(write)[:-1],
+                     json.dumps(write)[:-1].replace("/", "\\/")):
+            refused = replay(cfg, [step], "--broken-messages")
+            assert refused.exit_code == 3 and "not known to only read" in " ".join(refused.output.split()), step
+        for step, words in (({"http": {"method": "PUT"}}, "GET or DELETE"), ({"http": {"method": "DELETE", "path": "/users/1"}}, "GET only"),
+                            (None, "stdin")):
+            refused = replay(cfg, [step])
+            assert refused.exit_code == 3 and words in " ".join(refused.output.split())
+        monkeypatch.setattr(http_wire, "is_local", lambda url: False)
+        for step in ("{broken", {"jsonrpc": "1.0", "id": 1, "method": "ping"}, {"id": 1, "method": "ping", "pad": 3_000_000}):
+            refused = replay(cfg, [step])
+            assert refused.exit_code == 3 and "--broken-messages" in " ".join(refused.output.split())
+            assert replay(cfg, [step], "--broken-messages").exit_code == 0
+    assert calls == ["get_time"]
+
+
+# ------------------------------------------------------------------ once a week
+
+def test_vetto_ci_scans_an_address_once_a_week(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    done = CliRunner().invoke(app, ["ci", "https://mcp.example.com/mcp", "--header", f"Authorization: {KEY}"])
+    text = (tmp_path / ".github/workflows/vetto.yml").read_text(encoding="utf-8")
+    assert done.exit_code == 0 and "schedule:" in text and "pull_request" not in text and "allow" not in text
+    assert KEY not in text + done.output and KEY.split()[1] not in text + done.output and "${{ secrets.AUTHORIZATION }}" in text
+    for url, words in (("https://mcp.example.com/mcp?api_key=abc123def456", "holds a secret"), ("https://me:pw12345678@mcp.example.com/mcp", "holds a secret"),
+                       ("http://localhost:8000/mcp", "only on this computer")):
+        refused = CliRunner().invoke(app, ["ci", url, "--yes"])
+        assert refused.exit_code == 3 and words in " ".join(refused.output.split())
+        assert "abc123def456" not in refused.output and "pw12345678" not in refused.output

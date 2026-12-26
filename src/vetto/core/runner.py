@@ -64,7 +64,7 @@ from vetto.core.technique import GenerationContext, all_techniques
 from vetto.rules import RULES, applies, cite
 from vetto.safety import is_allowed
 from vetto.targets.base import CaseSkipped, Target
-from vetto.targets.http import is_local
+from vetto.targets.http import AT_ONCE, is_local
 from vetto.techniques._common import new_case, refs
 
 ProgressFn = Callable[[str, int, int], None]
@@ -327,6 +327,8 @@ class Runner:
             todo, total = by_value(cases) if self._deadline else list(cases), len(cases)
             raw = planned and "protocol" in cfg.techniques and cfg.target.mcp is not None
             untouched = {c.calls[0].tool for c in todo if c.calls}
+            if planned and "concurrency" in cfg.techniques and (mcp := cfg.target.mcp) and mcp.transport == "http" and not is_local(mcp.url):
+                run.notes.append(f"Parallel calls were not tested: vetto sends a server that is not on this computer {AT_ONCE} requests at a time.")
             while todo:
                 case = todo.pop(0)
                 if self._left(0.8 if raw and not untouched else 1.0) == 0:  # every tool was tried: the raw messages get their share

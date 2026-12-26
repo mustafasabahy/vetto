@@ -49,10 +49,14 @@ Test only a server that is yours, or that you are allowed to test. vetto calls o
 | no MCP server there (404, 405) | check the path. Many servers use `/mcp` |
 | the old HTTP+SSE transport | serve it over Streamable HTTP. vetto cannot test the old one |
 | a redirect to another address | give vetto that address, if it is your server. vetto does not follow it, because it would take your token along |
-| too many requests (429) | wait a minute. In the middle of a scan vetto waits by itself, 10 seconds at most, and asks again twice |
+| too many requests (429) | wait a minute. In the middle of a scan vetto waits by itself, 10 seconds at most, and asks again twice, but never calls a tool twice that may write |
 | a proxy whose server does not answer (502, 503, 504) | check that the server is running |
 
-An HTTP error in the middle of a scan is never a finding: a proxy can send it in the server's place. The case is skipped, and the report names the status.
+An HTTP error in the middle of a scan is never a finding: a proxy can send it in the server's place. The case is skipped, and the report names the status. There is one exception: when a tool that reads gets HTTP 500 for one input twice, and works in between, that is a note.
+
+A server that is not on this computer gets 10 requests a second at most, 2 at a time, no parallel calls and no message that breaks the protocol. After a 429 vetto sends a call again only when the tool reads.
+
+**Look once a week.** `vetto ci https://host/mcp --header "Authorization: Bearer $TOKEN"` writes `.github/workflows/vetto.yml`, which scans the address every Monday and when you press the button. It calls only tools that read. The token does not go into the file: vetto names the repository secret that you have to add. An address with a secret in it (`?api_key=…`) is refused, and not printed. To see when the server changes its tools, run `vetto lock https://host/mcp`, commit `vetto.lock.json`, and write the workflow again.
 
 ## One tool by hand: `vetto call`
 

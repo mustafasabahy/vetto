@@ -1,10 +1,10 @@
 """Cases for the raw client over Streamable HTTP: what a server does with the parts of a request that only HTTP has.
 
-Only a whole answer is judged. A plain 4xx or 5xx, without an MCP message in it, can come from a proxy as well as from the
+Only a whole answer is judged. A plain 3xx, 4xx or 5xx, without an MCP message in it, can come from a proxy as well as from the
 server, so it settles nothing, except where the status alone is what a rule asks for.
 
-The requests for the version header, the Mcp-Method header and Origin are those of the official conformance suite; the
-judgments are vetto's own. Titles are part of a finding's id in vetto.lock.json. Do not reword them.
+The requests for Origin, the Mcp-Method header and the end of a session are those of the official conformance suite (see
+THIRD_PARTY.md); the judgments are vetto's own. Titles are part of a finding's id in vetto.lock.json. Do not reword them.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ PLAIN = "HTTP {} came back without an MCP message, from the server or from a pro
 def plain(ex: Any, ident: Any) -> str:
     """Why nothing can be said about a request: HTTP refused it, and no MCP message says why."""
     got = ex.http.get(ident)
-    return PLAIN.format(got.status) if got and got.status >= 400 and not ex.answer(ident) and "error" not in got.message else ""
+    return PLAIN.format(got.status) if got and got.status >= 300 and not ex.answer(ident) and "error" not in got.message else ""
 
 
 def _status(ex: Any, p: dict[str, Any]) -> Found | str | None:

@@ -44,7 +44,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A tool that asks the user a question or asks for the user's folders gets one call from a client that declines
   (2026-07-28). `runs.offer_client_features: true` and `vetto replay --offer-client-features` declare both from the start.
   Sampling is still not supported.
-- **The protocol itself, on raw messages** (stdio only). vetto reads every message of a scan before the SDK does, and a raw
+- **The protocol itself, on raw messages** (over stdio; for HTTP see below). vetto reads every message of a scan before the SDK does, and a raw
   client sends what the SDK refuses to send. New oracle `wire`. **These rules can fail a server that was clean before**:
   - every version: a message that is not JSON-RPC 2.0 (`RPC-MSG-001`) or not UTF-8 (`TR-UTF8-001`), an answer with another id
     (`RPC-RESP-001`), with neither or both of result and error (`RPC-RESP-002`), an error without code or message
@@ -89,7 +89,17 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `CAP-LOG-001`, `META-002`, `META-003`, `DISC-002`, `VER-002`, `CANCEL-001` to `CANCEL-003`, `LOG-002`, `LOG-003`, `STDIO-004`.
   Where an official SDK does it by itself, the note says so.
 - `vetto replay --raw` sends raw messages, broken ones too, and shows the traffic. `--no-handshake` sends nothing before them.
-- Coverage rows for raw messages, progress, logging and cancellation. Over HTTP they say NOT SUPPORTED YET.
+- Coverage rows for raw messages, progress, logging and cancellation.
+- **Servers at an address.** Raw messages work over HTTP too, and there are rules for what only HTTP has: status codes, content
+  types, sessions, the `MCP-Protocol-Version` and `Mcp-Method` headers, a request from a foreign web page (DNS rebinding, only
+  for a server on this computer), and where a client can log in. **All of them are notes for now**, also a broken MUST.
+  New rules: `HTTP-*`, `AUTH-WWW-001`, `AUTH-DISC-001`, `AUTH-PRM-002`. New coverage rows: HTTP transport rules, DNS
+  rebinding, login metadata.
+- A tool that reads and gets HTTP 500 for one input every time, while it works in between: a note.
+- A server that is not on this computer gets 10 requests a second at most, 2 at a time, and no parallel calls. It gets no message
+  that breaks the protocol, unless you add `--broken-messages` (`safety.broken_messages`).
+- `vetto replay --raw` works for an address, for messages that only read. A step can set HTTP headers.
+- `vetto ci <url>` writes a workflow that scans the address once a week. `vetto ci --header` names the secret for a token.
 - `runs.max_listed_items` (50): how many resources, templates and prompts one scan tests, each. The rest are SKIPPED.
 - `examples:` takes prompt names and uriTemplates, and `safety.tool_denylist` takes them and resource uris.
 - `run.json` has `surface` (server, protocol version, capabilities, lists) and `coverage`.
@@ -165,6 +175,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `scripts/benchmark.py` and `scripts/zoo.yaml`. The script had not worked since the letter grades were removed.
 
 ### Fixed
+- An answer over HTTP with a wrong content type was reported as an error `-32600` of the server, which never sent one.
 - An HTTP error from a proxy, such as one 502 or 429, was reported as an internal error of the server (`-32603`), a fail. Now the
   case is not decided, and the report says which HTTP status came back. After a 429 vetto waits as long as `Retry-After` asks,
   10 seconds at most, and asks again, twice: only for a tool that reads, because a call that may write is never sent twice.

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from vetto.config import ConfigError, MCPTargetConfig, secrets_in
+from vetto.targets.http import is_local
 
 PATH = Path(".github/workflows/vetto.yml")
 LOCK = Path("vetto.lock.json")
@@ -20,14 +21,11 @@ ACTION = "mustafasabahy/vetto@v0"
 
 
 TEMPLATE = """\
-# Written by `vetto ci`. It scans the MCP server of this repository on every pull request.
+# Written by `vetto ci`. It scans {what}.
 # vetto only calls tools that read. It never calls one that may write or delete unless you add a flag for that.
 name: vetto
 on:
-  pull_request:
-  push:
-    branches: [main]
-permissions:
+{when}permissions:
   contents: read
   security-events: write  # for upload-sarif
 jobs:
@@ -46,6 +44,16 @@ jobs:
           config: ${{{{ runner.temp }}}}/vetto.yaml
 {baseline}
           upload-sarif: true  # findings under Security > Code scanning; a private repository needs GitHub Code Security
+"""
+ON_CHANGE = """\
+  pull_request:
+  push:
+    branches: [main]
+"""
+WEEKLY = """\
+  schedule:
+    - cron: "17 5 * * 1"  # Mondays, 05:17 UTC
+  workflow_dispatch:  # and whenever you press the button
 """
 SETUP_NODE = """\
       - uses: actions/setup-node@v4
@@ -99,6 +107,8 @@ def build(mcp: MCPTargetConfig) -> tuple[str, list[str]]:
         raise ConfigError(f"the command uses {away}, which exists only on this computer. Use a path inside the repository.")
     if hide(mcp.url or "") != (mcp.url or ""):
         raise ConfigError("the URL holds a secret, and the released Action (0.2.0) writes the URL into its report. Send it as a header.")
+    if mcp.transport == "http" and is_local(mcp.url):
+        raise ConfigError("this address exists only on this computer, and GitHub cannot reach it. Name the command that starts the server.")
     env, command = {k: hide(v) for k, v in mcp.env.items()}, shlex.join(argv)
     if any(s in a for s in names for a in argv):
         # 0.2.0 also writes the command into its report, so a shell fills these in from the server's environment
@@ -115,6 +125,8 @@ def build(mcp: MCPTargetConfig) -> tuple[str, list[str]]:
     wanted = list(dict.fromkeys(re.findall(r"\$\{([A-Za-z_]\w*)\}", config)))
     given = "".join(f"      {n}: ${{{{ secrets.{secret_name(n)} }}}}\n" for n in wanted)
     text = TEMPLATE.format(
+        what="the MCP server of this repository on every pull request" if argv else "an MCP server at an address, once a week",
+        when=ON_CHANGE if argv else WEEKLY,
         env=f"    env:  # a pull request from a fork gets no secrets\n{given}" if given else "", setup=_setup(argv), action=ACTION,
         config="\n".join(" " * 10 + line for line in config.splitlines()),
         baseline=f"          baseline: {LOCK}" if LOCK.exists() else

@@ -26,6 +26,7 @@ from vetto.core.probes import END, PROBES, no_judge
 from vetto.core.surface import LISTS
 from vetto.core.toolspec import name_problem, schema_problem
 from vetto.rules import RULES, applies, cite
+from vetto.targets.wire import HELLO
 
 
 def version_of(ctx: OracleContext) -> str:
@@ -236,7 +237,7 @@ class Wire(Oracle):
     async def evaluate(self, case: TestCase, obs: Observation, params: dict[str, Any], ctx: OracleContext) -> OracleResult:
         probe, ex, limit = PROBES[params["probe"]], obs.exchange, obs.meta["limit"]
         if not ex.greeted:
-            return self.skip(f"The raw client got no valid answer to its first message within {limit:g} s.")
+            return self.skip(plain(ex, HELLO) or f"The raw client got no valid answer to its first message within {limit:g} s.")
         why, severity, level = "", Severity.CRITICAL, Evidence.FAIL
         if probe.breaks and not probe.rules:
             why, severity, level = f" The client broke the protocol first, so a server may give up. {probe.sdk}", Severity.LOW, Evidence.NOTE

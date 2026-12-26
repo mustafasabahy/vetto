@@ -254,11 +254,12 @@ def _resolve_config(target: str | None, config: Path | None, *, source: str | No
 
 def _warn(cfg: Config) -> None:
     """What this scan may change, before it starts."""
-    from vetto.targets.http import is_local
+    from vetto.targets.http import AT_ONCE, PER_SECOND, is_local
 
     safety = cfg.safety
     if cfg.target.mcp and cfg.target.mcp.transport == "http" and not is_local(cfg.target.mcp.url):
-        _say("This server is not on your computer. Test only a server that is yours, or that you are allowed to test.", "yellow")
+        _say("This server is not on your computer. Test only a server that is yours, or that you are allowed to test. "
+             f"vetto sends it {PER_SECOND} requests a second at most, and {AT_ONCE} at a time.", "yellow")
     if (deletes := safety.allows("allow_destructive")) or safety.allows("allow_side_effects"):
         _say("Warning: vetto will call tools that write" + (" and delete" if deletes else "")
              + ", for real. Use a server with test data only.", "bold yellow")
@@ -422,6 +423,7 @@ SandboxOpt = Annotated[str | None, typer.Option(
                       "ci-ephemeral: call every tool, only in a CI job whose data is thrown away. "
                       "docker: call every tool, in a container with a copy of your project. auto: docker when it is there, else only read")]
 NetworkOpt = Annotated[bool, typer.Option("--network", help="With --sandbox docker: leave the network on. What the server reaches there is real")]
+BrokenOpt = Annotated[bool, typer.Option("--broken-messages", help="Send messages that break the protocol also to a server that is not on this computer")]
 ChangeOpt = Annotated[bool, typer.Option(
     "--fail-on-change", help="A tool, resource or prompt that is not as it was in the lock file is a fail, not a note")]
 TechOpt = Annotated[str | None, typer.Option("--techniques", "-t", help=f"Comma list. Default: all ({','.join(ALL_TECHNIQUES)})")]
@@ -456,12 +458,14 @@ def scan(
     details: Annotated[bool, typer.Option("--details", help="Print every finding, not only the first screen")] = False,
     sandbox: SandboxOpt = None,
     network: NetworkOpt = False,
+    broken_messages: BrokenOpt = False,
 ) -> None:
     """Test a server: a command, a package, a URL, a folder or a client config. Read-only unless you say otherwise."""
     cfg = _resolve_config(target, config, source=source, server=server, yes=yes, env=env, header=header, techniques=techniques,
                           allow_side_effects=allow_side_effects, allow_destructive=allow_destructive, allow_tool=allow_tool,
                           timeout=timeout, seed=seed, output=output, formats=formats, fail_on=fail_on, strict=strict,
                           baseline=baseline, fail_on_change=fail_on_change, example=example, sandbox=sandbox, network=network)
+    cfg.safety.broken_messages |= broken_messages
     if quick and full:
         _stop("--quick and --full exclude each other.")
     if quick or full:
@@ -512,11 +516,12 @@ def show(path: Annotated[Path, typer.Argument(help="A run.json")] = Path("vetto-
 
 @app.command()
 def ci(target: Target = None, config: ConfigOpt = None, server: ServerOpt = None, source: FromOpt = None, env: EnvOpt = None,
+       header: HeaderOpt = None,
        yes: Annotated[bool, typer.Option("--yes", "-y", help="Replace the workflow file when there is one")] = False) -> None:
     """Write .github/workflows/vetto.yml for this server. Starts nothing and commits nothing."""
     from vetto.workflow import PATH, build
 
-    cfg = _resolve_config(target, config, source=source, server=server, env=env, run=False)
+    cfg = _resolve_config(target, config, source=source, server=server, env=env, header=header, run=False)
     assert cfg.target.mcp
     try:
         text, steps = build(cfg.target.mcp)
@@ -728,6 +733,7 @@ def replay(
     yes: YesOpt = False,
     sandbox: SandboxOpt = None,
     network: NetworkOpt = False,
+    broken_messages: BrokenOpt = False,
 ) -> None:
     """Run a sequence of requests in one session, as a finding's 'Reproduce' line prints it.
 
@@ -735,6 +741,7 @@ def replay(
     argument to that id, so create, then read, then delete acts on the same item.
     """
     from vetto.core.models import TargetKind, TestCase, ToolCall
+    from vetto.targets.http_wire import called, unfit
     from vetto.targets.mcp_server import MCPServerTarget
 
     try:
@@ -750,8 +757,9 @@ def replay(
         err.print("[yellow]Some arguments are masked as <harvested:...>. Put the real ids back first.[/]")
     flags = [f for f, on in (("--raw", raw_steps), ("--no-handshake", no_handshake), ("--concurrent", concurrent), ("--offer-client-features", offer_client_features)) if on]
     mcp = _one_server(target, env, header, server, yes, sandbox, network, ["replay", steps, *flags, f"--timeout={timeout:g}"])
-    if raw_steps and mcp.transport != "stdio":
-        _stop("--raw needs a server that is started with a command. It cannot send raw messages over HTTP yet.")
+    http = mcp.transport == "http"
+    if raw_steps and http and (why := unfit(raw, mcp.url, broken_messages)):
+        _stop(why)
     case = TestCase(technique="replay", title="replay", rationale="", target_kind=TargetKind.MCP_SERVER,
                     calls=calls, meta={"wire": raw, "greet": not no_handshake, "grace": 3.0} if raw_steps else {"concurrent": concurrent})
 
@@ -760,6 +768,8 @@ def replay(
         t.offer_client(offer_client_features)
         await t.start()
         try:
+            if raw_steps and http and (name := next((n for s in raw for n in called(s) if not t.conn.reads(n)), None)):
+                _stop(f"{name!r} is not known to only read, so vetto does not send it as a raw message. Use vetto call.")
             if any(c.use_captures for c in calls):
                 await t.tools()  # an id goes out in the type that the tool asks for
             obs = await t.execute(case)
@@ -781,6 +791,8 @@ def replay(
         ends = f"The server process ended by itself ({out.ended}). {out.stderr}" if out.ended else \
             "vetto had to end the server: it was still running 3 s after its stdin was closed." if out.closing is None else \
             f"The server ended {out.closing:.1f} s after its stdin was closed."
+        if http:
+            ends = f"The server went away: {out.ended}." if out.ended else "vetto ended the session." if out.session else "There was no session to end."
         for line in [*out.shown(20_000), *(f"No answer to the request {i!r}." for i in out.silent), ends]:
             console.print(printable(known(line)), markup=False, highlight=False, soft_wrap=True)
         return

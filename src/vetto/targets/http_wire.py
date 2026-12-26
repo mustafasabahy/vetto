@@ -23,8 +23,9 @@ from mcp.shared.inbound import encode_header_value
 
 from vetto.config import MCPTargetConfig
 from vetto.core.frames import MAX_LINE, META, Watch, as_message
+from vetto.core.models import TOOL_CALL
 from vetto.core.surface import MODERN
-from vetto.targets.http import Events, polite
+from vetto.targets.http import Events, is_local, polite
 from vetto.targets.wire import Exchange, Player, run_scripts
 
 ACCEPT = {"Accept": "application/json, text/event-stream"}
@@ -44,6 +45,33 @@ class Reply:
         with contextlib.suppress(ValueError, RecursionError):
             return m if isinstance(m := json.loads(self.body), dict) else {}
         return {}
+
+
+def unfit(steps: list[Any], url: str | None, broken: bool) -> str:
+    """Why vetto does not send these steps of a user to this address. Whether a tool in them reads is asked later."""
+    for step in steps:
+        if step is None:
+            return "null closes stdin, and a server at an address has none."
+        how = (step.get("http") or {}) if isinstance(step, dict) else {}
+        method = str(how.get("method", "POST")).upper()
+        if method not in ("POST", "GET", "DELETE") or "path" in how and method != "GET":
+            return 'under "http", "method" is GET or DELETE, and "path" goes with GET only: anything else could change data.'
+        m = step if isinstance(step, dict) else as_message(step.encode()) or {} if isinstance(step, str) else {"jsonrpc": "2.0"}
+        proper = m.get("jsonrpc", "2.0" if isinstance(step, dict) else "") == "2.0" and int(m.get("pad") or 0) <= 100_000
+        if not (proper or broken or is_local(url)):
+            return "one of the steps breaks the protocol, and this server is not on your computer. To send it all the same, add --broken-messages."
+    return ""
+
+
+def called(step: Any) -> list[str]:
+    """The tools that a step of a user calls, also in a batch, or in what another server may still take for a message."""
+    if isinstance(step, str):
+        try:
+            step = json.loads(step)
+        except (ValueError, RecursionError):
+            return ["a broken call"] if TOOL_CALL in step.replace("\\", "") else []
+    found = [m for m in (step if isinstance(step, list) else [step]) if isinstance(m, dict) and m.get("method") == TOOL_CALL]
+    return [str(p.get("name")) if isinstance(p := m.get("params"), dict) else "a broken call" for m in found]
 
 
 class HttpWire(Player):

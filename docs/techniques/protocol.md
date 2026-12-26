@@ -59,7 +59,7 @@ An empty list for something that is not declared is fine, and so is no answer.
 
 **Clean stdout.** On the stdio transport, stdout belongs to JSON-RPC. A server that prints logs or banners there can break stricter clients. vetto records every non-protocol line it sees during the run and reports them once.
 
-**Raw messages** (servers over stdio). vetto reads every message of the scan before the SDK does, in both directions. Each rule gives one result for the whole scan. A broken MUST is sent once more in a fresh server process; if it does not happen again there, or the tool may change data, it stays a note.
+**Raw messages.** vetto reads every message of the scan before the SDK does, in both directions. Each rule gives one result for the whole scan. A broken MUST is sent once more in a fresh server process; if it does not happen again there, or the tool may change data, it stays a note.
 
 | What is read in every message | Outcome |
 |---|---|
@@ -88,4 +88,19 @@ After the scan, a raw client sends what an SDK refuses to send. Each message is 
 
 The raw client starts the server exactly as the scan does, and never next to another copy of it. Each answer has a time limit, and the whole process tree ends with the script. It calls no tool that vetto does not treat as read-only.
 
+**Over HTTP** each message is one POST on a connection of its own, and vetto ends every session it opened. Some of the messages above are left out there: the cancellation of a running call, subscriptions, the log level and the end of stdin. These come on top, all of them notes for now ([why](../oracles.md)):
+
+| What is sent | What should come back |
+|---|---|
+| a notification | HTTP 202 and nothing else (`HTTP-202-001`) |
+| any request | JSON or an event stream (`HTTP-CT-001`, `HTTP-CT-002`), without a request of the server in it (2026-07-28, `HTTP-NOREQ-001`) |
+| GET (before 2026-07-28) | an event stream, or HTTP 405 (`HTTP-GET-001`) |
+| a wrong `MCP-Protocol-Version` or `Mcp-Method` header | HTTP 400 (`HTTP-PV-001`, `HTTP-PV-002`, `HTTP-HDR-001`, `HTTP-HDR-002`) |
+| an unknown version, an unknown method (2026-07-28) | the error with HTTP 400 or 404 (`HTTP-PV-003`, `HTTP-METHOD-001`) |
+| DELETE, then one more request in that session | HTTP 404 (`HTTP-SESS-002`) |
+| the first message, as a web page on another site would send it, only to a server on this computer | no answer (`HTTP-ORIGIN-001`, `HTTP-ORIGIN-002`) |
+| the first message without your headers, only when you gave some | after HTTP 401: where to log in (`AUTH-WWW-001`, `AUTH-DISC-001`, `AUTH-PRM-002`) |
+
 To see a message yourself: `vetto replay '<server>' '<steps>' --raw`. A step is an object (a message; vetto adds `jsonrpc` and, from 2026-07-28 on, the `_meta` fields a request needs), a string (one line, sent as it is), a number (seconds to wait) or `null` (close stdin). `"pad": 1000` makes a message 1000 characters longer. `--no-handshake` sends nothing before the first step.
+
+For a server at an address a step may also say how it is sent: `{"id": 1, "method": "tools/list", "http": {"headers": {"Mcp-Method": null}}}` leaves a header out, `{"http": {"method": "GET"}}` is no message at all, and `"bare": true` leaves out your own headers. vetto sends only what reads: a call of a tool that may write is refused, and so is a message that breaks the protocol when the server is not on this computer, unless you add `--broken-messages`.
