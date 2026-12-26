@@ -14,21 +14,16 @@ from xml.sax.saxutils import quoteattr as _xml_quoteattr
 
 from vetto import __version__
 from vetto.core.models import CaseResult, Evidence, RunResult, Severity, Verdict
-
-# XML 1.0 forbids these characters even when escaped, so a server that returns one would break the JUnit file
-_XML_ILLEGAL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff\ud800-\udfff]")
+from vetto.start import printable
 
 
-def _xml_safe(text: str) -> str:
-    return _XML_ILLEGAL.sub(lambda m: f"\\x{ord(m.group()):02x}" if ord(m.group()) < 0x100 else f"\\u{ord(m.group()):04x}", text)
-
-
+# XML 1.0 forbids control characters even when escaped, and others hide or turn around text: printable() shows them as codes
 def escape(text: str, entities: dict[str, str] | None = None) -> str:
-    return _xml_escape(_xml_safe(text), entities or {})
+    return _xml_escape(printable(text, "\n\t"), entities or {})
 
 
 def quoteattr(text: str, entities: dict[str, str] | None = None) -> str:
-    return _xml_quoteattr(_xml_safe(text), entities or {})
+    return _xml_quoteattr(printable(text, "\n\t"), entities or {})
 
 
 _SARIF_LEVEL = {Severity.CRITICAL: "error", Severity.HIGH: "error", Severity.MEDIUM: "warning",
@@ -104,7 +99,8 @@ def sarif(run: RunResult, location: str | None = None) -> str:
         res: dict[str, Any] = {
             "ruleId": rule_id,
             "level": sarif_level(f),
-            "message": {"text": f"{f.case.title}: {f.actual}\nExpected: {f.expected}\nReproduce: {f.reproduce}"},
+            # "](" would start a link: a viewer shows [text](address) in a message as one
+            "message": {"text": printable(f"{f.case.title}: {f.actual}\nExpected: {f.expected}\nReproduce: {f.reproduce}", "\n").replace("](", "]\\(")},
             "partialFingerprints": {"vettoFinding/v1": f.fingerprint or f.case.id},
             "properties": {"severity": f.severity.value, "evidence": f.evidence.value if f.evidence else None,
                            "technique": f.case.technique, "case_id": f.case.id, "fingerprint": f.fingerprint},
@@ -141,7 +137,7 @@ def md(text: Any, limit: int = 200) -> str:
 
     Tool names, titles and results come from the server under test, and the summary is posted on the
     job page, so a hostile server must not be able to add links, images, HTML or fake headings to it."""
-    s = " ".join(str(text).split())
+    s = printable(" ".join(str(text).split()))
     if len(s) > limit:
         s = s[: limit - 1] + "…"
     s = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -197,5 +193,7 @@ def markdown_summary(run: RunResult) -> str:
             level = f" {f.evidence.value}" if f.evidence else ""
             fp = f" `{f.fingerprint}`" if f.fingerprint else ""
             lines.append(f"- **[{f.severity.value}{level}]**{fp} {md(f.case.title, 120)}: {md(f.actual, 200)}")
+    if advice := [*run.usability, *filter(None, [run.list_size])]:
+        lines += ["", "### Tips for AI models", "", "Suggestions. They change no result.", "", *(f"- {md(tip, 600)}" for tip in advice)]
     lines += coverage_markdown(run)
     return "\n".join(lines) + "\n"

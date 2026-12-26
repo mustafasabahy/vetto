@@ -141,6 +141,7 @@ class Handshake:
     server_name: str
     server_version: str
     capabilities: dict[str, Any]
+    instructions: str = ""
 
 
 class _Request(types.Request[dict[str, Any], str]):
@@ -231,7 +232,7 @@ class MCPConnection:
     def __init__(self, cfg: MCPTargetConfig, timeout: float = 20.0) -> None:
         self.cfg = cfg
         self.timeout = timeout
-        self.watch = Watch()  # sees every raw message of every connection (stdio)
+        self.watch = Watch(canary=cfg._canary)  # sees every raw message of every connection (stdio)
         fd, self.stderr_path = tempfile.mkstemp(prefix="vetto-stderr-", suffix=".log")
         os.close(fd)
         self._worker: asyncio.Task[None] | None = None
@@ -268,8 +269,8 @@ class MCPConnection:
             # Only the declared variables. The SDK merges them over its small safe default set
             # (PATH, HOME, ...). Never pass os.environ: the server under test is untrusted and the
             # parent environment holds API keys and CI tokens.
-            params = StdioServerParameters(command=argv[0], args=argv[1:], env=dict(self.cfg.env) or None, cwd=self.cfg.cwd,
-                                           encoding_error_handler="replace")  # one bad byte must not end the scan
+            params = StdioServerParameters(command=argv[0], args=argv[1:], env=self.cfg._canary | self.cfg.env or None,
+                                           cwd=self.cfg.cwd, encoding_error_handler="replace")  # one bad byte must not end the scan
             errlog = open(self.stderr_path, "a", encoding="utf-8")  # noqa: SIM115
             self._stderr_from = os.path.getsize(self.stderr_path)
             return stdio_client(params, errlog=errlog), errlog
@@ -571,7 +572,8 @@ def _handshake(client: Client, box: list[tuple[str, dict[str, Any]]]) -> Handsha
         server_name=info.name if info else "", server_version=info.version if info else "",
         # as sent: the SDK's model drops capabilities it does not know
         capabilities=caps if isinstance(caps, dict) else client.server_capabilities.model_dump(
-            by_alias=True, mode="json", exclude_none=True))
+            by_alias=True, mode="json", exclude_none=True),
+        instructions=said if isinstance(said := raw.get("instructions"), str) else "")
 
 
 def error_code(e: BaseException) -> int | None:

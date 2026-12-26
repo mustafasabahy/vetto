@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import shlex
 import signal
 import subprocess
@@ -21,7 +20,7 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
-from tests.conftest import RAW_MESSAGES, run, server_cmd, server_config
+from tests.conftest import RAW_MESSAGES, run, run_all, server_cmd, server_config
 from vetto.cli import app
 from vetto.config import config_for_command
 from vetto.core import coverage
@@ -105,17 +104,10 @@ def raw_messages(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def scan_all(jobs: list[tuple[str, dict[str, Any]]], server: str = "buggy_protocol ") -> list[RunResult]:
-    """Nearly all of the time is waiting, so many scans run at once."""
-    async def go() -> list[RunResult]:
-        gate = asyncio.Semaphore(min(16, 4 * (os.cpu_count() or 1)))
-
-        async def one(args: str, runs: dict[str, Any]) -> RunResult:
-            cfg = server_config(f"{server}{args}".strip(), **runs)
-            cfg.runs.timeout_seconds, cfg.techniques = 2.5, ["protocol"]
-            async with gate:
-                return await Runner(cfg).run()
-        return await asyncio.gather(*(one(args, runs) for args, runs in jobs))
-    return asyncio.run(go())
+    configs = [server_config(f"{server}{args}".strip(), **runs) for args, runs in jobs]
+    for cfg in configs:
+        cfg.runs.timeout_seconds, cfg.techniques = 2.5, ["protocol"]
+    return run_all(configs)
 
 
 def said(run_: RunResult) -> dict[str, tuple[Evidence | None, str]]:

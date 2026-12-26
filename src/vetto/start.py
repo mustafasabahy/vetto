@@ -12,6 +12,7 @@ import os
 import re
 import shlex
 import shutil
+import struct
 import sys
 import tomllib
 from collections.abc import Callable
@@ -30,9 +31,24 @@ _FILL = re.compile(r"\$\{(?:(env|input):)?([\w.-]+)(?::-([^}]*))?\}")
 _PLACEHOLDER = re.compile(r"(?i)<.*>|\[.*\]|x{3,}|\.{3}|(your|my|insert|enter|replace|paste|put)[ _-].*|.*[ _-]here|change[ _-]?me")
 
 
-def printable(text: str) -> str:
-    """Text from a file or a server, made safe to show: control and invisible characters become visible."""
-    return "".join(c if c.isprintable() else f"\\x{ord(c):02x}" for c in text)
+# characters Python calls printable and nobody sees, and what GitHub takes for a command in the log of a job
+_UNSEEN = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0]|(?<=[\ufe00-\ufe0f\U000e0100-\U000e01ef])[\ufe00-\ufe0f\U000e0100-\U000e01ef]")
+_WORDS = "[^\x00-\u058f\u2000-\u206f\ufeff\U000e0000-\U000e0fff]"
+_JOINER = re.compile(f"(?<={_WORDS})[\u200c\u200d](?={_WORDS})")  # inside Persian or Hindi words, and between emoji
+_COMMAND = re.compile(r"(?i):(?=:(?:error|warning|notice|debug|group|endgroup|echo|stop-commands|(?:add|set|save|remove)-[a-z]+)\b[^:]*::)|#(?=#\[)")
+
+
+def printable(text: str, keep: str = "") -> str:
+    """Text from a file or a server, made safe to show: control and invisible characters become visible, in a way that a
+    printed command with JSON in it still means the same. ``keep``: characters that stay as they are, such as a line break."""
+    def seen(m: re.Match[str]) -> str:
+        c = m.group()
+        return f"\\x{ord(c):02x}" if c < " " else "".join(f"\\u{unit:04x}" for (unit,) in struct.iter_unpack(">H", c.encode("utf-16-be", "surrogatepass")))
+    text = _UNSEEN.sub(seen, _COMMAND.sub(seen, text))
+    if text.isprintable():
+        return text
+    joins = {m.start() for m in _JOINER.finditer(text)}
+    return "".join(c if c.isprintable() or c in keep or i in joins else re.sub("(?s).", seen, c) for i, c in enumerate(text))
 
 
 @dataclass

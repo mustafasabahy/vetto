@@ -255,6 +255,8 @@ _RULES = [
          "server/utilities/logging#per-request-log-level",
          fix='send log messages only for a request with "io.modelcontextprotocol/logLevel" in its _meta, or write them to stderr.',
          title="no log message comes without being asked for", feature="logging"),
+    Rule("LOG-SEC-001", "MUST NOT", ALL, "Log messages MUST NOT contain: … Credentials or secrets", "server/utilities/logging#security",
+         fix="log the names of settings, and never their values."),
     Rule("LOG-002", "SHOULD", (V2025_06, V2025_11),
          "Servers SHOULD return standard JSON-RPC errors for common failure cases: … Invalid log level: `-32602` (Invalid params)",
          "server/utilities/logging#error-handling", sdk="The official TypeScript SDK 1.x answers with -32603, and the Go SDK accepts any level.",

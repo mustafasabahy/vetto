@@ -94,7 +94,7 @@ def with_field(base: dict[str, Any], path: str, value: Any) -> dict[str, Any]:
 class SecurityTesting(Technique):
     name = "security"
     title = "Security Testing"
-    summary = "Harmless injection payloads in string inputs; a finding needs the payload's effect to come back."
+    summary = "Harmless injection payloads in string inputs; a finding needs the payload's effect to come back. Also looks for secrets that leave the server, and for orders to the model in descriptions."
     applies_to = frozenset({TargetKind.MCP_SERVER})
     order = 40
 

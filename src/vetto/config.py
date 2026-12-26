@@ -41,6 +41,7 @@ class MCPTargetConfig(_M):
     _ref: str | None = PrivateAttr(default=None)
     _secrets: dict[str, str] = PrivateAttr(default_factory=dict)  # value -> name, for values filled in from ${NAME}
     _written: MCPTargetConfig | None = PrivateAttr(default=None)  # the same settings with ${NAME} left in, to show them
+    _canary: dict[str, str] = PrivateAttr(default_factory=dict)  # variables a scan adds, see vetto.core.canary
 
     @model_validator(mode="after")
     def _check(self) -> MCPTargetConfig:
@@ -80,6 +81,8 @@ class SafetyConfig(_M):
     allow_side_effects: bool = False
     allow_destructive: bool = False
     allow_security_payloads: bool = True  # only ever sent to tools that are otherwise allowed
+    # give the server two variables with random values, VETTO_CANARY and VETTO_CANARY_SECRET, and see whether they come back
+    env_canary: bool = True
     tool_allowlist: list[str] = Field(default_factory=list)
     tool_denylist: list[str] = Field(default_factory=list)
 
@@ -125,6 +128,8 @@ class ReportConfig(_M):
     strict: bool = False
     # vetto.lock.json from `vetto lock`: findings listed there are reported but do not fail the run
     baseline: str | None = None
+    # a tool, resource or prompt that is not as it was in the baseline is a fail, not a note
+    fail_on_change: bool = False
 
 
 class Waiver(_M):

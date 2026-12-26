@@ -7,6 +7,7 @@ not from the data a call returned, so the fingerprint survives a rerun, a new se
   (or ``report.baseline``), a finding listed there is reported but no longer fails the run.
 - ``waivers:`` in vetto.yaml accepts one finding by fingerprint, with a required reason and an optional
   expiry date. An expired waiver stops counting, and the run notes say so.
+- the lock file also holds a hash of every definition the server lists, see vetto.analysis.definitions.
 
 A suppressed finding still shows in every report, marked as such, and never disappears silently.
 """
@@ -18,6 +19,8 @@ import json
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
+
+from pydantic import TypeAdapter, ValidationError
 
 from vetto.core.coverage import cut
 from vetto.core.models import CaseResult, RunResult, TestCase, Verdict
@@ -42,6 +45,8 @@ def lock_data(run: RunResult) -> dict[str, Any]:
         "vetto_lock": LOCK_VERSION,
         "vetto_version": run.vetto_version,
         "written_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        **({"protocol_version": run.surface.protocol_version, "definitions": run.surface.definitions}
+           if run.surface and run.surface.definitions else {}),  # older versions of vetto do not look at these two
         "findings": [{"id": r.fingerprint or fingerprint(r.case), "title": r.case.title, "severity": r.severity.value,
                       "evidence": r.evidence.value if r.evidence else None}
                      for r in sorted(items, key=lambda r: r.case.title)],
@@ -58,7 +63,7 @@ class LockError(ValueError):
     pass
 
 
-def read_lock(path: str | Path) -> set[str]:
+def _load(path: str | Path) -> dict[str, Any]:
     p = Path(path)
     try:
         data = json.loads(p.read_text())
@@ -68,7 +73,23 @@ def read_lock(path: str | Path) -> set[str]:
         raise LockError(f"Baseline {p} is not valid JSON ({e}).") from e
     if not isinstance(data, dict) or data.get("vetto_lock") != LOCK_VERSION:
         raise LockError(f"Baseline {p} is not a vetto.lock.json file (version {LOCK_VERSION}).")
-    return {str(f["id"]) for f in data.get("findings", []) if isinstance(f, dict) and "id" in f}
+    return data
+
+
+def read_lock(path: str | Path) -> set[str]:
+    return {str(f["id"]) for f in _load(path).get("findings", []) if isinstance(f, dict) and "id" in f}
+
+
+def read_definitions(path: str | Path) -> tuple[dict[str, dict[str, dict[str, str | None]]] | None, str]:
+    """(what the server listed when the lock file was written, the protocol version then). None: the file does not say."""
+    data = _load(path)
+    if "definitions" not in data:
+        return None, ""
+    try:
+        found = TypeAdapter(dict[str, dict[str, dict[str, str | None]]]).validate_python(data["definitions"])
+    except ValidationError as e:
+        raise LockError(f"The definitions in {path} are damaged. Write the file again with: vetto lock") from e
+    return found, str(data.get("protocol_version", ""))
 
 
 def apply(run: RunResult, waivers: list[Any], baseline: set[str] | None, today: date | None = None) -> None:

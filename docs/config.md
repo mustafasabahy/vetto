@@ -26,6 +26,7 @@ safety:
   allow_side_effects: false     # call tools that may write (sandbox only)
   allow_destructive: false      # call tools that may delete (sandbox only)
   allow_security_payloads: true
+  env_canary: true              # give the server a random value and see whether it comes back
   tool_allowlist: []            # always allowed
   tool_denylist: []             # never called; also takes a uri, a uriTemplate or a prompt name
 
@@ -46,6 +47,7 @@ report:
   output_dir: vetto-report
   fail_on: low                  # critical | high | medium | low | never: lowest severity of a fail that fails the run
   strict: false                 # clearly invalid input that was accepted is a fail, not a note
+  fail_on_change: false         # a definition that is not as it was in the baseline is a fail, not a note
 ```
 
 ## Baselines and waivers
@@ -59,8 +61,9 @@ waivers:
     expires: 2027-03-01       # optional
 ```
 
-- `vetto lock [target]` scans and writes every current finding to `vetto.lock.json` (`--out` for another path).
+- `vetto lock [target]` scans and writes every current finding to `vetto.lock.json` (`--out` for another path), and a hash of everything the server says about itself. `vetto diff [target]` shows what changed there: see [techniques/definitions.md](techniques/definitions.md).
 - With a baseline, findings listed in it are reported as "in baseline" and do not change the verdict or the exit code. The run notes say how many are new, known and fixed.
+- A definition that is not as it was in the lock file is a note, and a fail with `fail_on_change: true` or `--fail-on-change`. A waiver for it accepts this change only, not the next one.
 - A waiver accepts one finding. After `expires` it counts again, and the notes say so. A waiver that matches no finding is reported.
 - The finding id comes from the technique and the case title, which come from the tool's schema. It does not change with the seed, the order of the run or harvested ids. Renaming a tool or changing a range changes it, on purpose.
 - SARIF results carry the id as `partialFingerprints`, so code scanning tracks the same finding across runs.
@@ -99,6 +102,8 @@ A stdio server does not inherit your shell environment: the MCP client passes on
 vetto scan "npx my-server" --env API_TOKEN --env ALLOWED_PATHS=/tmp/sandbox
 vetto call "npx my-server" read_file '{"path": "/tmp/sandbox/a.md"}' --env ALLOWED_PATHS=/tmp/sandbox
 ```
+
+A stdio server also gets two variables from vetto, `VETTO_CANARY` and `VETTO_CANARY_SECRET`, with random values, to see whether they ever come back ([why](techniques/security.md)). vetto never replaces a variable you set. `safety.env_canary: false` leaves them out.
 
 ## Config errors
 

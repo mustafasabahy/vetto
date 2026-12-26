@@ -18,6 +18,8 @@ The first screen of a scan shows it in a few lines: how many of each kind were t
 - **Completion**: one row, `completion/complete`, only when the server declares the capability.
 - **Roots, elicitation, multi round-trip requests**: TESTED only when a tool really asked for a folder or for the user in this run. vetto then declines, so what the tool does with a real answer is not tested, and the row says so.
 - **Raw messages, progress, logging, cancellation, subscriptions**: always a row each. TESTED means that a rule judged at least one raw message about it. Progress needs a tool that sends some, and cancellation a read-only tool that takes half a second or longer; without one the row is SKIPPED. A subscription is opened and closed, but vetto causes no change, so change notifications are not tested. All of this works for servers that vetto starts with a command. Over HTTP the rows say NOT SUPPORTED YET.
+- **Secrets in the environment**: always a row. TESTED means that the server got vetto's random value and vetto looked for it in every message. When a tool says that it returns environment variables, the row names it. SKIPPED when vetto cannot know that the value arrived: over HTTP, or behind `docker run`, a script or a proxy ([why](techniques/security.md)).
+- **Hidden text and orders in definitions**, **definitions compared with the lock file**: a row each. The second one needs `--baseline`, and names the items that change by themselves, because a change there cannot be seen ([more](techniques/definitions.md)).
 - **Other features**: sampling, tasks and OAuth login always have a row, whether or not the server declares them, plus every other capability it declares (extensions).
 - **Protocol versions**: a scan uses one version, the newest that both sides speak. Other versions the server names in `server/discover` get a row. If there is no version in common, that row is all there is, the verdict is NO DATA and the exit code is 4.
 
@@ -36,6 +38,8 @@ Capabilities a server does not declare have no row. The line under the table nam
 | no case for it in the selected techniques | drop `--techniques` |
 | one scan tests 50 resources, templates or prompts at most | `runs.max_listed_items: <number>` |
 | no read-only tool took 0.5 s or longer (cancellation), or none sent progress | arguments under `examples:` that make one do so |
+| the server may not have got the value (secrets in the environment) | a command that starts the server itself; for Docker `-e VETTO_CANARY_SECRET` after `docker run` |
+| there is no lock file to compare with, or it is from vetto 0.2 | `vetto lock`, then `--baseline vetto.lock.json` |
 | no tool that was called asked for it (roots, elicitation) | before 2026-07-28: `runs.offer_client_features: true` |
 
 ## In run.json

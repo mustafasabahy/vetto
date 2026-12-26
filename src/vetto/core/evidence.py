@@ -28,6 +28,9 @@ DEFAULT_LEVEL: dict[str, Evidence] = {
     "refuses": N,                   # the same
     "offered_answer": N,            # the same
     "wire": F,                      # the server ends or hangs after a raw message; a broken rule has the level of the rule
+    "environment": F,               # a random value vetto put in the server's environment came back
+    "definition_text": N,           # hidden text, or an order for the model, in what a tool says about itself
+    "definition_change": N,         # not what the lock file says (a fail with report.fail_on_change)
     "result_shape": N,              # a content block a client cannot use, structured output without text
     "rejects_invalid": N,           # input its own schema forbids was accepted (a fail with --strict)
     "accepts_valid": N,             # valid input was rejected: the tool is not covered

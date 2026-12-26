@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from vetto.config import Config
+from vetto.core.canary import FEATURE as ENVIRONMENT
 from vetto.core.models import (
     TOOL_CALL,
     CaseResult,
@@ -38,6 +39,7 @@ UNSUPPORTED: Status = "NOT SUPPORTED YET"
 DECIDED = (Verdict.PASS, Verdict.FAIL, Verdict.FLAKY)
 TIME_LIMIT = "time limit: "  # how the reason of a case starts that runs.max_seconds left out
 DECLARED = "declared by the server"
+TEXTS, CHANGES = "hidden text and orders in definitions", "definitions compared with the lock file"
 TASKS_EXTENSION = "io.modelcontextprotocol/tasks"
 
 MRTR = "multi round-trip requests (MRTR)"
@@ -63,6 +65,11 @@ PROTOCOL = {
                       "the server declares nothing to subscribe to"),
 }
 
+# Checks of what a server gives away and says about itself: why there is no result, and what changes that
+SECURITY = {ENVIRONMENT: ("the selected techniques leave it out", "drop --techniques / techniques:"),
+            TEXTS: ("the selected techniques leave it out", "drop --techniques / techniques:"),
+            CHANGES: ("there is no lock file to compare with", "vetto lock, and from then on --baseline vetto.lock.json")}
+
 
 def build(run: RunResult, surface: Surface, cfg: Config) -> list[CoverageRow]:
     if surface.unsupported:
@@ -75,7 +82,7 @@ def build(run: RunResult, surface: Surface, cfg: Config) -> list[CoverageRow]:
                                 ("prompt", PROMPT, surface.prompts),
                                 ("completion", COMPLETE, [SurfaceItem(id=COMPLETE)] if surface.declares("completions") else [])):
         rows += _item_rows(kind, method, items, run, cfg, needs_client)
-    rows += _protocol(run, surface, cfg) + _features(surface, cfg)
+    rows += _protocol(run, surface, cfg) + _security(run) + _features(surface, cfg)
     rows += _other_capabilities(surface)
     rows += [_row("protocol version", v, UNSUPPORTED, f"a scan tests one version; this one used {surface.protocol_version}")
              for v in dict.fromkeys(surface.supported_versions) if v != surface.protocol_version]
@@ -261,6 +268,18 @@ def _protocol(run: RunResult, surface: Surface, cfg: Config) -> list[CoverageRow
         elif name == "subscriptions" and declared[name] and surface.protocol_version != MODERN:
             status, reason = UNSUPPORTED, "vetto does not wait for change notifications"
         rows.append(_row("feature", name, status, reason, unlock=unlock, detail=detail))
+    return rows
+
+
+def _security(run: RunResult) -> list[CoverageRow]:
+    rows = []
+    for name, (nothing, unlock) in SECURITY.items():
+        mine = [r for r in run.results if r.case.meta.get("feature") == name]
+        done, limits = [r for r in mine if r.verdict in DECIDED], next((str(m) for r in mine if (m := r.case.meta.get("limits"))), "")
+        left = next((r for r in mine if r.skip_reason), None)
+        rows.append(_row("feature", name, TESTED, limits) if done else
+                    _row("feature", name, SKIPPED, left.skip_reason or "", unlock=str(left.case.meta.get("unlock", ""))) if left else
+                    _row("feature", name, SKIPPED, nothing, unlock=unlock))
     return rows
 
 

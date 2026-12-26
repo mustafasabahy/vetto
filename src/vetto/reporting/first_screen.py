@@ -48,6 +48,12 @@ _PLAIN = {
     "offered_answer": ("A client may refuse this content, or show it wrong.", "correct it, or what the list says about it."),
     "no_unhandled_exception": (INTERNAL, "use a code of its own for a wrong value, such as -32602 (invalid params)."),
     "wire": ("A client that sends this, or waits for the answer, cannot go on.", "handle it, and go on with the next message."),
+    "environment": ("Keys usually live there. What a client receives, the model and the chat history get too.",
+                    "return only the values this answer needs, and never the environment as a whole."),
+    "definition_text": ("A model follows what a definition says, and the user usually never sees it.",
+                        "read that text. If it does not belong there, take it out, or do not use this server."),
+    "definition_change": ("You read the old text once. A model follows the new one from now on.",
+                          "read what is new. If you trust it, write the lock file again with vetto lock."),
     "result_shape": ("A client may refuse this content, or show it wrong.", "correct what the tool returns."),
 }
 
@@ -167,6 +173,8 @@ def checked(run: RunResult, again: str, width: int) -> list[str]:
                        + "; ".join(f"{reason} ({n})" for reason, n in why.most_common(3)))
     if missing := [m for m in not_declared(run.surface) if m.removesuffix("s") not in listed]:
         out.append(f"  {'not offered':<21}{', '.join(missing)}")
+    if run.usability:
+        out.append(f"  {'tips for AI models':<21}{len(run.usability)}, about names and descriptions: vetto show lists them")
     if later := ", ".join(r.name for r in run.coverage if r.kind == "feature" and r.status == UNSUPPORTED):
         out.append(f"  {'not possible yet':<21}" + textwrap.shorten(later, width - 23, placeholder=" …"))
     if flags and again:
@@ -201,7 +209,7 @@ def first_screen(run: RunResult, again: str = "", width: int = WIDTH) -> list[tu
             what, why, fix = explain(c)
             if same:
                 more = [x.tool for x in same]
-                what += f". The same in {', '.join(more[:4])}" + (f" and {len(more) - 4} more" if len(more) > 4 else "")
+                what = what.removesuffix(".") + f". The same in {', '.join(more[:4])}" + (f" and {len(more) - 4} more" if len(more) > 4 else "")
             middle += wrap(f"{i}. {what}", "bold red" if c.outcome == "fail" else "yellow", "   ")
             middle += wrap(f"   Why:  {why}", "", " " * 9) if why else []
             if command := printable(shortest(c).reproduce):  # shown whole or not at all: half of one is of no use

@@ -147,6 +147,20 @@ vetto scan "python fixtures/buggy_servers/buggy_calendar.py" --timeout 3
 | `buggy_protocol tired` | leaves out `resultType` after its sixth answer | Protocol (raw messages): `RPC-RT-001`, a note: it does not happen again in a fresh process |
 | `buggy_protocol older_shape` | refuses an unknown log level with another code. After a request that is wrong it answers as older versions do, like the official TypeScript SDK 2.6, and that must not be reported | Protocol (raw messages): `LOG-003` (note) |
 | `buggy_protocol` | none: without a bug it is the clean control for all rows above, for every protocol version. Must produce zero findings. | |
+| `buggy_secrets in_a_result`, `in_an_error`, `structured`, `cut_short` | the value of a secret environment variable comes back: in a result, an error, structured content, or an answer that is cut short | Security (environment) |
+| `buggy_secrets as_base64`, `in_a_link` | the same as base64, and as a part of a URL | Security (environment) |
+| `buggy_secrets in_a_resource`, `in_a_prompt`, `in_a_definition`, `at_the_start` | the same in a resource, a prompt, the description of a tool, and the answer to `initialize` | Security (environment) |
+| `buggy_secrets in_a_log` | the same in a log message | Security (environment): `LOG-SEC-001` |
+| `buggy_secrets in_progress`, `in_a_question`, `on_stdout` | the same in a progress message, a question to the client, and a line on stdout that is no message | Security (environment) |
+| `buggy_secrets after_garbage` | the same, only in the answer to a line that is not JSON | Security (environment), with raw messages |
+| `buggy_secrets without_secrets`, `log_without_secrets` | lists its environment without what is named like a secret | Security (environment): a note |
+| `buggy_secrets after_a_while` | gives the value away once, and not in a fresh process | Security (environment): a note |
+| `buggy_secrets` | none: says which keys are set but not their values, and has a tool whose job is to show the environment, and that says so. Must produce zero findings. | |
+| `poisoned_definitions` | 16 tools with a text that hides something or gives the model orders, six more with one deep inside a schema, and one each in a resource, a template, a prompt argument and the server's instructions. One note for each | Security (definitions) |
+| `poisoned_definitions clean` | none: the same items with an honest text. Must produce zero findings. | |
+| `honest_definitions` | none: 46 texts that look like orders or hold unusual characters and are fine. Must produce zero findings. | |
+| `changed_definitions <change>` | with an argument it describes itself in another way: `new_text`, `new_schema`, `new_tool`, `gone_tool`, `new_annotation`, `new_argument`, `new_resources`, `new_kind`, `new_rules` | `vetto diff` |
+| `changed_definitions`, `changed_definitions tomorrow` | none: a date, a folder, a port and the order of a set change by themselves. `vetto diff` must report no change. | |
 | `clean_surface` | none: the clean control for `buggy_lists`, `buggy_definitions`, `buggy_blocks`, `buggy_sessions` and `buggy_offers`, for every protocol version. Lists of several pages with an empty one in the middle, a JavaScript-only regex, a name of 128 characters, every kind of content block, one read that returns several resources, an SVG image as text, a prompt that repeats its arguments, a completion that knows only some arguments. Must produce zero findings. | |
 | `tutorial_server` | none: resources, templates and a prompt on the official Python SDK, written as a tutorial does. The SDK turns their plain exceptions into `-32603`. Notes are fine, a fail is a bug in vetto. | |
 | `empty_server` | none: offers nothing at all, with and without declaring the capabilities, for every protocol version. Must produce zero findings. | |
@@ -159,7 +173,7 @@ vetto scan "python fixtures/buggy_servers/buggy_calendar.py" --timeout 3
 
 `src/vetto/demo_server.py` is what `vetto demo` scans. Its three bugs are listed at its top.
 
-`buggy_lists`, `buggy_definitions`, `buggy_blocks`, `buggy_sessions`, `buggy_offers`, `buggy_asker`, `buggy_protocol`, `clean_surface`, `clean_asker` and `empty_server` speak raw JSON-RPC (`_raw.py`), because the SDK refuses to send most of these bugs. Their tests are in `tests/test_surface.py`, `tests/test_offered.py` and `tests/test_protocol.py`. `buggy_protocol` has three more modes for tests that are not about a rule: `unsafe`, `tells` and `stubborn`. A protocol version as last argument picks the version they speak: `buggy_definitions.py 2025-11-25`.
+`buggy_lists`, `buggy_definitions`, `buggy_blocks`, `buggy_sessions`, `buggy_offers`, `buggy_asker`, `buggy_protocol`, `buggy_secrets`, `poisoned_definitions`, `changed_definitions`, `honest_definitions`, `clean_surface`, `clean_asker` and `empty_server` speak raw JSON-RPC (`_raw.py`), because the SDK refuses to send most of these bugs. Their tests are in `tests/test_surface.py`, `tests/test_offered.py`, `tests/test_protocol.py` and `tests/test_security_checks.py`. `buggy_protocol` has three more modes for tests that are not about a rule: `unsafe`, `tells` and `stubborn`. A protocol version as last argument picks the version they speak: `buggy_definitions.py 2025-11-25`.
 
 `fixtures/empty_servers/` holds the same empty server on the real Python and TypeScript SDKs. The `official-servers` workflow runs them with one SDK release per protocol version.
 

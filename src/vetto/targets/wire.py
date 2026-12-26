@@ -57,9 +57,9 @@ class Exchange:
     def received(self) -> list[tuple[float, dict[str, Any]]]:
         return [(at, m) for at, sent, line in self.lines if not sent and (m := as_message(line)) is not None]
 
-    def shown(self) -> list[str]:
+    def shown(self, limit: int = 500) -> list[str]:
         """The traffic for a report: every message, shortened."""
-        return [f"{at:.2f} s {'>' if sent else '<'} {short(line.decode('utf-8', 'replace'), 500)}" for at, sent, line in self.lines[:40]]
+        return [f"{at:.2f} s {'>' if sent else '<'} {short(line.decode('utf-8', 'replace'), limit)}" for at, sent, line in self.lines[:40]]
 
     def ident(self, ident: Any) -> Any:
         """The id that went over the wire for an id in the script."""
@@ -187,13 +187,13 @@ async def play(cfg: MCPTargetConfig, version: str, scripts: list[list[Any]], *, 
     with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as errlog:
         spawn = asyncio.ensure_future(sdk_stdio._create_platform_compatible_process(
             command=await sdk_stdio._get_executable_command(argv[0]), args=argv[1:],
-            env=get_default_environment() | dict(cfg.env), errlog=errlog, cwd=cfg.cwd))
+            env=get_default_environment() | cfg._canary | cfg.env, errlog=errlog, cwd=cfg.cwd))
         try:
             process = await asyncio.shield(spawn)
         except asyncio.CancelledError:
             _kill(await spawn)  # interrupted while it started
             raise
-        wire, played = _Wire(process, Watch(version, capabilities)), list[Exchange]()
+        wire, played = _Wire(process, Watch(version, capabilities, cfg._canary)), list[Exchange]()
         try:
             with contextlib.suppress(TimeoutError):
                 async with asyncio.timeout((2 + len(scripts)) * limit + waits):

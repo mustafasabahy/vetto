@@ -10,11 +10,12 @@ from __future__ import annotations
 import json
 import time
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from mcp_types.methods import CACHEABLE_METHODS
 
+from vetto.core.canary import Leak, look, needles
 from vetto.core.models import TOOL_CALL
 from vetto.core.surface import MODERN
 
@@ -56,10 +57,12 @@ def short(value: Any, limit: int = 120) -> str:
 
 
 class Watch:
-    def __init__(self, version: str = "", capabilities: dict[str, Any] | None = None) -> None:
+    def __init__(self, version: str = "", capabilities: dict[str, Any] | None = None, canary: dict[str, str] | None = None) -> None:
         self.version, self.capabilities = version, capabilities  # None: not known yet
         self.seen: Counter[str] = Counter()
         self.broken: dict[str, Break] = {}
+        self.canary = {name: needles(value) for name, value in (canary or {}).items()}
+        self.leaks: dict[tuple[str, str], Leak] = {}  # (where, tool, uri or prompt) -> the worst message with one of the values
         self.noise: list[str] = []  # lines on stdout that are no message
         self.logged: dict[str, Any] | None = None  # the tool call during which a log message came
         self.progressed: dict[str, Any] | None = None  # a tool call that reported progress
@@ -79,8 +82,12 @@ class Watch:
         self._streams: set[Any] = set()  # subscriptions/listen requests
         self._acknowledged: set[Any] = set()
 
-    def add(self, other: Watch, script: list[Any] | None = None, greet: bool = True) -> None:
+    def add(self, other: Watch, script: list[Any] | None = None, greet: bool = True, only_leaks: bool = False) -> None:
         """Take over what another connection showed, while it played this script if there was only one."""
+        for at, leak in other.leaks.items() if self.canary else ():
+            self._leaked(at, replace(leak, script=script, greet=greet))
+        if only_leaks:
+            return
         self.seen += other.seen
         self.noise += other.noise
         for rule, found in other.broken.items():
@@ -105,7 +112,24 @@ class Watch:
         if problem:
             self.broken.setdefault(rule, Break(problem, request or self._last))
 
+    def _leaked(self, at: tuple[str, str], leak: Leak) -> None:
+        if at not in self.leaks or (leak.secret, not leak.listing) > (self.leaks[at].secret, not self.leaks[at].listing):
+            self.leaks[at] = leak
+
+    def _look(self, line: bytes, m: dict[str, Any] | None) -> None:
+        """Did a value from the server's environment come back in this line, and in answer to what?"""
+        if not self.canary or (seen := look(line, self.canary)) is None:
+            return
+        request, where, name = self._last, "stdout" if m is None else str(m.get("method", "")), ""
+        if m is not None and "method" not in m:
+            of = self._requests.get(key(m.get("id"))) or {}
+            params = p if isinstance(p := of.get("params"), dict) else {}
+            request, where, name = of or request, str(of.get("method", "an answer")), str(params.get("name") or params.get("uri") or "")
+        self._leaked((where, name), Leak(where, request, *seen))
+
     def _sent(self, line: bytes) -> None:
+        if self.canary and look(line, self.canary):  # an id from an earlier answer: from now on an echo proves nothing
+            self.canary = {}
         m = as_message(line)
         if m is None or m.get("jsonrpc") != "2.0":
             self._sent_garbage = True
@@ -131,6 +155,7 @@ class Watch:
 
     def _received(self, line: bytes) -> None:
         m = as_message(line)
+        self._look(line, m)
         if m is None:
             if len(self.noise) < 50:
                 self.noise.append(line.decode("utf-8", "replace").strip()[:2000])

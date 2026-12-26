@@ -62,6 +62,19 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     server (`STDIO-003`), a subscription without the acknowledgment first (`SUB-001`) or without its id (`SUB-002`);
   - no rule needed: the process ends or hangs after an unknown method, a message of 3 MB, a cancellation, an unknown
     notification, an unknown log level or a subscription.
+- **A secret in the environment must stay there** (stdio only). vetto gives the server two random values, `VETTO_CANARY` and
+  `VETTO_CANARY_SECRET`, and looks for them in everything the server sends. New oracle `environment`. **This can fail a server
+  that was clean before**: the value came back, and again in a fresh process. In a log message it also breaks `LOG-SEC-001`. A
+  tool that says it returns environment variables gets no finding, only a line in the coverage table. A list of variables
+  without the secret is a note. `safety.env_canary: false` turns it off. See `docs/techniques/security.md`.
+- **Hidden text and orders for the model** in descriptions, parameters and the server's instructions: always a note. New oracle
+  `definition_text`. See `docs/techniques/definitions.md`.
+- **`vetto diff`**: which tools, resources and prompts are new, gone or described in another way since `vetto lock`. It calls no
+  tool. `vetto scan --baseline` compares too. A note, and **a fail only with `--fail-on-change`** (`report.fail_on_change`). New
+  oracle `definition_change`.
+- **Tips for AI models** in the full report and in `summary.md`: missing descriptions, names that are nearly the same, very long
+  descriptions, and about how many tokens the tool list takes. They change no verdict, exit code or lock file.
+- Coverage rows for these checks.
 - As notes: a crash or a hang after a message that itself breaks the protocol, `LC-VER-003`, `LC-INIT-002`, `LC-CAP-001`,
   `CAP-LOG-001`, `META-002`, `META-003`, `DISC-002`, `VER-002`, `CANCEL-001` to `CANCEL-003`, `LOG-002`, `LOG-003`, `STDIO-004`.
   Where an official SDK does it by itself, the note says so.
@@ -73,6 +86,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The `official-servers` workflow also scans empty servers built with six releases of the Python and TypeScript SDKs.
 
 ### Changed
+- `vetto lock` also writes a hash of every definition into `vetto.lock.json`, and starts the server once more for it. Older lock
+  files still load, and vetto 0.2 can read the new ones.
+- Invisible characters, terminal codes and GitHub workflow commands in a server's texts are shown as codes such as `\u202e` in
+  the terminal, `summary.md`, the job summary, JUnit and SARIF.
 - A hang that does not happen again in a fresh server process is a note now, not a fail: a busy computer looks the same.
   A crash stays a fail.
 - A scan on your computer stops after three minutes. What it left out is SKIPPED with that reason. In CI, and with

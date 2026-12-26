@@ -18,6 +18,9 @@ An oracle decides whether a test passed. Every oracle is a rule about what the s
 | `result_shape` | content blocks are usable, structured data is also in the content, and a new connection sees the same lists |
 | `offered_answer` | what comes back for a resource, a prompt or a completion is what was asked for, and a client can use it |
 | `wire` | a server goes on after a message the SDK cannot send, and every raw message follows JSON-RPC and the negotiated MCP version |
+| `environment` | no value of an environment variable comes back in anything the server sends |
+| `definition_text` | a definition holds no hidden text and no orders for the model |
+| `definition_change` | a definition is as it was when the lock file was written |
 | `refuses` | a request for something that does not exist, or is not declared, gets the error the specification names |
 
 A tool that answers bad input with `isError: true` passes. Slowness on its own is never a finding.
@@ -28,8 +31,8 @@ Every finding has a severity (how bad it would be) and one of two outcomes.
 
 | Outcome | Meaning | Examples |
 |---|---|---|
-| **fail** | An observed fact, seen again in a fresh server process. | The process died. A call and a health check both got no answer. JSON-RPC `-32603`. An exact stack trace signature (`Traceback (most recent call last)`, `at f (file.js:1:2)`) in an error. Output that breaks the tool's own `outputSchema`. Non-protocol output on stdout. A MUST of the negotiated MCP version is broken, and the finding quotes it ([spec-rules.md](spec-rules.md)). The run's canary product, `/etc/passwd` content or `uid=` came back from a payload. Entity content or a file outside the folder from a hostile file. |
-| **note** | Worth knowing; never fails a run. | Input the tool's own schema forbids was accepted (a fail with `--strict` when the violation is clear: out of range, wrong type, missing field). Valid input was rejected, so the tool was not really covered. A readable error sent as a JSON-RPC error instead of `isError`. An error that reads like SQL. A SHOULD of the MCP specification is not followed. A fail that did not happen again in a fresh process. |
+| **fail** | An observed fact, seen again in a fresh server process. | The process died. A call and a health check both got no answer. JSON-RPC `-32603`. An exact stack trace signature (`Traceback (most recent call last)`, `at f (file.js:1:2)`) in an error. Output that breaks the tool's own `outputSchema`. Non-protocol output on stdout. A MUST of the negotiated MCP version is broken, and the finding quotes it ([spec-rules.md](spec-rules.md)). The run's canary product, `/etc/passwd` content or `uid=` came back from a payload. Entity content or a file outside the folder from a hostile file. The random value that vetto put into the server's environment came back. With `--fail-on-change` only: a definition is not as it was in the lock file. |
+| **note** | Worth knowing; never fails a run. | Input the tool's own schema forbids was accepted (a fail with `--strict` when the violation is clear: out of range, wrong type, missing field). Valid input was rejected, so the tool was not really covered. A readable error sent as a JSON-RPC error instead of `isError`. An error that reads like SQL. A SHOULD of the MCP specification is not followed. A description hides text or gives the model orders. A definition changed since the lock file. A fail that did not happen again in a fresh process. |
 
 What was not tested at all is in the [coverage table](coverage.md).
 

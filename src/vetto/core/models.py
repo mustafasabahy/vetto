@@ -188,6 +188,10 @@ class Surface(Model):
     # in run.json the tools are already under "tools"
     tools: list[ToolSpec] = Field(default_factory=list, exclude=True)
     raw_tools: list[dict[str, Any]] = Field(default_factory=list, exclude=True)
+    raw: dict[str, list[dict[str, Any]]] = Field(default_factory=dict, exclude=True)  # list method -> its items as sent
+    instructions: str = Field(default="", exclude=True)  # what the server tells every model that uses it
+    # one hash for each field of each item, see vetto.analysis.definitions
+    definitions: dict[str, dict[str, dict[str, str | None]]] = Field(default_factory=dict)
 
     def declares(self, capability: str) -> bool:
         return capability in self.capabilities
@@ -372,6 +376,8 @@ class RunResult(Model):
     verdict: Literal["READY", "READY WITH NOTES", "NOT READY", "NO DATA"] = "NO DATA"
     verdict_reasons: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
+    usability: list[str] = Field(default_factory=list)  # tips, one sentence or two each. They never count
+    list_size: str = ""  # how much of a model's room the list of tools takes, in words
 
     def findings(self) -> list[CaseResult]:
         """Failures that count. Waived and baselined ones are in suppressed_findings()."""

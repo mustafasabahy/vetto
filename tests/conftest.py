@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import functools
+import os
 import shlex
 import sys
 import tempfile
 from pathlib import Path
 
+import pytest
 from mcp.client import stdio as sdk_stdio
 
 from vetto.config import Config, config_for_command
@@ -20,6 +23,13 @@ ROOT = Path(__file__).resolve().parent.parent
 SERVERS = ROOT / "fixtures" / "buggy_servers"
 # one report folder per test process: parallel workers sharing one would overwrite each other's hostile files
 OUT = Path(tempfile.mkdtemp(prefix="vetto-tests-"))
+SCANS: list[Path] = []  # with pytest -n, the folder in which the workers leave their scans for each other
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _shared_scans(tmp_path_factory: pytest.TempPathFactory) -> None:
+    if "PYTEST_XDIST_WORKER" in os.environ:
+        SCANS.append(tmp_path_factory.getbasetemp().parent)
 
 
 def server_cmd(name: str) -> str:
@@ -46,6 +56,18 @@ def run(cfg: Config) -> RunResult:
     return asyncio.run(Runner(cfg).run())
 
 
+def run_all(configs: list[Config]) -> list[RunResult]:
+    """Nearly all of the time is waiting, so many scans run at once."""
+    async def go() -> list[RunResult]:
+        gate = asyncio.Semaphore(min(16, 4 * (os.cpu_count() or 1)))
+
+        async def one(cfg: Config) -> RunResult:
+            async with gate:
+                return await Runner(cfg).run()
+        return await asyncio.gather(*map(one, configs))
+    return asyncio.run(go())
+
+
 def server_config(name: str, *, side_effects: bool = False, **runs: object) -> Config:
     cfg = config_for_command(server_cmd(name))
     cfg.runs.timeout_seconds = 3
@@ -59,7 +81,17 @@ def server_config(name: str, *, side_effects: bool = False, **runs: object) -> C
 
 @functools.cache
 def scan_server(name: str, side_effects: bool = False) -> RunResult:
-    return run(server_config(name, side_effects=side_effects))
+    """One scan for all tests that look at this server: some take half a minute."""
+    if not SCANS:
+        return run(server_config(name, side_effects=side_effects))
+    with open(SCANS[0] / f"{name} {side_effects}.json", "a+", encoding="utf-8") as file:
+        fcntl.flock(file, fcntl.LOCK_EX)
+        file.seek(0)
+        if done := file.read():
+            return RunResult.model_validate_json(done)
+        result = run(server_config(name, side_effects=side_effects))
+        file.write(result.model_dump_json())
+        return result
 
 
 def failed(run: RunResult, title_part: str, actual_part: str = "") -> bool:

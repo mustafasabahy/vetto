@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from vetto.analysis.environment import judge
 from vetto.core.models import (
     Evidence,
     Expectation,
@@ -207,6 +208,21 @@ class OfferedAnswer(Oracle):
             if found := answer_problem(method, name, r.raw or {}, params.get("mime"), bool(params.get("listed"))):
                 return broken(self, f"{subject(st.call)}: {found[1]}", found[0], version_of(ctx), Severity.MEDIUM, step=i)
         return self.ok("Every answer is well formed.")
+
+
+@register
+class Environment(Oracle):
+    """params: said, where and name of the message that held a value from the server's environment."""
+
+    name = "environment"
+    description = "No value of an environment variable comes back."
+
+    async def evaluate(self, case: TestCase, obs: Observation, params: dict[str, Any], ctx: OracleContext) -> OracleResult:
+        found = judge(obs.exchange.watch, params, version_of(ctx))
+        if found is None:
+            return self.ok("It did not come back.")
+        what, rule = found
+        return broken(self, what, rule, version_of(ctx), Severity.HIGH) if rule else self.fail(f"{what}.", Severity.HIGH)
 
 
 @register

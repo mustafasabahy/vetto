@@ -114,13 +114,14 @@ class MCPServerTarget(Target):
             assert hs is not None
             self._surface = Surface(protocol_version=hs.version, handshake=hs.method, supported_versions=hs.supported,
                                     server_name=hs.server_name, server_version=hs.server_version,
-                                    capabilities=hs.capabilities)
+                                    capabilities=hs.capabilities, instructions=hs.instructions)
         s = self._surface
         declared = s.declares(LISTS[method][1])
         if method in s.lists or (not declared and method != "tools/list"):
             return  # done, or nothing is promised and so there is nothing to ask for
         found, pages = await walk(self.conn.page, method, declared, s.protocol_version)
         s.lists[method] = found
+        s.raw[method] = [i for p in pages for i in raw_items(p, method)]
         if found.died:
             await self.conn.reconnect()
         if method == "resources/list":
@@ -231,8 +232,8 @@ class MCPServerTarget(Target):
         if ex is None:
             script, greet = case.meta["wire"], case.meta.get("greet", True)
             [ex] = await self._play([script], greet, case.meta.get("grace", GRACE))
-            if not case.meta.get("breaks"):  # what a server answers to a broken message is no sample of how it speaks
-                self.watch.add(ex.watch, script, greet)
+            # what a server answers to a broken message is no sample of how it speaks, but a secret in it is a secret
+            self.watch.add(ex.watch, script, greet, only_leaks=bool(case.meta.get("breaks")))
         obs.exchange, obs.meta = ex, {"limit": self._limit, "messages": ex.shown()}
 
     async def _play(self, scripts: list[list[Any]], greet: bool, grace: float) -> list[Exchange]:
@@ -247,6 +248,8 @@ class MCPServerTarget(Target):
         played = await self._play([c.meta["wire"] for c in cases], True, max(c.meta.get("grace", GRACE) for c in cases))
         if not cases[0].meta["breaks"]:
             self.watch.add(played[0].watch)
+        elif played[0].watch.leaks:  # which message was it? Each case alone tells
+            return []
         self._rehearsed = {c.id: ex for c, ex in zip(cases, played, strict=False) if ex.hello and not (ex.ended or ex.silent)}
         return [c for c in cases if c.id in self._rehearsed]
 
@@ -271,6 +274,8 @@ class MCPServerTarget(Target):
         """One command that repeats the case. Sequences and concurrent calls need one session, so they use
         ``vetto replay``: separate ``vetto call`` lines would each start a fresh server and lose its state."""
         target = self.cfg.cli()
+        if show := case.meta.get("show"):
+            return str(show)
         if "wire" in case.meta:
             return raw_command(target, case.meta["wire"], case.meta.get("greet", True))
         if case.meta.get("inspect"):  # no call to repeat: list everything again
