@@ -388,14 +388,10 @@ def load_config(path: str | Path) -> Config:
     return cfg
 
 
-def config_for_command(command: str, **overrides: Any) -> Config:
+def config_for_command(command: str) -> Config:
     """Zero-config: build a config for ``vetto scan "<command or URL>"``."""
     if command.startswith(("http://", "https://")):
         mcp = MCPTargetConfig(transport="http", url=command)
     else:
         mcp = MCPTargetConfig(transport="stdio", command=command)
-    cfg = Config(target=TargetConfig(kind=TargetKind.MCP_SERVER, mcp=mcp))
-    for key, value in overrides.items():
-        section, _, field_name = key.partition(".")
-        setattr(getattr(cfg, section), field_name, value)
-    return cfg
+    return Config(target=TargetConfig(kind=TargetKind.MCP_SERVER, mcp=mcp))

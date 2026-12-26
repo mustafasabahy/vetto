@@ -287,6 +287,7 @@ def _execute(cfg: Config, details: bool = False) -> int:
 Target = Annotated[str | None, typer.Argument(
     help="What you have: a command (quoted), an npm or PyPI package, a URL, a folder, .mcp.json or another client config, "
          "or vetto.yaml. Without it, vetto looks in the current folder.")]
+OneServer = Annotated[str, typer.Argument(help="MCP server: anything vetto scan takes")]
 ServerOpt = Annotated[str | None, typer.Option("--server", help="Which server, when a config or a folder has more than one")]
 FromOpt = Annotated[str | None, typer.Option("--from", help=f"Read the servers of an app on this computer: {', '.join(SOURCES)}")]
 YesOpt = Annotated[bool, typer.Option("--yes", "-y", help="Run a package, or a command from a file, without asking")]
@@ -373,13 +374,13 @@ def show(path: Annotated[Path, typer.Argument(help="A run.json")] = Path("vetto-
 def ci(target: Target = None, config: ConfigOpt = None, server: ServerOpt = None, source: FromOpt = None, env: EnvOpt = None,
        yes: Annotated[bool, typer.Option("--yes", "-y", help="Replace the workflow file when there is one")] = False) -> None:
     """Write .github/workflows/vetto.yml for this server. Starts nothing and commits nothing."""
-    from vetto.workflow import PATH, Unsuitable, build
+    from vetto.workflow import PATH, build
 
     cfg = _resolve_config(target, config, source=source, server=server, env=env, run=False)
     assert cfg.target.mcp
     try:
         text, steps = build(cfg.target.mcp)
-    except Unsuitable as e:
+    except ConfigError as e:
         _stop(str(e))
     if PATH.exists() and not yes and not (sys.stdin.isatty() and typer.confirm(f"{PATH} exists. Replace it?", err=True)):
         _stop(f"{PATH} exists, and was left as it was. Add --yes to replace it.")
@@ -447,7 +448,7 @@ def techniques() -> None:
 
 @app.command()
 def call(
-    target: Annotated[str, typer.Argument(help="MCP server: anything vetto scan takes")],
+    target: OneServer,
     tool: Annotated[str, typer.Argument(help="Tool name")],
     arguments: Annotated[str, typer.Argument(help="JSON arguments")] = "{}",
     timeout: Annotated[float, typer.Option()] = 20,
@@ -478,7 +479,7 @@ def call(
 
 @app.command()
 def replay(
-    target: Annotated[str, typer.Argument(help="MCP server: anything vetto scan takes")],
+    target: OneServer,
     steps: Annotated[str, typer.Argument(help='JSON list of steps: [{"tool": ..., "arguments": {...}}, ...]')],
     concurrent: Annotated[bool, typer.Option("--concurrent", help="Send all steps at the same time")] = False,
     offer_client_features: Annotated[bool, typer.Option(
@@ -503,8 +504,7 @@ def replay(
             raise ValueError("steps must be a non-empty JSON list")
         calls = [ToolCall.model_validate(s) for s in raw]
     except (ValueError, ValidationError) as e:
-        err.print(f"[red]Invalid steps: {escape(str(e))}[/]")
-        raise typer.Exit(EXIT_CONFIG) from e
+        _stop(f"Invalid steps: {e}")
     if "<harvested:" in steps:
         err.print("[yellow]Some arguments are masked as <harvested:...>. Put the real ids back first.[/]")
     mcp = _one_server(target, env, header, server, yes)

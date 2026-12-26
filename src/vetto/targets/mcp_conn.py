@@ -228,7 +228,6 @@ class MCPConnection:
         self.timeout = timeout
         fd, self.stderr_path = tempfile.mkstemp(prefix="vetto-stderr-", suffix=".log")
         os.close(fd)
-        self.restarts = 0
         self._worker: asyncio.Task[None] | None = None
         self._queue: asyncio.Queue[_Req | None] | None = None
         self._ready: asyncio.Future[None] | None = None
@@ -444,7 +443,6 @@ class MCPConnection:
 
     async def reconnect(self) -> None:
         await self.close()
-        self.restarts += 1
         await self.connect()
 
     async def __aenter__(self) -> MCPConnection:

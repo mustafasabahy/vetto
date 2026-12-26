@@ -42,7 +42,7 @@ _PLAIN = {
     "stdout_clean": ("On this connection stdout carries the messages. Extra text can break a client.",
                      "write logs to stderr (Python: print(..., file=sys.stderr), Node.js: console.error)."),
     "list_answers": ("Clients read this list to learn what the server offers.", "correct the answer to this list request."),
-    "offered_answer": ("A client may refuse this content, or show it wrong.", "correct the content, or what the list says about it."),
+    "offered_answer": ("A client may refuse this content, or show it wrong.", "correct it, or what the list says about it."),
     "no_unhandled_exception": ("The client cannot tell what was wrong.", "answer with an error that says what is wrong."),
     "result_shape": ("A client may refuse this content, or show it wrong.", "correct what the tool returns."),
 }

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections import Counter
+
 from rich.console import Console, Group
 from rich.panel import Panel
 from rich.table import Table
@@ -20,9 +22,7 @@ EVIDENCE_STYLE = {Evidence.FAIL: "bold red", Evidence.NOTE: "dim"}
 
 
 def _counts(run: RunResult) -> str:
-    c = {v: 0 for v in Verdict}
-    for r in run.results:
-        c[r.verdict] += 1
+    c = Counter(r.verdict for r in run.results)
     notes = sum(r.evidence == Evidence.NOTE for r in run.findings())
     parts = [f"{c[Verdict.PASS]} passed", f"{len(run.findings()) - notes} fail", f"{notes} note", f"{c[Verdict.FLAKY]} flaky",
              f"{c[Verdict.SKIPPED]} skipped"]
@@ -81,20 +81,15 @@ def print_report(run: RunResult, console: Console | None = None, max_findings: i
     console = console or Console()
     for line, style in first_screen(run, again):
         console.print(Text(line, style=style), soft_wrap=True)
-    if details:
-        console.print()
-        _print_details(run, console, max_findings)
-
-
-def _print_details(run: RunResult, console: Console, max_findings: int) -> None:
+    if not details:
+        return
     findings = run.findings()
+    console.print()
     console.print(Text(f"Verdict: {run.verdict}", style="bold"), Text(f" · {_counts(run)}", style="dim"), sep="")
     if hidden := run.suppressed_findings():
         waived = sum((r.suppressed or "").startswith("waived") for r in hidden)
         console.print(Text(f"Not counted: {len(hidden) - waived} in baseline · {waived} waived (listed in run.json)", style="dim"))
     if findings:
-        from rich.table import Table
-
         from vetto.reporting.clusters import cluster_findings
 
         clusters = cluster_findings(findings)

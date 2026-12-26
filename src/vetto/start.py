@@ -123,10 +123,9 @@ def find(target: str | None, source: str | None = None) -> tuple[str, list[Serve
 
 def package(kind: str, name: str) -> Server:
     """``name`` may carry arguments: "@acme/files /tmp"."""
-    server = Server(f"{kind}:{name}", MCPTargetConfig(command=f"{PACKAGES[kind][1]} {name}"))
-    assert server.mcp
-    server.mcp._ref = shlex.quote(server.name)
-    return server
+    mcp = MCPTargetConfig(command=f"{PACKAGES[kind][1]} {name}")
+    mcp._ref = shlex.quote(f"{kind}:{name}")
+    return Server(f"{kind}:{name}", mcp)
 
 
 def script(path: Path) -> Server:

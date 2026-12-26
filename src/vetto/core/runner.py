@@ -192,8 +192,7 @@ class Runner:
         calls = sum(len(c.calls or []) for c in cases)
         guess = 2 + calls * (sum(self._took) / len(self._took) if self._took else 0.01) * 1.2
         left = self._left()
-        limited = left is not None and guess > left
-        seconds = left if limited and left is not None else guess
+        limited, seconds = left is not None and guess > left, guess if left is None else min(guess, left)
         self.say(f"{len(cases)} checks, about " + (f"{seconds / 60:.0f} min" if seconds > 90 else f"{max(5, round(seconds, -1)):.0f} s")
                  + (" (the time limit; --full runs everything)" if limited else ", longer if a tool hangs"))
 

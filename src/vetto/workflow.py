@@ -12,15 +12,11 @@ import shlex
 from pathlib import Path
 from typing import Any
 
-from vetto.config import MCPTargetConfig, secrets_in
+from vetto.config import ConfigError, MCPTargetConfig, secrets_in
 
 PATH = Path(".github/workflows/vetto.yml")
 LOCK = Path("vetto.lock.json")
 ACTION = "mustafasabahy/vetto@v0"
-
-
-class Unsuitable(Exception):
-    pass
 
 
 TEMPLATE = """\
@@ -98,11 +94,11 @@ def build(mcp: MCPTargetConfig) -> tuple[str, list[str]]:
     if argv and re.fullmatch(r"(\./)?\.venv/bin/python[\d.]*", argv[0]):
         argv[0] = "python"  # the environment of this computer is not in the repository
     if mcp._ref == "vetto:demo":
-        raise Unsuitable("the demo server is only for a first look. Name your own server.")
+        raise ConfigError("the demo server is only for a first look. Name your own server.")
     if away := next((a for a in argv if re.match(r"/(Users|home|private|tmp|var)/|[A-Za-z]:\\", a)), None):
-        raise Unsuitable(f"the command uses {away}, which exists only on this computer. Use a path inside the repository.")
+        raise ConfigError(f"the command uses {away}, which exists only on this computer. Use a path inside the repository.")
     if hide(mcp.url or "") != (mcp.url or ""):
-        raise Unsuitable("the URL holds a secret, and the released Action (0.2.0) writes the URL into its report. Send it as a header.")
+        raise ConfigError("the URL holds a secret, and the released Action (0.2.0) writes the URL into its report. Send it as a header.")
     env, command = {k: hide(v) for k, v in mcp.env.items()}, shlex.join(argv)
     if any(s in a for s in names for a in argv):
         # 0.2.0 also writes the command into its report, so a shell fills these in from the server's environment
@@ -115,7 +111,7 @@ def build(mcp: MCPTargetConfig) -> tuple[str, list[str]]:
     # JSON is YAML, and it keeps every value on one line whatever is in it
     config = json.dumps({"target": {"mcp": server}}, indent=2)
     if "${{" in config:
-        raise Unsuitable("the server's settings contain ${{, which GitHub would run as an expression.")
+        raise ConfigError("the server's settings contain ${{, which GitHub would run as an expression.")
     wanted = list(dict.fromkeys(re.findall(r"\$\{([A-Za-z_]\w*)\}", config)))
     given = "".join(f"      {n}: ${{{{ secrets.{secret_name(n)} }}}}\n" for n in wanted)
     text = TEMPLATE.format(

@@ -22,11 +22,10 @@ class TargetUnreachable(Exception):
 
 class StartFailure(TargetUnreachable):
     def __init__(self, cause: str, fix: str, stderr: str = "", *, missing: list[str] | None = None,
-                 wants_key: bool = False, login: bool = False) -> None:
+                 login: bool = False) -> None:
         super().__init__(f"{cause} Fix: {fix}")
         self.cause, self.fix, self.stderr = cause, fix, shorten(stderr)
         self.missing = missing or []  # variables the server itself says it lacks
-        self.wants_key = wants_key  # it lacks a key, and does not say which variable holds it
         self.login = login  # an http server that answered 401 or 403
 
 
@@ -121,7 +120,7 @@ def diagnose(e: BaseException, cfg: MCPTargetConfig, *, stderr: str = "", printe
                             "give it a value: " + " ".join(f"--env {n}=<value>" for n in missing), stderr, missing=missing)
     if _KEY_WANTED.search(stderr):
         return StartFailure("The server says it needs a key or a token, but not which variable holds it.",
-                            "look up the variable in the server's README, then add: --env NAME=<value>", stderr, wants_key=True)
+                            "look up the variable in the server's README, then add: --env NAME=<value>", stderr)
     if _LOGIN.search(stderr):
         return StartFailure("The server wants you to log in first.", "log in the way its last lines below say, then run vetto again.",
                             stderr)

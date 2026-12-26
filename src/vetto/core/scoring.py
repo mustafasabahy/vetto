@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from vetto.core.coverage import untested_tools
 from vetto.core.models import CaseResult, Evidence, RunResult, Severity, TechniqueScore, Verdict
@@ -15,18 +15,9 @@ def score_run(run: RunResult) -> None:
         by_tech[r.case.technique].append(r)
     scores = []
     for tech, rs in by_tech.items():
-        s = TechniqueScore(technique=tech, title=technique_title(tech))
-        for r in rs:
-            if r.verdict == Verdict.PASS:
-                s.passed += 1
-            elif r.verdict == Verdict.FAIL:
-                s.failed += 1
-            elif r.verdict == Verdict.FLAKY:
-                s.flaky += 1
-            elif r.verdict == Verdict.SKIPPED:
-                s.skipped += 1
-            else:
-                s.errors += 1
+        n = Counter(r.verdict for r in rs)
+        s = TechniqueScore(technique=tech, title=technique_title(tech), passed=n[Verdict.PASS], failed=n[Verdict.FAIL],
+                           flaky=n[Verdict.FLAKY], skipped=n[Verdict.SKIPPED], errors=n[Verdict.ERROR])
         bad = sorted([r for r in rs if r.verdict in (Verdict.FAIL, Verdict.FLAKY)], key=lambda r: -r.severity.rank)
         if bad:
             s.worst = f"[{bad[0].severity.value}] {bad[0].case.title}: {bad[0].actual[:140]}"
