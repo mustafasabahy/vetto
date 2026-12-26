@@ -6,6 +6,38 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- **Coverage table** in the terminal, `summary.md`, `run.json` and the GitHub job summary: one row for every tool,
+  resource, resource template, prompt and list the server declares, marked TESTED, SKIPPED (with the reason and the
+  flag or config line that changes it) or NOT SUPPORTED YET. Subscriptions, elicitation, sampling, multi round-trip
+  requests, tasks, roots and OAuth login always have a row. No percentage. See `docs/coverage.md`.
+- vetto lists the whole surface once per scan: tools, resources, resource templates and prompts, page by page. A list
+  that crashes, hangs or answers `-32603` is a fail. A cursor that loops, or pages that repeat forever, is a note.
+- Checks from the MCP specification, for the version the server negotiated (2025-06-18, 2025-11-25 or 2026-07-28).
+  Fail: tools without the `tools` capability, an `inputSchema` or `outputSchema` that is not valid JSON Schema (from
+  2025-11-25 on), an `outputSchema` without a structured result, now also for tools without arguments. Note: tool
+  names outside the naming rules, content blocks a client cannot use, structured data missing from the text, and tools
+  that differ on a second connection (2026-07-28). Each finding quotes the rule.
+- `run.json` has `surface` (server, protocol version, capabilities, lists) and `coverage`.
+- The `official-servers` workflow also scans empty servers built with six releases of the Python and TypeScript SDKs.
+
+### Changed
+- Case and finding ids from 0.2 are unchanged, so an existing `vetto.lock.json` keeps working. The new checks can add
+  findings it does not list. Run `vetto lock` again to accept them.
+- The verdict reasons say how many tools were not tested.
+
+### Fixed
+- One tool with a broken definition (`inputSchema: null`) ended the whole scan. It is a finding now, and the other
+  tools are tested.
+- A result the SDK refuses to parse (an image without `mimeType`) was reported as an input error. It is now judged by
+  what the server sent.
+- A tool that answers with a question for the user (`input_required`, 2026-07-28) got a note for each call, although
+  it was vetto that could not answer. Those calls are skipped now.
+- Scanning a server without tools ended with a traceback ("Method not found"). It is scanned now, and its lists,
+  if it declares any, are checked.
+- A server that speaks only an unknown protocol version gets a report that says so, instead of only a connection error.
+  The exit code is still 4.
+
 ## [0.2.0] - 2026-12-25 (the first release on PyPI)
 
 ### Added

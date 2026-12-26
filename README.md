@@ -26,7 +26,7 @@ vetto starts a stdio server with the command you give it. Use the interpreter th
 ```
 ╭─ vetto Report Card  ·  python buggy_calendar.py ─────────────────────────────────────╮
 │ Technique                           pass  failed  Worst finding                      │
-│ Protocol           ████████████      2/2       0  ✓                                  │
+│ Protocol           ████████████    15/15       0  ✓                                  │
 │ Boundary Value A…  █████░░░░░░░     5/13       8  [critical] check_availability · n… │
 │ Equivalence Part…  █████░░░░░░░     5/11       6  [high] check_availability · night… │
 │ Negative & Robus…  █████░░░░░░░     5/10       5  [medium] check_availability · sta… │
@@ -50,7 +50,7 @@ Root causes: 4 behind 19 finding(s)
     Reproduce: vetto call 'python buggy_calendar.py' check_availability '{"start_date": "2026-03-15", "nights": 30}'
 ```
 
-That output is real. It comes from one of the servers in the [bug zoo](https://github.com/mustafasabahy/vetto/blob/main/BUGS.md), which vetto's own test suite runs on every commit.
+That output is real (shortened). It comes from one of the servers in the [bug zoo](https://github.com/mustafasabahy/vetto/blob/main/BUGS.md), which vetto's own test suite runs on every commit.
 
 A finding that needs several steps gets one `vetto replay` line instead. It runs every step in a single session, so the server keeps its state, which separate `vetto call` lines would lose. Concurrent findings replay with `--concurrent`.
 
@@ -66,9 +66,23 @@ MCP tools publish what these techniques need: a JSON Schema with `minimum`, `max
 | **Security** | Path traversal, command, template and SQL injection, SSRF, with harmless proof payloads |
 | **Hostile Files** | Tools that read files get XXE, billion laughs, zip slip, a zip bomb, empty, truncated and deeply nested files, built locally |
 | **Concurrency** | The same read-only call several times at once |
-| **Protocol** | A call to a tool that does not exist; stdout of a stdio server must carry only JSON-RPC |
+| **Protocol** | Every list is followed to its last page; capabilities, tool names, schemas and content blocks are checked against the MCP version the server speaks (2025-06-18, 2025-11-25, 2026-07-28); a call to a tool that does not exist; stdout must carry only JSON-RPC |
 
 Each technique has a page in [docs/techniques](https://github.com/mustafasabahy/vetto/blob/main/docs/techniques/) written the way a QA engineer would explain it.
+
+### What it does not test yet
+
+vetto tests tools in depth. It lists resources, resource templates and prompts, but does not read or get them yet, and it has no checks for subscriptions, elicitation, sampling, tasks, roots or OAuth login. Every report says so: it ends with a coverage table that has one row for each thing your server declares, marked TESTED, SKIPPED (with the flag or config line that changes it) or NOT SUPPORTED YET.
+
+```
+Coverage: what this run tested and what it did not · MCP 2026-07-28
+ lists      TESTED             4   tools/list, resources/list, resources/templates/list, prompts/list
+ tools      TESTED            12   echo, get-annotated-message, get-env, …
+ tools      SKIPPED            9   gzip-file-as-resource, …   may change data → --allow-side-effects (sandbox only)
+ resources  NOT SUPPORTED YET  8   demo://resource/static/document/architecture.md, …
+```
+
+See [docs/coverage.md](https://github.com/mustafasabahy/vetto/blob/main/docs/coverage.md). That one is from the official `everything` server, shortened.
 
 ## How it decides pass or fail (the oracles)
 
@@ -77,6 +91,7 @@ A test without a trustworthy oracle is noise, so every check is a rule about som
 - the process died, or stopped answering both the call and a health check;
 - the answer was a JSON-RPC internal error (`-32603`) or a raw stack trace;
 - structured output broke the tool's own `outputSchema`;
+- the server broke a MUST of the MCP version it negotiated, and the finding quotes the sentence;
 - a payload ran: the product of two random numbers, `/etc/passwd` or `uid=` came back;
 - input the tool's own schema forbids was accepted (the JSON Schema itself, via `jsonschema` with format checking, decides what is valid).
 
@@ -142,7 +157,7 @@ A waiver that no longer matches anything is reported, so stale ones get cleaned 
 
 Badge: the `badge` format writes a [shields.io endpoint](https://shields.io/badges/endpoint-badge) file that reads `contract: passing`, or how many fails there are.
 
-Exit codes: `0` passed, `1` a fail at or above `fail-on` (default `low`), `2` internal error, `3` config error, `4` target unreachable.
+Exit codes: `0` passed, `1` a fail at or above `fail-on` (default `low`), `2` internal error, `3` config error, `4` target unreachable, or it speaks no protocol version vetto supports.
 
 ## Safety
 

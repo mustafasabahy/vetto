@@ -14,7 +14,7 @@ target:
     url: null                   # http: https://host/mcp
     headers: {}
 
-techniques: [protocol, boundary, equivalence, negative, security, hostile_files, concurrency]
+techniques: [protocol, boundary, equivalence, negative, security, hostile_files, concurrency]  # lists are always checked
 
 examples:                       # real values for tools whose inputs must exist
   get_order: {order_id: "ord-1001"}
