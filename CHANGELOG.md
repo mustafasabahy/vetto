@@ -73,7 +73,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **An error that hides a crash.** From 2.1 on, the official Python SDK answers an unexpected exception with nothing but "Error
   executing tool NAME". That is a note now. **This can fail a server that was clean before**: when the server's own log shows that
   Python itself stopped the tool (`ZeroDivisionError`, `TypeError`, `AttributeError`, `NameError`), at a line of the server that
-  is no `raise`, and again in a new process. New oracle `hidden_error`. See `docs/oracles.md`.
+  is no `raise`, and again in a new process. Short of that proof the note still names the exception and the line that the log
+  shows, also for `KeyError` and `IndexError`. New oracle `hidden_error`. See `docs/oracles.md`.
 - **`vetto call` without a tool name lists the tools**, each with a line that calls it. After a call it also shows what the server
   logged meanwhile and a block for `expect:`, both on stderr. For that block a tool that only reads is called twice.
   Arguments that are no JSON object get one sentence instead of a traceback, and nothing is started.

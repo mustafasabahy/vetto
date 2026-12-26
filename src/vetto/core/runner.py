@@ -34,7 +34,7 @@ from vetto.core.conformance import (
     silent_check,
     stability_checks,
 )
-from vetto.core.crashlog import HIDDEN_CRASH_FAILS
+from vetto.core.crashlog import HIDDEN_CRASH_FAILS, MISTAKES
 from vetto.core.evidence import case_level, level_of, stamp
 from vetto.core.frames import as_message
 from vetto.core.ledger import Ledger
@@ -644,7 +644,7 @@ class Runner:
                  and (t.risk == Risk.SAFE or not self._no_writes)}
         for tool, seen in [(t, s) for t, s in target.answers().items() if s.silent is not None]:
             proven: tuple[str, str] | None = None
-            for found, args in list(seen.crashes.items())[:3] if HIDDEN_CRASH_FAILS and tool in works else ():
+            for found, args in [(f, a) for f, a in seen.crashes.items() if f[0] in MISTAKES][:3] if HIDDEN_CRASH_FAILS and tool in works else ():
                 self.progress(f"{tool}: the same call in a new process", 0, 0)
                 with contextlib.suppress(Exception):  # no time left, or no new process: it stays a note
                     async with asyncio.timeout(self._left()):
@@ -657,7 +657,8 @@ class Runner:
                             proven = found if target.crashed and target.crashed[0] == found[0] else None
                 if proven:
                     break
-            run.results.append(silent_check(tool, seen.crashes[proven] if proven else seen.silent or {}, proven, self.cfg.target.mcp.cli() if self.cfg.target.mcp else ""))
+            shown = proven or next(iter(seen.crashes), None)
+            run.results.append(silent_check(tool, seen.crashes[shown] if shown else seen.silent or {}, proven, self.cfg.target.mcp.cli() if self.cfg.target.mcp else "", shown))
 
     async def _stability(self, target: Target, surface: Surface) -> list[CaseResult]:
         """List everything on the connection the scan used, then at once on a new one."""

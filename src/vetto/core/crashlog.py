@@ -11,6 +11,7 @@ import re
 
 HIDDEN_CRASH_FAILS = True  # False: such a crash is never more than a note
 MISTAKES = {"ZeroDivisionError", "TypeError", "AttributeError", "NameError", "UnboundLocalError"}
+LOOKUPS = {"IndexError", "KeyError"}  # many servers let these say "there is no such thing", so they are named and never a fail
 CAUSE = "The above exception was the direct cause of the following exception:"
 _BLOCK = r"Traceback \(most recent call last\):\n((?:  .*\n)+)"
 _FRAME = re.compile(r'^  File "(.*)", line (\d+), in .*\n((?:    .*\n)*)', re.M)
@@ -21,11 +22,11 @@ _OPENS = re.compile(r"(?:if|elif|else|for|while|with|try|except|finally|case|mat
 
 def crash(log: str, tool: str) -> tuple[str, str] | None:
     """(type of the exception, file:line in the server's code) when the log of one call ends in a crash of this tool that
-    nobody raised, else None."""
+    nobody raised, else None. Only one of MISTAKES can become a fail."""
     head, _, last = (_unboxed(log) if "╭" in log else log).rstrip().rpartition(CAUSE)
     end = re.fullmatch(rf"\s*{_BLOCK}(?:[\w.]+\.)?UnexpectedToolError: Error executing tool (.+)", last)
     root = next(re.finditer(rf"{_BLOCK}(\w+)(?::.*)?$", head[max(0, head.rfind("Traceback (most recent call last):")):], re.M), None)
-    frames = _FRAME.findall(root[1]) if end and root and "".join(end[2].split()) == tool and root[2] in MISTAKES else []
+    frames = _FRAME.findall(root[1]) if end and root and "".join(end[2].split()) == tool and root[2] in MISTAKES | LOOKUPS else []
     # the SDK's own call of the tool comes first. A traceback that somebody put into the text of an error starts elsewhere
     if not root or not frames or not re.search(r"[/\\]mcpserver[/\\]tools[/\\]base\.py$", frames[0][0]):
         return None

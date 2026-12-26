@@ -64,7 +64,7 @@ It is a **fail** only when all of this holds:
 - the line where it happened is no `raise`, except inside Python's own standard library (`json.dumps` of a date, for example), and it does not lie in a library the server uses;
 - in a new process the ordinary input works first, and then the same call crashes with the same type.
 
-Everything else stays a note: `ValueError`, `KeyError`, `IndexError`, errors of a library, and a log that is missing, cut or silenced. The finding names the type of the exception and the line of the server's code. It never shows the traceback or a value from it.
+Everything else stays a note: `ValueError`, `KeyError`, `IndexError`, errors of a library, and a log that is missing, cut or silenced. When the log shows where the exception came from, the finding names its type and the line of the server's code, a note too. It never shows the traceback or a value from it.
 
 ## Output that breaks only a format
 

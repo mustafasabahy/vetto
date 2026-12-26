@@ -275,7 +275,8 @@ def _install(mcp: MCPTargetConfig, image: str, project: Path | None) -> list[str
         if image == "node" and (project / "package.json").is_file():
             lines.append("npm ci --no-audit --no-fund --loglevel=error || npm install --no-audit --no-fund --loglevel=error")
         elif about.get("project") or about.get("build-system") or (project / "setup.py").is_file():
-            lines.append("{ [ -f pyproject.toml ] && uv sync -q --no-dev; } || { uv venv -q --allow-existing; uv pip install -q .; }")
+            sync = "uv sync -q --no-dev || " if about.get("project") else ""  # without that table (Poetry 1) it installs nothing, and says that all is well
+            lines.append(sync + "{ uv venv -q --allow-existing; uv pip install -q .; }")
         elif (project / "requirements.txt").is_file():
             lines += ["uv venv -q", "uv pip install -q -r requirements.txt"]
         elif _name(argv[0]) == "python" and (python := shutil.which(argv[0])):

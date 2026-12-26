@@ -197,7 +197,7 @@ Exit codes: `0` passed, `1` a fail at or above `fail-on` (default `low`), `2` in
 vetto is built to be pointed at real systems, so it is careful by default:
 
 - Tools that may write or delete are **never called** unless you allow it. Risk comes from MCP annotations first, then from the tool name.
-- With `--sandbox docker` vetto calls every tool, on a copy of your project in a throwaway container without a network and without your keys. This is for your own server: it protects your computer from your own write tools, and it does not contain malware.
+- With `--sandbox docker` vetto calls every tool, on a copy of your project in a throwaway container without a network. The variables of your shell and files that usually hold keys (`.env` and the like) stay out. This is for your own server: it protects your computer from your own write tools, and it does not contain malware.
 - With `--sandbox account` vetto updates and deletes **only items it made itself in the same run**. Tools whose name or description says that they act on many items, reach people or cost money stay out. At the end it deletes its items and names what is left. See [testing tools that write](https://github.com/mustafasabahy/vetto/blob/main/docs/safe-writes.md).
 - Security payloads are harmless proofs (`expr A \* B` with random numbers, reading `/etc/passwd`), never destructive commands, and only go to tools you allowed.
 - A package, or a command from a config file, is shown and confirmed before it runs. Without a terminal it needs `--yes`.

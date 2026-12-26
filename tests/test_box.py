@@ -312,7 +312,9 @@ def test_a_project_is_installed_the_way_it_says(tmp_path: Path) -> None:
     assert "requirements.txt" in lines("python s.py", "s.py|", "requirements.txt|mcp")
     assert "npm ci" in lines("node i.js", "i.js|", "package.json|{}")
     assert "uv sync -q --script s.py" in lines("uv run s.py", "s.py|# /// script\n# ///")
-    assert "uv" not in lines("python s.py", "s.py|import mcp", "pyproject.toml|this is [no toml").replace(str(tmp_path), "") or True
+    assert "mcp==" in lines("python s.py", "s.py|import mcp", "pyproject.toml|this is [no toml")
+    old = lines("python -m x", "x/__init__.py|", "pyproject.toml|[tool.poetry]\nname='x'\n[build-system]\nrequires=['poetry-core']")
+    assert "uv pip install -q ." in old and "uv sync" not in old, "uv sync installs nothing there, and ends well"
 
 
 # --------------------------------------------------------------------- the two locks
