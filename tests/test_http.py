@@ -186,6 +186,26 @@ def test_an_internal_error_of_the_server_is_still_found() -> None:
     assert any(f.verdict == Verdict.FAIL and "-32603" in f.actual for f in scanned(Broken).findings())
 
 
+class OddCode(Raw):
+    """Answers with the code that vetto uses inside for HTTP 429, and with data that is no time to wait."""
+
+    data: Any = None
+
+    def tool(self, ident: Any) -> None:
+        self.answer(ident, error={"code": -1_000_429, "message": "odd", "data": self.data})
+
+
+@pytest.mark.parametrize("data", [None, {"wait": 1}, 1e9])
+def test_only_vetto_itself_says_how_long_to_wait(data: Any) -> None:
+    async def called(cfg: Config) -> Any:
+        assert cfg.target.mcp
+        async with MCPServerTarget(cfg.target.mcp, timeout=3) as target:
+            return (await target.call("get_time", {}))[0]
+
+    with served(OddCode, data=data) as cfg:
+        assert asyncio.run(asyncio.wait_for(called(cfg), 20)).protocol_error == "MCPError: odd"
+
+
 class Limited(Raw):
     """Counts how often each call arrives, and never lets one through."""
 

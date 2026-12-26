@@ -42,7 +42,7 @@ from vetto.core.offered import params_of, text_of
 from vetto.core.surface import ListFailure, Page
 from vetto.rules import RULES, cite
 from vetto.safety import classify
-from vetto.targets.http import AT_ONCE, http_status, is_local, old_transport, tap
+from vetto.targets.http import AT_ONCE, PATIENCE, http_status, is_local, old_transport, tap
 from vetto.targets.startup import StartFailure, TargetUnreachable, describe, diagnose
 from vetto.targets.wire import kill
 
@@ -427,9 +427,10 @@ class MCPConnection:
                     await self._queue.put(req)
                     return await asyncio.wait_for(asyncio.shield(req.fut), timeout)
             except MCPError as e:
-                if http_status(e.error.code) != 429 or not tries_left or once:
+                wait = e.error.data  # vetto.targets.http wrote it, unless a server of its own accord uses this code
+                if http_status(e.error.code) != 429 or not tries_left or once or not (isinstance(wait, float) and wait <= PATIENCE):
                     raise
-                await asyncio.sleep(e.error.data)
+                await asyncio.sleep(wait)
 
     # ------------------------------------------------------------------ lifecycle
 
