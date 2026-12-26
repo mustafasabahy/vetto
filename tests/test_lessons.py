@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import random
+import re
 import shlex
 import shutil
 import subprocess
