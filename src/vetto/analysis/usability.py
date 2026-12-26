@@ -52,6 +52,10 @@ def tips(s: Surface) -> list[str]:
     for name in tools:
         alike.setdefault(tuple(sorted(w.removesuffix("s") for w in words(name))), []).append(name)
     out += [f"The tools {some(same)} have nearly the same name. A model mixes them up easily." for key, same in alike.items() if key and len(same) > 1]
+    said: dict[str, list[str]] = {}
+    for name, tool in tools.items():
+        said.setdefault(" ".join(str(tool.get("description") or "").split()), []).append(name)
+    out += [f"The tools {some(same)} have the same description. A model cannot tell them apart by it." for text, same in said.items() if text and len(same) > 1]
     if long := [f"{n} ({len(str(i['description'])):,} characters)" for items in listed.values() for n, i in items.items()
                 if len(str(i.get("description") or "")) > LONG]:
         out.append(f"Very long descriptions: {some(long)}. A model reads them before every answer.")
@@ -63,6 +67,7 @@ def size(s: Surface) -> str:
     items = s.raw.get("tools/list") or []
     if not items:
         return ""
-    chars = len(json.dumps({LISTS["tools/list"][0]: items}, ensure_ascii=False, separators=(",", ":")))
+    chars, *sizes = (len(json.dumps(x, ensure_ascii=False, separators=(",", ":"))) for x in ({LISTS["tools/list"][0]: items}, *items))
+    top = ", ".join(f"{items[i].get('name')} ({sizes[i]:,})" for i in sorted(range(len(items)), key=lambda i: -sizes[i])[:3])
     return f"The list of {len(items)} tool{'s' * (len(items) != 1)} is about {max(1, round(chars / CHARS_PER_TOKEN, -1 if chars > 400 else 0)):,.0f} tokens " \
-           f"long ({chars:,} characters divided by {CHARS_PER_TOKEN}). A model reads all of it before it starts."
+           f"long ({chars:,} characters divided by {CHARS_PER_TOKEN}). A model reads all of it before it starts.{f' The biggest tools: {top}.' if len(items) > 3 else ''}"

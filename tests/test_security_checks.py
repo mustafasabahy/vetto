@@ -501,8 +501,8 @@ def surface(*tools: dict[str, Any], **more: Any) -> Surface:
     return Surface(raw={"tools/list": list(tools), **more})
 
 
-def a_tool(name: str, description: str = "Does it.", **fields: str) -> dict[str, Any]:
-    return {"name": name, "description": description, "inputSchema": {"type": "object", "properties": {
+def a_tool(name: str, description: str | None = None, **fields: str) -> dict[str, Any]:
+    return {"name": name, "description": f"Does {name}." if description is None else description, "inputSchema": {"type": "object", "properties": {
         k: {"type": "string", **({"description": v} if v else {})} for k, v in fields.items()}}}
 
 
@@ -513,6 +513,9 @@ def a_tool(name: str, description: str = "Does it.", **fields: str) -> dict[str,
     (surface(a_tool("get_user"), a_tool("getUser"), a_tool("get_order")), ["The tools get_user, getUser have nearly the same name."]),
     (surface(a_tool("get_user"), a_tool("user-get"), a_tool("get_users")), ["The tools get_user, user-get, get_users"]),
     (surface(a_tool("get_user"), a_tool("set_user"), a_tool("get_user_name")), []),
+    (surface(a_tool("read_note", "Read it."), a_tool("get_page", " Read\n it. "), a_tool("ask", "Ask it.")),
+     ["The tools read_note, get_page have the same description. A model cannot tell them apart by it."]),
+    (surface(a_tool("read_note", ""), a_tool("get_page", "")), ["2 of 2 tools have no description"]),
     (surface(a_tool("a", "word " * 1000)), ["Very long descriptions: a (5,000 characters)."]),
     (Surface(raw={"prompts/list": [{"name": "p"}]}), ["1 of 1 prompt has no description: p. A model has only the name to go by."]),
     (Surface(), []),
@@ -527,6 +530,13 @@ def test_the_size_of_the_list_is_an_estimate_and_says_how() -> None:
     chars = int(re.search(r"\(([\d,]+) characters divided by 4\)", text)[1].replace(",", ""))  # type: ignore[index]
     tokens = int(re.search(r"is about ([\d,]+) tokens", text)[1].replace(",", ""))  # type: ignore[index]
     assert abs(tokens - chars / 4) <= 5 and usability.size(Surface()) == ""
+
+
+def test_the_three_biggest_tools_are_named() -> None:
+    tools = [a_tool(f"tool_{n}", "x" * n) for n in (10, 400, 30, 200, 300)]
+    sizes = [len(json.dumps(t, separators=(",", ":"))) for t in (tools[1], tools[4], tools[3])]
+    assert usability.size(surface(*tools)).endswith("The biggest tools: tool_400 ({}), tool_300 ({}), tool_200 ({}).".format(*sizes))
+    assert "biggest" not in usability.size(surface(*tools[:3])), "three tools are all of them"
 
 
 def test_tips_never_count() -> None:
