@@ -91,6 +91,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Invisible characters, terminal codes and GitHub workflow commands in a server's texts are shown as codes such as `\u202e` in
   the terminal, `summary.md`, the job summary, JUnit and SARIF.
 - Ending the server of the raw messages also ends a child process that the server was just starting.
+- A list gets at least 30 seconds, however short `--timeout` is: without it there is nothing to test.
 - A hang that does not happen again in a fresh server process is a note now, not a fail: a busy computer looks the same.
   A crash stays a fail.
 - A scan on your computer stops after three minutes. What it left out is SKIPPED with that reason. In CI, and with
