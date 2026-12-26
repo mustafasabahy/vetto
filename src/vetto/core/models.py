@@ -97,6 +97,8 @@ class Model(BaseModel):
 # --------------------------------------------------------------------------- tools
 
 TOOL_CALL = "tools/call"
+NO_TOOL = "vetto_nonexistent_tool"
+ABSOLUTE = "the same file by its absolute path"  # label of a call that shows whether a tool has a folder of its own
 
 
 class ToolSpec(Model):
@@ -254,7 +256,7 @@ class TestCase(Model):
             "title": self.title,
             # without the default method: older versions had no other, and their ids must stay valid
             "calls": [c.model_dump(mode="json", exclude={"method"} if c.method == TOOL_CALL else None)
-                      for c in self.calls or []],
+                      for c in self.calls or [] if c.label != ABSOLUTE],  # added later: the case is the same one
             "conversation": None,  # kept so case ids match those of older versions
             "faults": [],
         }

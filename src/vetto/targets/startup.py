@@ -35,13 +35,15 @@ _INSTALL = {**dict.fromkeys(("npx", "npm", "node"), "install Node.js: https://no
 _VARIABLE = r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+"
 _KEY_ERROR = re.compile(rf"KeyError: ['\"]({_VARIABLE})['\"]")
 _UNSET = re.compile(r"(?i)\b(not (been )?(set|found|provided|defined|configured|specified)|required|requires|missing|undefined|"
-                    r"must (be|set|provide)|please (set|provide|export|define)|unset|is empty)\b")
+                    r"must (be|set|provide)|please (set|provide|export|define|specify)|no [\w ]{1,40} (set|provided|given|specified|configured)|"
+                    r"unset|is empty)\b")
 _OPTIONAL = re.compile(r"(?i)\b(default|optional|falling back|using)\b")
 _KEY_WANTED = re.compile(r"(?i)\b(missing|no|requires?( an?)?|provide( an?)?|set( an?)?|need(s|ed)?( an?)?) (valid )?(api[ _-]?key|"
                          r"access token|api[ _-]?token|credentials)\b|\b(api[ _-]?key|access token|api[ _-]?token|credentials)\b"
                          r".{0,30}\b(required|missing|not (set|found|provided|configured))\b")
 _LOGIN = re.compile(r"(?i)\b(not (logged|signed) in|(please|must|need to) (log|sign) ?in|log ?in required|not authenticated|"
                     r"authentication required|unauthori[sz]ed)\b")
+_COLOR = re.compile(r"\x1b\[[\d;]*m")
 _MODULE = re.compile(r"(?m)(?:^|: )No module named '?([\w.]+)'?")
 _NODE_MODULE = re.compile(r"Cannot find (?:module|package) '([^'\n]+)'")
 _NO_FILE = re.compile(r"can't open file '([^'\n]+)'")
@@ -70,6 +72,16 @@ def last_error(stderr: str) -> str:
         if line and not below:
             break
     return "\n".join(reversed(block))
+
+
+def _named(stderr: str) -> str:
+    """For a server whose very last lines are advice or a farewell of its logger: the last line it logged as an error."""
+    for line in reversed(stderr.splitlines()[-6:]):
+        if re.search(r"\b(ERROR|FATAL|CRITICAL)\b", line):
+            return line if not _OPTIONAL.search(line) else ""
+        if not re.search(r"\bINFO\b", line):
+            return ""
+    return ""
 
 
 def missing_variables(text: str, given: dict[str, str] | None = None) -> list[str]:
@@ -110,7 +122,12 @@ def diagnose(e: BaseException, cfg: MCPTargetConfig, *, stderr: str = "", printe
     """refused: the error the server answered with. broke: what is wrong with its answer. waited: how long vetto waited, when it was vetto that gave up."""
     if cfg.transport == "http":
         return _http(e, cfg, status, web_page, waited)
+    stderr = _COLOR.sub("", stderr)
     argv, said = cfg.argv(), last_error(stderr)
+    if code and not said:
+        said = _named(stderr)
+    if len(said.splitlines()) > 15:  # an error with a long explanation below it: the start says what is wrong
+        stderr = "\n".join([*said.splitlines()[:14], "…"])
     program = Path(argv[0]).name.removesuffix(".exe").removesuffix(".cmd")
     if gone := _os_error(e):
         if cfg.cwd and not Path(cfg.cwd).is_dir():

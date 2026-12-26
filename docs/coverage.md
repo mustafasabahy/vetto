@@ -10,10 +10,12 @@ A report that only lists findings hides what was never tried. So every report en
 
 The first screen of a scan shows it in a few lines: how many of each kind were tested, and why the others were not. The full table is in the terminal with `--details` or `vetto show`, in `summary.md` (so also in the GitHub job summary) and in `run.json` under `coverage`, where each item has its own row. The terminal and `summary.md` put items with the same status and reason on one line. There is no percentage and no grade: "80% covered" would hide which 20% was not.
 
+When no tool, resource or prompt was seen at work, vetto does not call the server fine. The first screen says that it could not really test it, with the reason and the next step (a real value, or a key), and without a finding the verdict is NO DATA. The exit code stays 0, because nothing was found.
+
 ## What gets a row
 
 - **Lists**: `tools/list`, `resources/list`, `resources/templates/list` and `prompts/list`, when the server declares the capability. `tools/list` is always asked for. TESTED means that vetto followed the list to its last page, or reported why it could not.
-- **Tools**: one row each. A tool is TESTED only if a call to it was judged. If it refused every call, the row says so: only its error handling was tested, and real arguments under `examples:` change that.
+- **Tools**: one row each. A tool is TESTED only if a call to it was judged. If it refused every call, the row says so: only its error handling was tested, and a real value changes that: `--example path=/data/a.csv`, or `examples:` in `vetto.yaml`. An answer that only says that a key is missing counts as refused, even when the server does not mark it as an error.
 - **Resources, resource templates, prompts**: one row each, TESTED when at least one read or get of it was judged. As with tools, the row says so when the server refused every request. One scan tests at most 50 of each kind; the others are SKIPPED.
 - **Completion**: one row, `completion/complete`, only when the server declares the capability.
 - **Roots, elicitation, multi round-trip requests**: TESTED only when a tool really asked for a folder or for the user in this run. vetto then declines, so what the tool does with a real answer is not tested, and the row says so.

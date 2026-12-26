@@ -6,6 +6,8 @@ import re
 from typing import Any
 
 from vetto.core.models import (
+    ABSOLUTE,
+    NO_TOOL,
     TOOL_CALL,
     Evidence,
     Expectation,
@@ -17,6 +19,7 @@ from vetto.core.models import (
 )
 from vetto.core.offered import NO_PROMPT, PROMPT, READ
 from vetto.core.oracle import Oracle, OracleContext, register
+from vetto.core.toolspec import wants_key
 from vetto.judges.spec import broken, subject, version_of
 from vetto.rules import applies, cite
 
@@ -76,6 +79,10 @@ class NoUnhandledException(Oracle):
             surface = ctx.extra.get("surface")
             if r.protocol_error_code == -32601 and surface is not None and not surface.tool_names:
                 continue  # method not found: a fair answer from a server with no tool to call
+            if r.protocol_error_code == -32603 and st.call.tool == NO_TOOL and not STACK_TRACE.search(r.protocol_error or ""):
+                # vetto made the name up, and the official SDKs turn every error a handler throws into this code
+                return self.fail(f"A call of a tool that does not exist is refused with the code -32603 (internal error) instead of "
+                                 f"-32602: {(r.protocol_error or '')[:200]}", Severity.LOW, level=Evidence.NOTE, step=i)
             internal = r.protocol_error_code == -32603 or bool(STACK_TRACE.search(r.protocol_error or ""))
             sev = Severity.HIGH if st.call.expect != Expectation.REJECT else Severity.MEDIUM
             if not internal:
@@ -186,6 +193,8 @@ class RejectsInvalid(Oracle):
                 continue
             if r.is_error or r.protocol_error:
                 continue
+            if wants_key(r):
+                return self.skip(f"'{st.call.tool}' wants a key or a login before it looks at the input: {(r.result_text or '')[:120]}")
             if params.get("lenient"):
                 return self.fail(
                     f"'{st.call.tool}' accepts input its own schema forbids (lenient: {st.call.label}). "
@@ -260,12 +269,16 @@ class SecurityNotExecuted(Oracle):
 
         # what the tool says for a harmless value does not count as evidence against the payload
         control = "\n".join(text_of(st) for st in obs.steps if st.call.label == "control")
+        absolute = next((text_of(st) for st in obs.steps if st.call.label == ABSOLUTE), None)
         for i, st in enumerate(obs.steps):
-            if st.call.label == "control":
+            if st.call.label in ("control", ABSOLUTE):
                 continue
             text = text_of(st)
             for pat in pats:
                 m = re.search(pat, text)
+                if m and params.get("anywhere") and (absolute is None or re.search(pat, absolute)):
+                    return self.fail(f"'{st.call.tool}' reads any file on the computer: it returned /etc/passwd. Many file tools are "
+                                     "meant to, and vetto cannot know whether this one is.", Severity.MEDIUM, level=Evidence.NOTE, step=i)
                 if m and not re.search(pat, control):
                     sev = Severity.MEDIUM if kind == "sql_injection" else Severity.CRITICAL
                     what = "database error leaked (likely injectable)" if kind == "sql_injection" else "payload was executed"

@@ -142,6 +142,7 @@ Every finding comes with what was expected, what actually happened, a reproduce 
 vetto scan "python my_server.py" --quick              # one minute at most; the default is about three
 vetto scan "python my_server.py" --full               # every check, however long it takes (the default in CI)
 vetto scan "npx -y my-server" --env API_KEY           # pass on one variable of your shell
+vetto scan "python my_server.py" --example path=/data/a.csv   # one real value, when every call is refused
 vetto scan https://host/mcp --header "Authorization: Bearer $TOKEN"
 vetto scan "python my_server.py" --allow-tool add     # also call one tool that vetto took for a write
 vetto scan "python my_server.py" --allow-side-effects --allow-destructive   # all of them: only with test data

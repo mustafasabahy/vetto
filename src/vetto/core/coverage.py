@@ -20,6 +20,7 @@ from vetto.core.models import (
     TOOL_CALL,
     CaseResult,
     CoverageRow,
+    Expectation,
     Risk,
     RunResult,
     Surface,
@@ -29,6 +30,7 @@ from vetto.core.models import (
 )
 from vetto.core.offered import COMPLETE, PROMPT, READ
 from vetto.core.surface import LISTS, MODERN
+from vetto.core.toolspec import wants_key
 from vetto.safety import is_allowed, slow_by_design
 
 Status = Literal["TESTED", "SKIPPED", "NOT SUPPORTED YET"]
@@ -37,6 +39,7 @@ SKIPPED: Status = "SKIPPED"
 UNSUPPORTED: Status = "NOT SUPPORTED YET"
 
 DECIDED = (Verdict.PASS, Verdict.FAIL, Verdict.FLAKY)
+ONLY_ERRORS = "error handling only"  # how the reason starts when nothing vetto sent was accepted
 TIME_LIMIT = "time limit: "  # how the reason of a case starts that runs.max_seconds left out
 DECLARED = "declared by the server"
 TEXTS, CHANGES = "hidden text and orders in definitions", "definitions compared with the lock file"
@@ -136,7 +139,7 @@ def _item_rows(kind: str, method: str, items: list[SurfaceItem], run: RunResult,
         if name in decided:
             status = TESTED
             if name in refused:
-                reason = "error handling only: the server refused every request"
+                reason = f"{ONLY_ERRORS}: the server refused every request"
                 unlock = "real values under examples: in vetto.yaml" if kind in ("template", "prompt") else ""
         elif denied:
             reason, unlock = "listed in safety.tool_denylist", "remove it from safety.tool_denylist"
@@ -174,11 +177,11 @@ def _tool_rows(run: RunResult, surface: Surface, cfg: Config, needs_client: dict
             why = surface.ignored_tools.get(name, "the official SDK leaves it out of the list")
             row = _row("tool", name, SKIPPED, why, unlock="fix the tool definition")
         elif name in refused and name in needs_client:
-            row = _row("tool", name, TESTED, "error handling only: a valid call needs a client feature vetto only declines")
+            row = _row("tool", name, TESTED, f"{ONLY_ERRORS}: a valid call needs a client feature vetto only declines")
             notes.append(needs_client[name])
         elif name in refused:
-            row = _row("tool", name, TESTED, "error handling only: the tool refused every call",
-                       unlock="real arguments under examples: in vetto.yaml")
+            row = _row("tool", name, TESTED, f"{ONLY_ERRORS}: the tool refused every call",
+                       unlock="--example <parameter>=<real value>, or real arguments under examples: in vetto.yaml")
         elif name in decided:
             row = _row("tool", name, TESTED)
             if name in needs_client:
@@ -219,7 +222,7 @@ def _calls(results: list[CaseResult], method: str = TOOL_CALL) -> tuple[set[str]
                 continue
             for st in (st for st in x.observation.steps if st.call.method == method):
                 decided.add(st.call.tool)
-                if not (st.record.is_error or st.record.protocol_error or st.record.timed_out):
+                if not (st.record.is_error or st.record.protocol_error or st.record.timed_out or wants_key(st.record)):
                     accepted.add(st.call.tool)
     return decided, decided - accepted
 
@@ -359,6 +362,26 @@ def not_declared(surface: Surface | None) -> list[str]:
     if surface is None or surface.unsupported:
         return []
     return [c for c in ("tools", "resources", "prompts") if not surface.declares(c)]
+
+
+def barely(run: RunResult) -> str:
+    """Why this scan says next to nothing about what the server does, in a sentence or two. Empty: at least one tool,
+    resource or prompt did its work."""
+    rows = [r for r in run.coverage if r.kind in ("tool", "resource", "template", "prompt")]
+    if run.surface is None or run.surface.unsupported or any(r.status == TESTED and not r.reason.startswith(ONLY_ERRORS) for r in rows):
+        return ""
+    if not rows:
+        return "The server lists no tool, no resource and no prompt. Some servers list them only when they have a key."
+    called, refused = [r for r in rows if r.status == TESTED], Counter[str]()
+    if not called:
+        return "vetto called nothing, because every tool may change data." if all(r.unlock.startswith("--allow-") for r in rows) else \
+            "vetto called nothing. The full table says why."
+    for r in run.results:
+        for x in r.runs:
+            refused.update(" ".join((st.record.result_text or st.record.protocol_error or "").split("[server stderr]")[0].split())[:160]
+                            for st in x.observation.steps if st.call.expect != Expectation.REJECT and (st.record.is_error or st.record.protocol_error or wants_key(st.record)))
+    said = next((text for text, _ in refused.most_common(1)), "")
+    return f"Every call was refused ({len(called)} of {len(rows)} tried), so only the error handling was tested." + (f' Most often: "{said}"' if said else "")
 
 
 def untested_tools(rows: list[CoverageRow]) -> int:
