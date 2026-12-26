@@ -666,6 +666,8 @@ def replay(
         t.offer_client(offer_client_features)
         await t.start()
         try:
+            if any(c.use_captures for c in calls):
+                await t.tools()  # an id goes out in the type that the tool asks for
             obs = await t.execute(case)
         finally:
             await t.stop()

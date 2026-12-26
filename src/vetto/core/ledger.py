@@ -1,9 +1,10 @@
 """What vetto may write: on a test account, only what it made itself in this run.
 
 Every text it writes starts with ``vetto-test-<run>``. An item belongs to vetto when the answer of a create call names it by
-an id in structured content or JSON, never by a guess. ``refuse`` stands in front of every tool call of a scan. Without a
-sandbox it lets through what the safety settings allow, and nothing else. On a test account a tool that writes gets through
-only when every argument that points at something points at an item of vetto's own.
+an id, never by a guess: ``note_id``, an id inside ``note``, or an id that vetto saw next to its own text. ``refuse`` stands
+in front of every tool call of a scan. Without a sandbox it lets through what the safety settings allow, and nothing else. On
+a test account a tool that writes gets through only when every argument that points at something points at an item of vetto's
+own.
 """
 
 from __future__ import annotations
@@ -191,6 +192,20 @@ def ids_in(answer: Any) -> set[str]:
     return {str(v) for d in dicts(answer) for k, v in d.items() if isinstance(v, (str, int)) and words(k)[-1:] and words(k)[-1] in _IDS}
 
 
+def _texts_of(part: dict[str, Any], deep: bool) -> str:
+    """The texts of this very object. ``deep``: also of the parts of it that have no id of their own, such as "attributes"."""
+    inner = [_texts_of(v, deep) for v in part.values() if deep and isinstance(v, dict) and not ids_in(v)]
+    return "\n".join([*(x for v in part.values() for x in (v if isinstance(v, list) else [v]) if isinstance(x, str)), *inner])
+
+
+def as_asked(value: Any, schema: dict[str, Any], root: dict[str, Any]) -> Any:
+    """An id in the type that the argument asks for: 7 or "7". None: it asks for something else."""
+    kinds = set(types_of(resolve(schema["items"], root) if "array" in types_of(schema) and isinstance(schema.get("items"), dict) else schema))
+    if isinstance(value, str) and kinds & {"integer", "number"} and "string" not in kinds:
+        return int(value) if re.fullmatch("0|[1-9][0-9]*", value) else None
+    return str(value) if type(value) is int and "string" in kinds and not kinds & {"integer", "number"} else value
+
+
 @dataclass
 class Item:
     scenario: Scenario
@@ -204,10 +219,13 @@ class Item:
     data: dict[str, Any] = field(default_factory=dict)  # what answers showed of it last, by plain field name
     sure: bool = False  # it is vetto's beyond doubt: it may be updated and deleted
     readable: bool = False  # a get showed it, so a refusal afterwards means that it is gone
+    visible: bool = False  # a list showed it, so after a delete that went well a missing entry means that it is gone
+    looked: bool = False  # vetto gave it the time to show up before the delete
     deleted: bool = False  # a delete answered without an error. Never a second one: the id may name something new by then
 
     def __post_init__(self) -> None:
         self.thing = thing_of(self.scenario.item)
+        self.called = list(dict.fromkeys((self.thing, self.thing.rsplit("_", 1)[-1])))
 
     def shows(self, answer: Any) -> bool:
         """One of vetto's own texts is in it."""
@@ -215,7 +233,35 @@ class Item:
         return any(plain(m) in said for m in self.marks)
 
     def named_in(self, answer: Any) -> bool:
-        return self.shows(answer) or bool(ids_in(answer) & set(map(str, self.ids.values())))
+        return self.shows(answer) or (self.sure and bool(ids_in(answer) & set(map(str, self.ids.values()))))
+
+    def is_another(self, answer: Any) -> bool:
+        """A field that vetto filled shows a text that is not vetto's."""
+        have = body(self.sent, answer)
+        return any(isinstance(v := have.get(plain(k)), str) and v.strip() and plain(v) not in plain(sent) and not self.shows(v)
+                   for k, sent in self.sent.items() if sent in self.marks)
+
+    def next_to_it(self, answer: Any, asked: set[str] | None = None) -> dict[str, Any]:
+        """The ids of the item that stand in one object with a text of vetto's own. ``asked``: the ids that a get was called with.
+        Its answer may leave the id out, but not show another one."""
+        if asked is not None and not isinstance(answer, (dict, list)):
+            return {k: v for k, v in self.ids.items() if str(v) in asked} if self.shows(answer) else {}
+        for part in dicts(answer):
+            if self.shows(_texts_of(part, deep=True)) and not self.is_another(part):
+                flat, same = {plain(k): v for k, v in part.items()}, {"id": "uuid", "uuid": "id"}
+                there = {kind: str(flat[c + w]) for c in ("", *map(plain, self.called)) for w, kind in _IDS.items() if c + w in flat}
+                if found := {k: v for k, v in self.ids.items() if str(v) in (there.get(k), there.get(same.get(k, "")))}:
+                    return found
+                if asked is not None and not there:
+                    return {k: v for k, v in self.ids.items() if str(v) in asked}
+        return {}
+
+    def confirm(self, answer: Any, asked: set[str] | None = None) -> None:
+        """An id that vetto saw next to its own text is the item's. What nothing showed is forgotten."""
+        said = plain(json.dumps(answer, ensure_ascii=False, default=str))
+        self.marks.sort(key=lambda m: plain(m) not in said)  # the name it has now comes first
+        if not self.sure and (ids := self.next_to_it(answer, asked)):
+            self.ids, self.sure, self.why = ids, True, ""
 
     def id(self, kind: str) -> Any:
         return self.ids.get(kind, self.ids.get("uuid") if kind == "id" else None)
@@ -227,22 +273,26 @@ class Item:
             top, things = {plain(k): v for k, v in data.items()}, [plain(c) for c in called]
             if top.get("error") or top.get("errors") or any(top.get(k) is False for k in ("ok", "success", "created")):
                 return "its answer says that something went wrong"
-            inner = [{plain(k): v for k, v in d.items()} for k in (*things, "result", "data", "item", "created", "record") if isinstance(d := top.get(k), dict)]
-            for place, before in ((top, things), *((x, [*things, ""]) for x in inner), (top, [""])):
-                for word, kind in _IDS.items():
-                    value = next((place[k + word] for k in before if k + word in place), None)
-                    # a key such as PROJ-7 next to vetto's own text is one; a path has to hold that text itself
-                    if one_item(value) and (kind in ("id", "uuid", "number") or self.shows(str(value)) or (
-                            kind == "key" and self.shows(place) and re.search(r"\d", str(value)))):
-                        self.ids.setdefault(kind, value)
-                if self.ids:
-                    self.data, self.sure = {**top, **place}, True
-                    return ""
+            inner = [({plain(k): v for k, v in d.items()}, k in things) for k in (*things, "result", "data", "item", "created", "record")
+                     if isinstance(d := top.get(k), dict)]
+            for proven in (True, False):  # an id that is surely the item's, else one that a get or a list has to confirm
+                for place, own in ((top, False), *inner):
+                    ours = self.shows(_texts_of(place, deep=False))
+                    for word, kind in _IDS.items():
+                        name = next((k for k in (*things, "") if k + word in place), None)
+                        value = None if name is None else place[name + word]
+                        # a key such as PROJ-7 next to vetto's own text is one; a path has to hold that text itself
+                        if one_item(value) and (kind in ("id", "uuid", "number") or self.shows(str(value)) or (
+                                kind == "key" and ours and re.search(r"\d", str(value)))) and (not proven or name or own or ours or self.shows(str(value))):
+                            self.ids.setdefault(kind, value)
+                    if self.ids:
+                        self.data, self.sure = {**top, **place}, proven
+                        return "" if proven else f"it answered with the id {next(iter(self.ids.values()))}, and nothing showed that this is the new item"
         # "Created note 3f2a...": only one candidate, and only until a get shows vetto's own text under it
         found = set(re.findall(r"(?i)\b(?:id|uuid)\b\W{0,3}(?:is )?([\w-]*\d[\w-]*)|\b([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b", data)) if isinstance(data, str) else ()
         if len({a or b for a, b in found}) == 1 and one_item(number := "".join(next(iter(found)))):
-            self.ids["id"] = int(number) if number.isdecimal() else number
-            return "its answer is a sentence, and no tool showed that the id in it is the new item"
+            self.ids["id"] = number
+            return f"its answer is a sentence with the id {number}, and nothing showed that this is the new item"
         return "its answer names no id"
 
 
@@ -349,7 +399,7 @@ class Ledger:
         for name, schema in fields.items():
             must, kinds, value, use = name in needed, types_of(schema), None, ""
             if name in own and what != CREATE:
-                value = item.id(own[name]) if item else None
+                value = as_asked(item.id(own[name]), schema, root) if item else None
                 use = item.ref if item else ""
             elif item and _VERSION & set(words(name)):
                 key = next((k for k in (plain(name), *(_VERSION & set(words(name)))) if item.data.get(k) is not None), "")
@@ -412,10 +462,11 @@ class Ledger:
     def learn(self, item: Item, rec: ToolCallRecord) -> None:
         """What the answer of a create call says."""
         item.asked, tool = None, self.tools[item.scenario.create]
+        item.called = _called(tool, item.thing)
         if failed(rec):
             item.state, item.why = "not made" if refused(rec) else "unknown", outcome(rec)
             return
-        why = item.read_ids(answer_of(rec), _called(tool, item.thing))
+        why = item.read_ids(answer_of(rec), item.called)
         if any((item.thing, str(v)) in self.foreign for v in item.ids.values()):
             item.ids, item.sure, why = {}, False, "its answer names an item that was there before"
         item.state, item.why = "there", why and f"{tool.name}: {why}"
@@ -427,13 +478,16 @@ class Ledger:
         if tool is None or why:
             return None
         rec = await self.send(tool.name, args, uses, steps)
-        have = body(item.sent, answer_of(rec))
-        if not failed(rec) and item.shows(answer_of(rec)):
-            item.sure = item.readable = True
-            item.data |= have
-        elif not failed(rec) and any(isinstance(v := have.get(plain(k)), str) and v.strip() and plain(v) not in plain(sent)
-                                     for k, sent in item.sent.items() if sent in item.marks):
-            item.sure, item.why = False, f"{tool.name} shows another item under that id"
+        answer, have = answer_of(rec), body(item.sent, answer_of(rec))
+        if failed(rec):
+            return rec
+        if item.is_another(answer):
+            item.sure, item.why = False, f"{tool.name} shows another item under the id {next(iter(item.ids.values()), '')}"
+        elif item.shows(answer):
+            item.confirm(answer, {str(v) for v in args.values()})
+            if item.sure:
+                item.readable = True
+                item.data |= have
         return rec
 
     async def pages(self, sc: Scenario, steps: list[StepOutcome], until: Callable[[Any], bool] = lambda answer: False, small: bool = False) -> tuple[list[Any], str]:
@@ -471,19 +525,34 @@ class Ledger:
     async def listed(self, item: Item, steps: list[StepOutcome]) -> tuple[bool, str]:
         """(whether the list shows it, why a missing one proves nothing)"""
         out, why = await self.pages(item.scenario, steps, item.named_in)
-        return any(map(item.named_in, out)), why
+        for answer in out:
+            if item.shows(answer):
+                item.confirm(answer)
+        item.visible = item.visible or any(map(item.named_in, out))
+        return any(map(item.named_in, out)), why or self.blind(item, out)
 
-    async def gone(self, item: Item, steps: list[StepOutcome]) -> str:
-        """The state of an item: what the get tool says now, or else the list."""
-        if item.readable and (rec := await self.look(item, steps)) is not None:
-            if failed(rec):
-                return "gone" if refused(rec) and not _NOT_GONE.search(outcome(rec)) else "unknown"
+    def blind(self, item: Item, out: list[Any]) -> str:
+        """Why this list proves nothing when it does not name the item: it shows neither what vetto wrote nor an id that is surely
+        vetto's, or it shows the id without vetto's text."""
+        keys = {plain(k) for answer in out for part in dicts(entries(answer)) for k in part}
+        known = {plain(k) for k, v in item.sent.items() if v in item.marks} | ({c + w for c in ("", *map(plain, item.called)) for w in _IDS} if item.sure else set())
+        ids = {str(v) for v in item.ids.values()}
+        only_id = any(ids & (set(re.findall(r"[\w-]+", a)) if isinstance(a, str) else ids_in(a)) for a in out)
+        return f"{item.scenario.list} does not tell whether the new item is there" if (keys and not keys & known) or only_id else ""
+
+    async def now(self, item: Item, steps: list[StepOutcome]) -> tuple[str, str]:
+        """(the state of an item, for "unknown" why it is no use to ask again). It is gone when a get that showed it before does not
+        show it any more. A list proves that only after a delete that went well, and only when it showed the item before."""
+        rec = await self.look(item, steps)
+        if rec is not None and not failed(rec) and item.shows(answer_of(rec)):
             have = body(item.sent, answer_of(rec))
-            if any(v for k, v in have.items() if k in _DELETED) or any(plain(have.get(k)) in _DELETED for k in ("status", "state")):
-                return "marked as deleted"
-            return "there" if item.shows(answer_of(rec)) else "gone"
-        shown, why = await self.listed(item, steps) if item.scenario.list else (False, "no tool shows it")
-        return "there" if shown else "unknown" if why else "gone"
+            marked = any(v for k, v in have.items() if k in _DELETED) or any(plain(have.get(k)) in _DELETED for k in ("status", "state"))
+            return "marked as deleted" if marked else "there", ""
+        if rec is not None and item.readable:
+            said = outcome(rec) if failed(rec) else str(answer_of(rec))
+            return "unknown" if _NOT_GONE.search(said) or (failed(rec) and not refused(rec)) else "gone", said
+        shown, why = await self.listed(item, steps) if item.scenario.list else (False, "" if rec else "no tool shows it")
+        return "there" if shown else "gone" if item.deleted and item.visible and not why else "unknown", why
 
     async def clean(self) -> None:
         """Delete what vetto made, the newest first, and look whether it is gone. Nothing that goes wrong here ends the scan."""
@@ -498,18 +567,19 @@ class Ledger:
 
     async def remove(self, item: Item, steps: list[StepOutcome]) -> float:
         """Delete one item, unless that is done, and look. Returns the seconds until it was gone."""
-        tool, made = self.tools.get(item.scenario.delete or ""), item.state == "there"
-        now = await self.gone(item, steps)  # is it still there, and still the same one?
-        if now in GONE or item.deleted:
-            item.state = now if made or now not in GONE else "not made"
+        tool = self.tools.get(item.scenario.delete or "")
+        (state, _), _ = await self.settle(steps, lambda: self.now(item, steps), lambda x: x[0] != "unknown" or bool(x[1]) or item.looked)
+        item.looked = True
+        if state == "gone" or item.deleted:
+            item.state = state
             return 0
         args, uses, why = self.fill(tool, DELETE, item.thing, item) if tool else ({}, {}, "the server has no tool that vetto could delete it with")
         if why or not tool:
-            item.state, item.why = now, item.why or why
+            item.state, item.why = state, item.why or why
             return 0
         rec = await self.send(tool.name, args, uses, steps)
         item.deleted, item.why = not failed(rec), outcome(rec)
-        item.state, took = await self.settle(steps, lambda: self.gone(item, steps), lambda state: state != "there" or not item.deleted)
+        (item.state, _), took = await self.settle(steps, lambda: self.now(item, steps), lambda x: x[0] != "there" or not item.deleted)
         item.why += ", and no tool shows whether it is gone" if item.state == "unknown" else ""
         return took
 
@@ -517,7 +587,7 @@ class Ledger:
         """What became of vetto's items, in words. It claims only what vetto has seen."""
         items = [i for i in self.items if i.state != "not made" and not self.dry]
         counts = ", ".join(f"{n} {said}" for state, said in STATES.items() if (n := sum(i.state == state for i in items)))
-        left = [f"  {i.thing.replace('_', ' ')}{next((f' {v}' for v in i.ids.values()), '')}, named {i.marks[0]}: {STATES[i.state]}"
+        left = [f"  {i.thing.replace('_', ' ')}{next((f' {v}' for v in i.ids.values() if i.sure), '')}, named {i.marks[0]}: {STATES[i.state]}"
                 + (f". {i.why}" if i.why else "") for i in items if i.state not in GONE]
         return [*([f"vetto made {len(items)} test item{'s' * (len(items) != 1)}: {counts}."] if items else []),
                 *(["Please look for these, and delete what is still there:", *left] if left else [])]

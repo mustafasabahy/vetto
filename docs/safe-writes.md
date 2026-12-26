@@ -50,7 +50,14 @@ Use an account made for testing. vetto takes care, but it cannot know what a ser
 
 **What vetto writes** starts with `vetto-test-` and a number for this run, so you can recognise it. Every value is valid and ordinary: no attacks, no huge texts and no wrong types go to a tool that writes.
 
-**What vetto may touch.** It updates or deletes an item only when a create call of the same run returned its id, in structured content, in JSON, or as the one id in a sentence that a get tool then confirms. Every argument that points at something has to point at such an item. If one does not, the call is not made. So these never go out:
+**What vetto may touch.** It updates or deletes an item only when a create call of the same run returned its id, and when it is clear that the id belongs to the new item:
+
+- The id has the name of the thing: `note_id`, or an `id` inside `"note": {...}`.
+- Or the id stands next to the text that vetto wrote: `{"id": 7, "title": "vetto-test-..."}`, in the answer of the create call, of the get tool, or in an entry of the list.
+
+A bare `{"id": 7}` is not enough. It may be the number of an event or a job, and a note of yours may have the same number. So vetto looks with the get tool or in the list first, before an update too.
+
+Every argument that points at something has to point at such an item. If one does not, the call is not made. So these never go out:
 
 - an id that vetto did not get from its own create call, or an empty one, or `*`, `all`, `0` and `/`;
 - `delete_note(id, folder_id)` or `move_note(id, to)`, because the folder is not vetto's;
@@ -65,12 +72,21 @@ Use an account made for testing. vetto takes care, but it cannot know what a ser
 **At the end** vetto deletes its items with the server's own delete tool and looks whether they are gone. It does this also after Ctrl+C, after a time limit and after a crash of the server. Then it says what it saw:
 
 ```
-vetto made 2 test items: 1 deleted and gone, 1 still there.
+vetto made 3 test items: 1 deleted and gone, 1 still there, 1 not checked.
 Please look for these, and delete what is still there:
   task 7, named vetto-test-5ac6c1-02: still there. delete_task refused: not allowed
+  task, named vetto-test-5ac6c1-04: not checked. create_task: it answered with the id 37, and nothing showed that this is the new item
 ```
 
-If the server returns no id, vetto does not guess one. The item stays, and vetto names it. If vetto itself is killed (`kill`, a closed terminal, a power cut), nothing is cleaned: search for `vetto-test` in the account.
+"Gone" means that the get tool showed the item before and does not show it any more, or that the list showed it and leaves it out after the delete. An item that was never in the list is not called gone because it is missing there.
+
+**These servers keep a test item**, and vetto names it. Look for the name, not for the number:
+
+- Create returns no id at all.
+- Create returns only a bare id, or a sentence with an id, and nothing can confirm it: there is no get tool, and the list is missing, shows only a part, is plain text, or does not show both the id and the name.
+- There is no delete tool, or it refused.
+
+If vetto itself is killed (`kill`, a closed terminal, a power cut), nothing is cleaned: search for `vetto-test` in the account.
 
 If a create tool needs something that must exist, such as a folder, give it under `examples:`. vetto uses it only for creating:
 

@@ -51,8 +51,9 @@ def notes(tmp: Path, kinds: str = "plain", holds: tuple[str, ...] | None = HOLDS
     cfg = config_for_command(server_cmd(f"notes {kinds} log={folder}/log store={folder}/store"))
     cfg.safety = SafetyConfig(**{"sandbox": "account", **safety})
     cfg.runs.timeout_seconds, cfg.techniques, cfg.report.output_dir = 5, ["boundary"], str(OUT)
-    cfg.scenarios = [] if holds is None else [Scenario(item="note", create="create_note", get="get_note", update="update_note",
-                                                       delete="delete_note", list="list_notes", holds=holds)]
+    get, listing = None if {"bare", "no_get"} & set(kinds.split()) else "get_note", None if "bare" in kinds.split() else "list_notes"
+    can = [h for h in holds or () if (get or h in ("is listed", "is gone", "every page once")) and (listing or h not in ("is listed", "is gone", "every page once"))]
+    cfg.scenarios = [] if holds is None else [Scenario(item="note", create="create_note", get=get, update="update_note", delete="delete_note", list=listing, holds=can)]
     return cfg
 
 
@@ -83,6 +84,14 @@ def stored(cfg: Config) -> dict[str, dict[str, Any]]:
 
 def users_are_safe(cfg: Config) -> bool:
     return {k: v["title"] for k, v in stored(cfg).items() if k in USERS and not v.get("deleted")} == USERS
+
+
+def summary_is_true(cfg: Config, result: RunResult) -> bool:
+    """What vetto says about its items, compared with what the server really has."""
+    said = "\n".join(result.notes)
+    made, gone = (int(m[1]) if (m := re.search(p, said)) else 0 for p in (r"vetto made (\d+) test item", r"(\d+) deleted"))
+    left = [v["title"] for k, v in stored(cfg).items() if v.get("made") and not v.get("deleted")]
+    return gone <= made - len(left) and all(title in said for title in left)
 
 
 def about(result: RunResult, title: str) -> CaseResult:
@@ -287,22 +296,31 @@ def test_an_item_that_is_gone_or_not_sure_is_nobodys() -> None:
     assert book.refuse("not_listed", {}) and not book.refuse("vetto_nonexistent_tool", {})
 
 
-ANSWERS = [('{"id": 7}', 7), ('{"note": {"id": 7, "folder_id": 2}}', 7), ('{"noteId": "ab-1"}', "ab-1"), ('{"folder_id": 2, "ok": true}', None),
-           ('{"id": 0}', None), ('{"id": "*"}', None), ('{"id": 7, "error": "no"}', None), ('{"success": false, "id": 7}', None), ("OK", None),
-           ('[{"id": 7}]', 7), ('[{"id": 7}, {"id": 8}]', None), ('{"request_id": 5}', None), ('{"user": {"id": 5}}', None), ('{"count": 3}', None)]
+ANSWERS: list[tuple[str, Any, bool]] = [  # the answer, the id in it, whether that alone makes the item vetto's
+    ('{"note": {"id": 7, "folder_id": 2}}', 7, True), ('{"noteId": "ab-1"}', "ab-1", True), ('{"id": 7, "title": "MARK"}', 7, True),
+    ('{"id": 37, "note_id": 7}', 7, True), ('{"id": 37, "data": {"id": 7, "title": "MARK"}}', 7, True), ('{"data": {"note_id": 7, "number": 12}}', 7, True),
+    ('{"id": 7}', 7, False), ('[{"id": 7}]', 7, False), ('{"data": {"id": 7}}', 7, False), ('{"uuid": "ab-7"}', "ab-7", False), ('{"number": 7}', None, False),
+    ('{"id": 37, "event": "note.created", "data": {"title": "MARK"}}', 37, False), ('{"id": 37, "notes": [{"title": "MARK"}]}', 37, False),
+    ('{"folder_id": 2, "ok": true}', None, False), ('{"id": 0}', None, False), ('{"id": "*"}', None, False), ('{"id": 7, "error": "no"}', None, False),
+    ('{"success": false, "id": 7}', None, False), ("OK", None, False), ('[{"id": 7}, {"id": 8}]', None, False), ('{"request_id": 5}', None, False),
+    ('{"user": {"id": 5}}', None, False), ('{"count": 3}', None, False)]
 
 
-@pytest.mark.parametrize(("answer", "expected"), ANSWERS)
-def test_an_id_comes_from_the_answer_or_there_is_none(answer: str, expected: Any) -> None:
+@pytest.mark.parametrize(("answer", "expected", "sure"), ANSWERS)
+def test_an_id_comes_from_the_answer_or_there_is_none(answer: str, expected: Any, sure: bool) -> None:
     from vetto.core.models import ToolCallRecord
 
-    book = _book(_tool("create_note", "title"))
-    item = ledger.Item(sc := Scenario(item="note", create="create_note"), {}, marks := [f"{book.mark}-01"])
-    book.learn(item, ToolCallRecord(tool="create_note", result_text=answer))
-    assert (item.sure, item.ids.get("id")) == (expected is not None, expected) and bool(item.why) == (expected is None)
+    book = _book(_tool("create_note", "title"), _tool("delete_note", "note_id:integer"))
+    book.items = [item := ledger.Item(Scenario(item="note", create="create_note"), {}, marks := [f"{book.mark}-01"])]
+    rec = ToolCallRecord(tool="create_note", result_text=answer.replace("MARK", marks[0]))
+    book.learn(item, rec)
+    assert (item.sure, item.id("id")) == (sure, expected) and bool(item.why) is not sure
+    assert (book.refuse("delete_note", {"note_id": expected or 7}) == "") is sure
+    assert sure or expected is None or str(expected) in item.why, "a person is told which id it is about"
+    assert set(item.ids) <= {"id", "uuid", "number"} and not (sure and "number" in item.ids), "what stands next to it proves nothing"
     book.foreign = {("note", "7")}
     if expected == 7:
-        book.learn(item := ledger.Item(sc, {}, marks), ToolCallRecord(tool="create_note", result_text=answer))
+        book.learn(item := ledger.Item(item.scenario, {}, marks), rec)
         assert not item.sure and "was there before" in item.why
 
 
@@ -313,27 +331,85 @@ def test_an_id_in_a_sentence_counts_only_when_a_get_shows_the_item() -> None:
     book.items = [item := ledger.Item(Scenario(item="note", create="create_note"), {}, [f"{book.mark}-01"])]
     assert "without an id" in book.fill(get, ledger.READ, "note", item)[2], "a get without an id may show every note, vetto's among them"
     book.learn(item, ToolCallRecord(tool="create_note", result_text="Created. The newest note before it has the id 8."))
-    assert item.ids == {"id": 8} and not item.sure and book.refuse("delete_note", {"note_id": 8})
+    assert item.ids == {"id": "8"} and not item.sure and book.refuse("delete_note", {"note_id": 8})
 
 
-@pytest.mark.parametrize(("get", "listed", "state"), [
-    ({"is_error": True, "result_text": "Note 7 not found"}, "[]", "gone"), ({"is_error": True, "result_text": "Rate limit, try again later"}, "[]", "unknown"),
-    ({"protocol_error": "no answer", "timed_out": True}, "[]", "unknown"), ({"protocol_error": "Connection closed", "protocol_error_code": -32000}, "[]", "unknown"),
-    ({"result_text": '{"id": 7, "title": "MARK", "deleted": true}'}, "", "marked as deleted"), ({"result_text": '{"id": 7, "title": "MARK"}'}, "", "there"),
-    (None, "[]", "gone"), (None, '[{"id": 7}]', "there"), (None, json.dumps([{"id": 100 + n} for n in range(10)]), "unknown")])  # ten: there may be more
-def test_vetto_says_gone_only_when_it_saw_that(get: dict[str, Any] | None, listed: str, state: str) -> None:
+@pytest.mark.parametrize(("answer", "sure"), [
+    ('{"notes": [{"id": 7, "title": "MARK"}]}', True), ('[{"id": "7", "attributes": {"title": "MARK"}}]', True), ('[{"note_id": 7, "title": "MARK"}]', True),
+    ('[{"id": 7, "title": "Groceries"}, {"id": 61, "title": "MARK"}]', False), ('[{"id": 61, "views": 7, "title": "MARK"}]', False),
+    ('[{"id": 7, "latest": {"id": 61, "title": "MARK"}}]', False), ('[{"id": 7, "title": "Groceries", "comment": {"text": "MARK"}}]', False), ('[{"id": 7, "notes": [{"title": "MARK"}]}]', False), ('[{"id": 7}]', False),
+    ("7 MARK", False), ("[]", False)])
+def test_a_list_confirms_an_id_only_next_to_vettos_text(answer: str, sure: bool) -> None:
+    """In the text of a list nobody can tell an id from another number, so it confirms nothing."""
+    from vetto.core.models import ToolCallRecord
+
+    book = _book(_tool("list_notes"))
+    mark = f"{book.mark}-01"
+    item = ledger.Item(Scenario(item="note", create="create_note", list="list_notes"), {"title": mark}, [mark], ids={"id": 7}, state="there")
+
+    async def call(tool: str, args: dict[str, Any]) -> tuple[ToolCallRecord, bool]:
+        return ToolCallRecord(tool=tool, result_text=answer.replace("MARK", mark)), True
+
+    book.call = call
+    shown, why = asyncio.run(book.listed(item, []))
+    assert item.sure is sure and shown is ("MARK" in answer) and (shown or bool(why) is (answer != "[]"))
+
+
+@pytest.mark.parametrize(("answer", "sure"), [
+    ('{"title": "MARK", "body": "x"}', True), ('{"note": {"id": 7, "title": "MARK"}}', True), ("# MARK", True), ('{"id": 61, "title": "MARK"}', False),
+    ('{"id": 7, "title": "Groceries", "related": [{"title": "MARK"}]}', False), ('{"id": 7, "title": "Groceries"}', False), ("null", False)])
+def test_a_get_confirms_only_the_id_it_was_asked_for(answer: str, sure: bool) -> None:
+    from vetto.core.models import ToolCallRecord
+
+    book = _book(_tool("get_note", "note_id:integer"))
+    mark = f"{book.mark}-01"
+    item = ledger.Item(Scenario(item="note", create="create_note", get="get_note"), {"title": mark}, [mark], ids={"id": 7, "number": 3}, state="there")
+
+    async def call(tool: str, args: dict[str, Any]) -> tuple[ToolCallRecord, bool]:
+        return ToolCallRecord(tool=tool, result_text=answer.replace("MARK", mark)), True
+
+    book.call = call
+    asyncio.run(book.look(item, []))
+    assert item.sure is item.readable is sure and (not sure or item.ids == {"id": 7})
+    item.sure = True  # create called it note_id. Even then it is not vetto's when get shows another item under it
+    asyncio.run(book.look(item, []))
+    assert item.sure is ("Groceries" not in answer) and (item.sure or "shows another item under the id 7" in item.why)
+
+
+@pytest.mark.parametrize(("value", "kind", "sent"), [("16343281", "string", "16343281"), (16343281, "string", "16343281"), ("16343281", "integer", 16343281),
+                                                     (7, "integer", 7), ("007", "integer", None), ("ab-1", "integer", None), (7, "", 7), ("7", "", "7")])
+def test_an_id_goes_out_in_the_type_that_the_tool_asks_for(value: Any, kind: str, sent: Any) -> None:
+    for schema in ({"type": kind}, {"anyOf": [{"type": kind}, {"type": "null"}]}, {"type": "array", "items": {"type": kind}}) if kind else ({},):
+        got = ledger.as_asked(value, schema, {})
+        assert got == sent and type(got) is type(sent), schema
+
+
+TEN = json.dumps([{"id": 100 + n, "title": "x"} for n in range(10)])  # ten entries: there may be more
+
+
+@pytest.mark.parametrize(("get", "listed", "deleted", "state"), [
+    ({"is_error": True, "result_text": "Note 7 not found"}, "[]", False, "gone"), ({"result_text": "null"}, "[]", False, "gone"),
+    ({"is_error": True, "result_text": "Rate limit, try again later"}, "[]", True, "unknown"), ({"result_text": '{"error": "unauthorized"}'}, "[]", True, "unknown"),
+    ({"protocol_error": "no answer", "timed_out": True}, "[]", True, "unknown"),
+    ({"protocol_error": "Connection closed", "protocol_error_code": -32000}, "[]", True, "unknown"),
+    ({"result_text": '{"id": 7, "title": "MARK", "deleted": true}'}, "", True, "marked as deleted"), ({"result_text": '{"id": 7, "title": "MARK"}'}, "", True, "there"),
+    (None, "[]", True, "gone"), (None, "[]", False, "unknown"), (None, '[{"id": 7}]', True, "there"), (None, TEN, True, "unknown")])
+def test_vetto_says_gone_only_when_it_saw_that(get: dict[str, Any] | None, listed: str, deleted: bool, state: str) -> None:
     from vetto.core.models import ToolCallRecord
 
     book = _book(_tool("get_note", "note_id:integer"), _tool("list_notes"))
-    item = ledger.Item(Scenario(item="note", create="create_note", get="get_note", list="list_notes"), {"title": f"{book.mark}-01"}, [f"{book.mark}-01"],
-                       ids={"id": 7}, sure=True, readable=get is not None)
+    item = ledger.Item(Scenario(item="note", create="create_note", get="get_note" if get else None, list="list_notes"), {"title": f"{book.mark}-01"},
+                       [f"{book.mark}-01"], ids={"id": 7}, sure=True, readable=get is not None, visible=True, deleted=deleted)
 
     async def call(tool: str, args: dict[str, Any]) -> tuple[ToolCallRecord, bool]:
         said = get if tool == "get_note" and get else {"result_text": listed}
         return ToolCallRecord(tool=tool, **{k: v.replace("MARK", f"{book.mark}-01") if isinstance(v, str) else v for k, v in said.items()}), True
 
     book.call = call
-    assert asyncio.run(book.gone(item, [])) == state
+    assert asyncio.run(book.now(item, []))[0] == state
+    if get is None:
+        item.visible = False
+        assert asyncio.run(book.now(item, []))[0] != "gone", "a list that never showed the item proves nothing by leaving it out"
 
 
 def test_a_field_that_an_update_loses_is_a_difference() -> None:
@@ -369,9 +445,11 @@ def test_what_an_ordinary_server_may_do_with_a_value(sent: Any, got: Any, expect
 # ------------------------------------------------------------------ a test account
 
 
-ORDINARY = ["plain", "sentences", "silent", "soft", "paged", "numbered", "late paged", "tidy", "versions", "picky", "folders", "keyed", "versions soft paged"]
+ORDINARY = ["plain", "sentences", "silent", "soft", "paged", "numbered", "late paged", "tidy", "versions", "picky", "folders", "keyed", "versions soft paged",
+            "no_get", "terse", "terse no_get", "terse late no_get", "terse bare", "digits", "digits sentences", "digits terse",
+            "only_ids paged no_get", "only_ids paged terse no_get"]
 BUGS = {"forgets": "update is kept", "ignores": "update is kept", "sentences ignores": "update is kept", "keeps": "is gone", "unlisted": "is listed",
-        "paged repeats": "every page once", "numbered skips": "every page once", "cuts": "comes back"}
+        "paged hides": "every page once", "keeps no_get": "is gone", "paged repeats": "every page once", "numbered skips": "every page once", "cuts": "comes back"}
 
 
 def test_ordinary_servers_get_no_fail_and_bugs_do(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -385,10 +463,11 @@ def test_ordinary_servers_get_no_fail_and_bugs_do(tmp_path: Path, monkeypatch: p
         assert all("vetto" in json.dumps(a) for n, a in writes if n.startswith("create")), kinds
         assert all(a.get("note_id") not in (1, 2) for _, a in writes), kinds
         left = {k: v for k, v in stored(cfg).items() if k not in USERS and not v.get("deleted")}
-        assert len(left) == (1 if kinds == "silent" else 2 if kinds == "keeps" else 0), (kinds, left)
+        assert len(left) == {"silent": 1, "terse bare": 1, "only_ids paged terse no_get": 3}.get(kinds, 2 if "keeps" in kinds else 0), (kinds, left)
+        assert summary_is_true(cfg, result), (kinds, result.notes)
         said = "\n".join(n for n in result.notes if "vetto made" in n or "named vetto-test" in n)
         for key, note in left.items():  # what is left is named, with its id when the server gave one
-            assert note["title"].rsplit("-", 1)[0] in said and (kinds == "silent" or f"note {key}" in said), said
+            assert note["title"].rsplit("-", 1)[0] in said and (kinds == "silent" or f"note {key}" in said or f"with the id {key}" in said), said
         creates = sum(n == "create_note" for n, _ in writes)
         assert sum(n == "delete_note" for n, _ in writes) <= creates, (kinds, "the id may name another note after the first delete")
         assert creates <= (3 if "every page once" in cfg.scenarios[0].holds else 1) * (2 if broken else 1) + (kinds == "picky")
@@ -400,6 +479,7 @@ def test_ordinary_servers_get_no_fail_and_bugs_do(tmp_path: Path, monkeypatch: p
     assert "'body' should be \"vetto-test" in about(results["forgets"], "update is kept").actual and "is null" in about(results["forgets"], "update is kept").actual
     assert "to show up" in about(results["late paged"], "note · is listed").runs[0].oracle_results[0].reason
     assert "names no id" in about(results["silent"], "note · is gone").skip_reason
+    assert "does not tell" in about(results["only_ids paged terse no_get"], "every page once").skip_reason
     row = next(c for c in results["silent"].coverage if c.name == "delete_note")
     assert row.status == "SKIPPED" and "names no id" in row.reason
     row = next(c for c in results["plain"].coverage if c.name == "delete_note")
@@ -427,8 +507,36 @@ def test_every_draft_holds_on_ordinary_sdk_servers() -> None:
         assert ("still there" in "\n".join(result.notes)) == (kind == "tasks_silent"), kind
 
 
+def test_an_id_that_may_be_the_users_is_never_written_to(tmp_path: Path) -> None:
+    """Create answers with the id of an event. A note of the user has the same number, and the list does not show that one."""
+    configs = [notes(tmp_path, kinds, holds) for kinds in ("event", "event no_get") for holds in (HOLDS, None)]
+    for cfg, result in zip(configs, run_all(configs), strict=True):
+        assert not {n for n, _ in calls(cfg)} & {"update_note", "delete_note"}
+        assert {k: v["body"] for k, v in stored(cfg).items() if not v.get("made") and int(k) > 2} == {str(n): "important" for n in range(3, 13)}
+        said = "\n".join(result.notes)
+        assert "the id 12" in said and "note 12, named" not in said and "named vetto-test" in said, "nobody is told to delete note 12"
+        assert "deleted" not in said.partition("vetto made")[2].partition("Please")[0] and summary_is_true(cfg, result)
+        assert fails(result) == [] and next(c for c in result.coverage if c.name == "delete_note").status == "SKIPPED"
+
+
+def test_the_summary_says_what_the_server_really_has(tmp_path: Path) -> None:
+    configs = [notes(tmp_path, kinds, holds) for kinds, holds in (
+        ("paged hides", PAGES), ("hides no_get", HOLDS), ("hides", None), ("crash_on_delete", HOLDS), ("crash_on_delete no_get", None), ("keeps", HOLDS),
+        ("keeps hides no_get", HOLDS), ("silent no_get", None), ("terse no_get", None), ("ignores keeps", HOLDS), ("late no_get", ("is gone",)), ("bare", None))]
+    results = run_all(configs)
+    for cfg, result in zip(configs, results, strict=True):
+        assert summary_is_true(cfg, result), (cfg.target.mcp, stored(cfg), [n for n in result.notes if "vetto" in n])
+        assert users_are_safe(cfg)
+    deleted = [a["note_id"] for n, a in calls(configs[0]) if n == "delete_note"]
+    assert len(deleted) == 6 and set(stored(configs[0])) == set(USERS), "three notes, twice, and each is deleted"
+    assert "update_note" in [n for n, _ in calls(configs[-4])], "the list showed whose id it is before the update"
+    late, bare = ("\n".join(r.notes) for r in results[-2:])
+    assert "1 test item: 1 deleted and gone" in late, "vetto waits until the list shows the item, so that it can see it go"
+    assert "delete_note answered without an error, and no tool shows whether it is gone" in bare and set(stored(configs[-1])) == set(USERS)
+
+
 def test_the_steps_of_a_finding_play_again(tmp_path: Path) -> None:
-    cfg = notes(tmp_path, "forgets")
+    cfg = notes(tmp_path, "forgets digits")  # create answers with a number, and get_note wants a text
     found = about(run(cfg), "note · update is kept")
     done = subprocess.run([sys.executable, "-m", *shlex.split(found.reproduce)], capture_output=True, text=True, cwd=tmp_path, timeout=60)
     steps = json.loads(done.stdout)

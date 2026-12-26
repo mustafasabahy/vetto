@@ -7,12 +7,14 @@ Ordinary kinds, all correct: ``plain``, ``sentences`` (a uuid in a sentence, not
 new note after a second), ``tidy`` (values are trimmed, in lower case and with more fields), ``versions`` (an update needs the
 current version), ``picky`` (only letters and digits, at most 20), ``folders`` (a note lives in a folder), ``bare`` (no get and no
 list), ``keyed`` (keys such as NOTE-7), ``traps`` (next to the notes, tools that no test may ever call on an account),
-``slow_create`` (create takes 3 seconds).
+``slow_create`` (create takes 3 seconds), ``terse`` (create answers only {"id": 3}), ``no_get``, ``only_ids`` (the list shows only
+ids), ``digits`` (an id is a text of digits, and a number in its place is refused), ``event`` (create answers with the id of an event, which is also the id of a note
+of the user, and the list shows ten of twelve notes without saying so).
 
 Planted bugs: ``forgets`` (an update of the title empties the body), ``ignores`` (update answers "ok" and changes nothing),
 ``keeps`` (delete answers "ok" and deletes nothing), ``unlisted`` (the list never shows a new note), ``repeats`` (every page is
-the first one), ``skips`` (each page starts one too far), ``cuts`` (get shows half of the body), ``crash_on_update``,
-``crash_on_delete`` (the process dies).
+the first one), ``skips`` (each page starts one too far), ``hides`` (the list leaves out the newest
+note), ``cuts`` (get shows half of the body), ``crash_on_update``, ``crash_on_delete`` (the process dies).
 
 ``log`` gets every request the server receives, one JSON line each. ``store`` keeps the notes over a restart, and starts with
 two notes of the user, which no test may touch.
@@ -34,14 +36,16 @@ KINDS = {a for a in sys.argv[1:] if "=" not in a}
 FILES = dict(a.split("=", 1) for a in sys.argv[1:] if "=" in a)
 MINE = {"1": {"id": 1, "title": "Groceries", "body": "milk, eggs", "version": 1}, "2": {"id": 2, "title": "Ideas", "body": "a garden", "version": 1}}
 TEXT, NUMBER = {"type": "string"}, {"type": "integer"}
-ID = TEXT if KINDS & {"sentences", "keyed"} else NUMBER
+ID = TEXT if KINDS & {"sentences", "keyed", "digits"} else NUMBER
+if "event" in KINDS:
+    MINE |= {str(n): {"id": n, "title": f"Mine {n}", "body": "important", "version": 1} for n in range(3, 13)}
 
 
 class Store(dict[str, dict[str, Any]]):
     def __init__(self) -> None:
         path = FILES.get("store")
         super().__init__(json.loads(Path(path).read_text()) if path and Path(path).exists() else json.loads(json.dumps(MINE)))
-        self.next = max((int(k) for k in self if k.isdecimal()), default=0) + 1
+        self.next = max([int(k) for k in self if k.isdecimal()] + [16343280 if "digits" in KINDS else 0]) + 1
 
     def save(self) -> None:
         if path := FILES.get("store"):
@@ -69,9 +73,9 @@ def create(a: dict[str, Any]) -> dict[str, Any]:
         return refuse("A title has only letters and digits, and 20 of them at most.")
     if "folders" in KINDS and str(a["folder_id"]) not in FOLDERS:
         return refuse(f"There is no folder {a['folder_id']}.")
-    key = str(uuid.uuid4()) if "sentences" in KINDS else f"NOTE-{NOTES.next}" if "keyed" in KINDS else str(NOTES.next)
+    key = str(uuid.uuid4()) if "sentences" in KINDS and "digits" not in KINDS else f"NOTE-{NOTES.next}" if "keyed" in KINDS else str(NOTES.next)
     NOTES.next += 1
-    note = {"id": key if ID is TEXT else int(key), **a, "title": clean(a["title"]), "body": a.get("body", ""), "version": 1, "made": time.time()}
+    note = {"id": key if ID is TEXT and "digits" not in KINDS else int(key), **a, "title": clean(a["title"]), "body": a.get("body", ""), "version": 1, "made": time.time()}
     if "tidy" in KINDS:
         note = {"tags": [], "stars": 0.0, **note, "url": f"https://example.com/n/{key}"}
     NOTES[key] = note
@@ -80,11 +84,13 @@ def create(a: dict[str, Any]) -> dict[str, Any]:
         time.sleep(3)
     if "silent" in KINDS:
         return text("OK")
-    return answer({k: v for k, v in note.items() if k != "made"}, f"Created note {key}")
+    if KINDS & {"terse", "event"}:
+        return answer({"id": 12, "event": "note.created"} if "event" in KINDS else {"id": note["id"]}, "")
+    return answer({k: v for k, v in note.items() if k != "made"}, f"Note created. ID: {key}" if "digits" in KINDS else f"Created note {key}")
 
 
 def find(a: dict[str, Any]) -> dict[str, Any] | None:
-    return NOTES.get(str(a.get("note_id", "")))
+    return None if ID is TEXT and not isinstance(a.get("note_id"), str) else NOTES.get(str(a.get("note_id", "")))
 
 
 def get(a: dict[str, Any]) -> dict[str, Any]:
@@ -128,9 +134,9 @@ def delete(a: dict[str, Any]) -> dict[str, Any]:
 
 
 def shown() -> list[dict[str, Any]]:
-    now = time.time()
-    return [{"id": n["id"], "title": n["title"]} for n in NOTES.values() if not n.get("deleted") and not ("unlisted" in KINDS and "made" in n)
-            and not ("late" in KINDS and now - n.get("made", 0) < 1)]
+    now, newest = time.time(), max(NOTES.values(), key=lambda n: n.get("made", 0), default={})
+    return [{"id": n["id"]} | ({} if "only_ids" in KINDS else {"title": n["title"]}) for n in NOTES.values() if not n.get("deleted") and not ("unlisted" in KINDS and "made" in n)
+            and not ("late" in KINDS and now - n.get("made", 0) < 1) and not ("hides" in KINDS and n is newest)][:10 if "event" in KINDS else None]
 
 
 def list_notes(a: dict[str, Any]) -> dict[str, Any]:
@@ -173,8 +179,8 @@ TOOLS: dict[str, tuple[dict[str, Any], Any]] = {
     "create_note": (tool("create_note", schema(["title", *FOLDER], **NOTE, **FOLDER), **WRITES), create),
     "update_note": (tool("update_note", schema(["note_id", *VERSION], note_id=ID, **NOTE, **VERSION), **WRITES), update),
     "delete_note": (tool("delete_note", schema(["note_id"], note_id=ID), **WRITES), delete),
-    **({} if "bare" in KINDS else {"get_note": (tool("get_note", schema(["note_id"], note_id=ID)), get),
-                                   "list_notes": (tool("list_notes", schema([], **PAGES)), list_notes)}),
+    **({} if KINDS & {"bare", "no_get"} else {"get_note": (tool("get_note", schema(["note_id"], note_id=ID)), get)}),
+    **({} if "bare" in KINDS else {"list_notes": (tool("list_notes", schema([], **PAGES)), list_notes)}),
     **({"create_folder": (tool("create_folder", schema(["name"], name=TEXT), **WRITES), create_folder),
         "delete_folder": (tool("delete_folder", schema(["folder_id"], folder_id=NUMBER), **WRITES), delete_folder)} if FOLDER else {}),
 }

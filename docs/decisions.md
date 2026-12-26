@@ -46,7 +46,9 @@
 
 **The first screen says what was seen.** A suggested fix is only given for what a finding shows, and a clean result says "no problems in what it checked", because vetto cannot know more than that.
 
-**On a test account only the answer of a create call says what is vetto's.** Not a name that looks right, not the newest entry of a list. When the answer has no id, vetto leaves the item and names it. One item too many is a nuisance, a deleted item of a user is damage.
+**On a test account only the answer of a create call says what is vetto's.** Not a name that looks right, not the newest entry of a list. A bare `id` in that answer may be the number of something else, so it counts only after vetto saw it next to its own text. When there is no id, or nothing confirms it, vetto leaves the item and names it. One item too many is a nuisance, a deleted item of a user is damage.
+
+**Missing is not the same as gone.** A list may leave something out for many reasons. Before the delete vetto takes only the get tool's word that an item is gone, and only when the same tool showed it before.
 
 **The same gate stands before every tool call.** The scan, the raw messages, the confirmation and the cleanup all pass `Ledger.refuse`. A mistake in the code that builds a call then leads to a skipped check, not to a write.
 

@@ -13,7 +13,7 @@ from mcp_types import MISSING_REQUIRED_CLIENT_CAPABILITY
 
 from vetto.config import MCPTargetConfig
 from vetto.core.frames import Watch
-from vetto.core.ledger import answer_of, dicts, plain, purpose
+from vetto.core.ledger import answer_of, as_asked, dicts, fields_of, plain, purpose
 from vetto.core.models import (
     TOOL_CALL,
     Observation,
@@ -211,6 +211,8 @@ class MCPServerTarget(Target):
                 name, _, field = cap.strip("[]").partition(".")
                 if (value := shown.get(field) if field else captures.get(name)) is None:
                     raise CaseSkipped(f"'{call.tool}' needs '{arg_name}', and no answer before it gave one")
+                if spec := next((t for t in self._tools if t.name == call.tool), None):
+                    value = as_asked(value, fields_of(spec)[0].get(arg_name, {}), spec.input_schema or {})
                 args[arg_name] = [value] if cap.startswith("[") else value
             rec, alive = await self.call(call.tool, args, call.method, case.meta.get("timeout"))
             schema_err = rec.output_schema_error

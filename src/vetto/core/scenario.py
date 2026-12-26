@@ -136,7 +136,7 @@ class Play:
             self.left_out[sc.create] = item.why
             return
         before = await self._comes_back(item)
-        if "is listed" in sc.holds:
+        if "is listed" in sc.holds or (sc.list and item.ids and not item.sure):  # a list can also show that the id is the new item's
             (found, why), took = await book.settle(steps, lambda: book.listed(item, steps), lambda x: x[0] or bool(x[1]))
             self.decide("is listed", True if found else None if why else False,
                         f"{sc.list} shows the new item" if found else why or f"{sc.create} made it, and {sc.list} does not show it.", took)
@@ -154,7 +154,8 @@ class Play:
 
     async def _comes_back(self, item: Item) -> dict[str, Any]:
         """Reads the new item back, which also shows that it is vetto's. Returns the fields that get shows."""
-        name, want = self.sc.get, "comes back" in self.sc.holds or not item.sure
+        name, sure = self.sc.get, item.sure
+        want = "comes back" in self.sc.holds or not sure
         rec, took = await self.book.settle(self.steps, lambda: self.book.look(item, self.steps), lambda r: r is None or not want or not (
             failed(r) or differs(item.sent, r, {})[0]) and item.shows(answer_of(r)))
         if rec is None or failed(rec):
@@ -163,6 +164,9 @@ class Play:
             return {}
         wrong, seen = differs(item.sent, rec, {})
         seen = seen or item.shows(answer_of(rec))
+        if not sure and not item.sure:  # perhaps it is another item, and then its fields prove nothing
+            self.decide("comes back", None, item.why, took)
+            return {}
         self.decide("comes back", not wrong if seen else None, f"After {self.sc.create}, {name} shows: {'; '.join(wrong)}." if wrong else
                     f"{name} shows what was sent" if seen else f"{name} shows none of the fields that were sent", took)
         return body(item.sent, answer_of(rec))
@@ -174,7 +178,8 @@ class Play:
         (pages, why), took = await self.book.settle(self.steps, lambda: self.book.pages(self.sc, self.steps, small=True),
                                                     lambda x: bool(x[1]) or all(len(w) == 1 for w in where(x[0])))
         wrong = [f"{i.marks[0]} is on {f'the pages {w}' if w else 'no page'}" for i, w in zip(items, where(pages), strict=True) if len(w) != 1]
-        why = why or ("everything fitted on one page" if len(pages) < 2 else "")
+        why = why or ("everything fitted on one page" if len(pages) < 2 else "") or next(
+            (b for i, w in zip(items, where(pages), strict=True) if not w and (b := self.book.blind(i, pages))), "")
         self.decide("every page once", None if why else not wrong,
                     why or f"{self.sc.list} was read in {len(pages)} pages. {'; '.join(wrong) or 'Each new item is on one of them'}.", took)
 
@@ -188,7 +193,7 @@ class Play:
             return
         new = {k: v for k, v in args.items() if k not in led.own_fields(book.tools[name], item.thing) and k not in uses}
         was = {k: item.sent[k] for k in new if k in item.sent}
-        item.marks += led.OURS.findall(json.dumps(new))
+        item.marks = led.OURS.findall(json.dumps(new)) + item.marks
         item.data |= {plain(k): v for d in ({**new}, *led.dicts(answer_of(rec))) for k, v in d.items()}
         # what the update did not name has to stay, as far as get showed it as it was sent
         item.sent = {**{k: v for k, v in item.sent.items() if plain(k) in before and same(v, before[plain(k)])}, **new}

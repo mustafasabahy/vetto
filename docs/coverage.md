@@ -36,7 +36,7 @@ Capabilities a server does not declare have no row. The line under the table nam
 | may change data | `--sandbox account` with a test account ([how](safe-writes.md)), `--allow-side-effects` with data you can lose, or `--allow-tool <name>` if it only reads |
 | may delete data | `--sandbox account` with a test account, or `--allow-destructive` with data you can lose |
 | on a test account: may act on more than one item, may reach people, or its name does not say what it does | the row says which. For an unclear name: a scenario that names the tool |
-| on a test account: vetto has no item of its own for it | a create tool whose answer has an id, or `examples:` for what the create tool needs |
+| on a test account: vetto has no item of its own for it | a create tool whose answer has an id that [vetto can tell is its own](safe-writes.md), or `examples:` for what the create tool needs |
 | slow by design | `safety.tool_allowlist: ["name"]` |
 | listed in `safety.tool_denylist` | remove it from the list |
 | no answer in time | `--timeout <seconds>` |
