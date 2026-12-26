@@ -24,6 +24,14 @@
 
 **The client declares nothing it does not need.** A client that declares roots or elicitation may be shown other tools. So the scan declares neither, and only at the end calls the tools that asked for one, with a client that declines. It never offers a real folder, an invented answer or user data.
 
+**Messages are read before the SDK reads them.** An SDK repairs, drops or refuses what is wrong, so a check on its objects cannot see it. vetto looks at the bytes in both directions of every connection, and holds one result per rule for the whole scan, not one per message.
+
+**The raw client plays scripts.** Each message the SDK refuses to send is a small JSON list that `vetto replay --raw` takes too, so a finding can be repeated by hand. The server starts with the same command, environment and folder as the scan, after the same question, and never while another copy of it runs. Scripts that should do no harm share one server process, because starting a server costs more than the script. Whatever does not go well there is played again alone, and only that counts.
+
+**The client's mistake is not the server's bug.** What a server says after a message that breaks the protocol is not a sample of how it speaks: the TypeScript SDK 2.6 answers in the older shape after a request for an unknown version. So those messages get a server process apart, and only the rule they are about is judged.
+
+**What an SDK does is not the author's bug.** Before a rule could fail a server, it ran against ordinary servers on the official Python, TypeScript and Go SDKs, for each version they speak. Where an SDK breaks a rule by itself, or lets a server break it without a word, the rule is a note that names the SDK, also when the specification says MUST (`CAP-LOG-001`, `LC-CAP-001`, `META-002`). SDKs for other languages were not tried.
+
 **No letter grades.** Earlier versions graded A to F, with a critical finding capping the grade at D. A grade still averages: 49 passing boundary cases make one crash look like a C. The verdict and the count of proven findings say what matters, so the grade, the grade column and the grade badge are gone. The badge says `contract: passing` or how many proven findings there are.
 
 **A command vetto did not get from the user needs a yes.** A package name runs code from a registry, and a config file is a text that anyone may have sent. So both are shown first, with control characters made visible. A word that may decide which code runs is never masked, even when it looks like a key: a package can be named like one. What is masked is counted, and a value from the user's shell is shown by its name. A command the user typed runs without a question.

@@ -56,3 +56,34 @@ An empty list for something that is not declared is fine, and so is no answer.
 **Unknown tool.** vetto calls a tool name that does not exist. The server must answer with an error, not crash or hang.
 
 **Clean stdout.** On the stdio transport, stdout belongs to JSON-RPC. A server that prints logs or banners there can break stricter clients. vetto records every non-protocol line it sees during the run and reports them once.
+
+**Raw messages** (servers over stdio). vetto reads every message of the scan before the SDK does, in both directions. Each rule gives one result for the whole scan. A broken MUST is sent once more in a fresh server process; if it does not happen again there, or the tool may change data, it stays a note.
+
+| What is read in every message | Outcome |
+|---|---|
+| JSON-RPC 2.0 in UTF-8, one message per line (`RPC-MSG-001`, `TR-UTF8-001`, `STDIO-002`) | fail |
+| the id, the result, the error and its code (`RPC-RESP-001`, `RPC-RESP-002`, `RPC-ERR-001`, `RPC-ERR-002`, `RPC-CODE-001`, `RPC-RT-001`, `PING-001`) | fail |
+| how long a list may be cached (`CACHE-001`, `CACHE-002`) | fail |
+| progress that goes back, has an unknown token, or comes after the answer (`PROG-001` to `003`) | fail |
+| log messages nobody asked for (`LOG-001`) | fail |
+| what the server asks or cancels (`RPC-ID-001`, `STDIO-003`, `CANCEL-004`, `SUB-002`) | fail |
+| who answers, and what the server asks although the client or the server did not declare it (`META-002`, `META-003`, `DISC-002`, `LC-CAP-001`, `LC-INIT-002`, `CAP-LOG-001`) | note |
+
+After the scan, a raw client sends what an SDK refuses to send. Each message is followed by an ordinary request, to see that the server still answers.
+
+| What is sent | Expected | Outcome |
+|---|---|---|
+| messages without an id | silence, for 1 s (`RPC-NOTIF-001`) | fail |
+| an unknown method, a message of 3 MB | the server goes on; an unknown method gets an error | fail for a crash or a hang, else note |
+| `initialize` with the version `1999-01-01`, before 2026-07-28 | another version (`LC-VER-002`), the newest one (`LC-VER-003`) | fail, note |
+| a request with the version `1999-01-01`, without `clientCapabilities`, or before any other (2026-07-28) | `-32022`, `-32602`, an answer (`VER-001`, `META-001`, `STATE-001`) | fail |
+| `initialize`, to a server that speaks 2026-07-28 | an answer, or an error that names a version (`VER-002`) | note |
+| a cancellation for an unknown request, and one for a slow read-only tool | silence (`CANCEL-001` to `003`) | note |
+| the log level `loud` | `-32602` (`LOG-002`, `LOG-003`) | note |
+| a subscription | the acknowledgment comes first (`SUB-001`) | fail |
+| a broken line, `"jsonrpc": "1.0"`, one id twice, a request before `initialize` | the server goes on | note |
+| the end of stdin (2026-07-28) | the process ends within 3 s (`STDIO-004`) | note |
+
+The raw client starts the server exactly as the scan does, and never next to another copy of it. Each answer has a time limit, and the whole process tree ends with the script. It calls no tool that vetto does not treat as read-only.
+
+To see a message yourself: `vetto replay '<server>' '<steps>' --raw`. A step is an object (a message; vetto adds `jsonrpc` and, from 2026-07-28 on, the `_meta` fields a request needs), a string (one line, sent as it is), a number (seconds to wait) or `null` (close stdin). `"pad": 1000` makes a message 1000 characters longer. `--no-handshake` sends nothing before the first step.

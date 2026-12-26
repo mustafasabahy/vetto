@@ -17,7 +17,8 @@ The first screen of a scan shows it in a few lines: how many of each kind were t
 - **Resources, resource templates, prompts**: one row each, TESTED when at least one read or get of it was judged. As with tools, the row says so when the server refused every request. One scan tests at most 50 of each kind; the others are SKIPPED.
 - **Completion**: one row, `completion/complete`, only when the server declares the capability.
 - **Roots, elicitation, multi round-trip requests**: TESTED only when a tool really asked for a folder or for the user in this run. vetto then declines, so what the tool does with a real answer is not tested, and the row says so.
-- **Other features**: subscriptions, sampling, tasks and OAuth login always have a row, whether or not the server declares them, plus every other capability it declares (logging, extensions).
+- **Raw messages, progress, logging, cancellation, subscriptions**: always a row each. TESTED means that a rule judged at least one raw message about it. Progress needs a tool that sends some, and cancellation a read-only tool that takes half a second or longer; without one the row is SKIPPED. A subscription is opened and closed, but vetto causes no change, so change notifications are not tested. All of this works for servers that vetto starts with a command. Over HTTP the rows say NOT SUPPORTED YET.
+- **Other features**: sampling, tasks and OAuth login always have a row, whether or not the server declares them, plus every other capability it declares (extensions).
 - **Protocol versions**: a scan uses one version, the newest that both sides speak. Other versions the server names in `server/discover` get a row. If there is no version in common, that row is all there is, the verdict is NO DATA and the exit code is 4.
 
 Capabilities a server does not declare have no row. The line under the table names them.
@@ -34,6 +35,7 @@ Capabilities a server does not declare have no row. The line under the table nam
 | the time limit ended first, or left out some checks | `--full` |
 | no case for it in the selected techniques | drop `--techniques` |
 | one scan tests 50 resources, templates or prompts at most | `runs.max_listed_items: <number>` |
+| no read-only tool took 0.5 s or longer (cancellation), or none sent progress | arguments under `examples:` that make one do so |
 | no tool that was called asked for it (roots, elicitation) | before 2026-07-28: `runs.offer_client_features: true` |
 
 ## In run.json
