@@ -22,7 +22,7 @@ mkdir -p /tmp/project && cd /tmp/project
 echo '{"mcpServers": {"time": {"command": "uvx", "args": ["mcp-server-time"]}}}' > .mcp.json
 
 # the three lines of the README, typed at a terminal, with a "y" for the question
-sed -n '/^## Quick start$/,/^## Fail/p' /README.md | sed -n '/^```bash$/,/^```$/p' | grep '^uvx vetto' > /tmp/lines
+sed -n '/^## Quick start$/,/^##* [^Q]/p' /README.md | sed -n '/^```bash$/,/^```$/p' | grep '^uvx vetto' > /tmp/lines
 [ "$(wc -l < /tmp/lines)" -eq 3 ] || fail "the quick start of the README has changed: $(cat /tmp/lines)"
 n=0
 while IFS= read -r line <&3; do

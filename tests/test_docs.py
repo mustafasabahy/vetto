@@ -79,6 +79,16 @@ def test_the_output_in_the_readme_is_what_the_demo_prints_and_the_site_tells_the
         assert printed in real and told in page, printed
 
 
+def test_the_picture_in_the_readme_shows_what_the_demo_prints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert "/main/docs/images/demo.svg" in README.read_text(encoding="utf-8")
+    picture = (ROOT / "docs" / "images" / "demo.svg").read_text(encoding="utf-8")
+    command, *shown = [" ".join(html.unescape(re.sub(r"<[^>]+>", "", t)).split()) for t in re.findall(r"<text.*?</text>", picture)]
+    real = [" ".join(line.split()) for line in demo()]
+    assert command == "$ uvx vetto demo" and len(shown) == 7
+    assert [line for line in real if line in shown] == shown, "the picture shows something else than vetto demo prints"
+
+
 def test_quick_start_needs_nothing_but_uv() -> None:
     """CI runs these three lines in an empty container (.github/stranger/run.sh)."""
     block = README.read_text(encoding="utf-8").split("## Quick start\n\n```bash\n")[1].split("```")[0]

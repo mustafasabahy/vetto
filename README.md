@@ -1,12 +1,43 @@
-# vetto
+<h1 align="center">vetto</h1>
 
-**vetto tests an MCP server.** It reads what each tool says it accepts, calls the tools with good and bad input, and shows you what broke, with one command that shows it again. You write no tests, and a scan never asks an AI model anything.
+<p align="center">
+<strong>Catch MCP bugs before your users do.</strong><br>
+vetto tests your MCP server and tells you what is broken, why it matters, and how to fix it.
+</p>
 
-You need only [uv](https://docs.astral.sh/uv/getting-started/installation/). Try it on a small server that comes with vetto and has three mistakes in it:
+<p align="center">
+<a href="https://pypi.org/project/vetto/"><img src="https://img.shields.io/pypi/v/vetto?color=2a4be0&label=PyPI" alt="Version on PyPI"></a>
+<a href="https://pypi.org/project/vetto/"><img src="https://img.shields.io/pypi/pyversions/vetto?color=2a4be0" alt="Python versions"></a>
+<a href="https://github.com/mustafasabahy/vetto/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-2a4be0" alt="License: Apache-2.0"></a>
+</p>
+
+<p align="center">
+<a href="https://vetto.testbot.online">Website</a> ·
+<a href="https://vetto.testbot.online/#watch">Watch it work (49 seconds)</a> ·
+<a href="https://github.com/mustafasabahy/vetto/blob/main/docs/first-steps.md">First steps</a> ·
+<a href="https://github.com/mustafasabahy/vetto/blob/main/CHANGELOG.md">What is new</a>
+</p>
+
+<p align="center">
+<img src="https://raw.githubusercontent.com/mustafasabahy/vetto/main/docs/images/demo.svg" width="800" alt="The command uvx vetto demo finds three problems in a small server: check_room kills the server when nights is 0, convert_price breaks when currency is missing, and list_rooms returns data that breaks its own outputSchema. Each one comes with its fix.">
+</p>
+
+- **You write no tests.** vetto reads what each tool says it accepts, and calls it with good and bad input.
+- **Free and open source.** No account, no tracking. It runs on your computer and talks to your server.
+- **No AI tokens.** A scan follows fixed rules and never asks an AI model anything.
+
+## Quick start
 
 ```bash
-uvx vetto demo
+uvx vetto demo                        # a server that we broke on purpose
+uvx vetto scan pypi:mcp-server-time   # an official server, as an example
+uvx vetto scan                        # yours, in the folder of your .mcp.json
 ```
+
+You need only [uv](https://docs.astral.sh/uv/getting-started/installation/), which brings the command `uvx`. vetto calls only tools that read, and asks before it starts a server it found in a file or in a package.
+
+<details>
+<summary><b>What the demo prints</b></summary>
 
 ```
 vetto found 3 problems in this server.
@@ -34,103 +65,61 @@ What was checked (MCP 2026-07-28)
   not possible yet     sampling, multi round-trip requests (MRTR), tasks, OAuth login
 ```
 
-**What a scan does not test:** whether an AI model picks the right tool (that is [`vetto pick`](#more-than-a-scan)), the login itself (OAuth), sampling, tasks, and what a tool does with the answer when it asks the user something. The [full list](https://github.com/mustafasabahy/vetto/blob/main/docs/limits.md) is short and worth reading before you trust a clean result.
+</details>
 
-## Quick start
-
-```bash
-uvx vetto demo                        # the small server from above
-uvx vetto scan pypi:mcp-server-time   # an official server, as an example of a package
-uvx vetto scan                        # yours: type it in the folder that has your .mcp.json
-```
-
-vetto calls only tools that read. It shows you a package, or a command that comes from a file, and asks before it runs it.
-
-`uvx` runs vetto without installing it. To type only `vetto`, as on the rest of this page, install it once with `uv tool install vetto` or `pip install vetto` (Python 3.12 or newer).
+### Your server is somewhere else?
 
 | What you have | What you type |
 |---|---|
-| the command that starts the server | `vetto scan "python server.py"` |
-| its address | `vetto scan http://localhost:8000/mcp` |
-| an npm or PyPI package | `vetto scan npm:your-mcp`, `vetto scan pypi:your-mcp` |
-| a project folder | `vetto scan ./my-server` |
-| the config of an MCP client | `vetto scan .mcp.json` (also those of Cursor, VS Code and Claude Desktop) |
-| a server in an app on your computer | `vetto scan --from claude-desktop` |
+| the command that starts it | `uvx vetto scan "python server.py"` |
+| its address | `uvx vetto scan http://localhost:8000/mcp` |
+| an npm or PyPI package | `uvx vetto scan npm:your-mcp` or `pypi:your-mcp` |
+| a project folder | `uvx vetto scan ./my-server` |
+| an app on your computer | `uvx vetto scan --from claude-desktop` (also Cursor, VS Code and others) |
 
-What vetto asks, how long it takes, and what to do when the server does not start: [first steps](https://github.com/mustafasabahy/vetto/blob/main/docs/first-steps.md).
+Tired of typing `uvx`? Install it once with `uv tool install vetto` or `pip install vetto` (Python 3.12 or newer). The rest of this page does that. What vetto asks, how long it takes, and what to do when your server does not start: [first steps](https://github.com/mustafasabahy/vetto/blob/main/docs/first-steps.md).
 
-## Fail or note
+## What it finds
 
-| | What it means | In CI |
+| Kind | For example |
+|---|---|
+| **Crashes and hangs** | a tool that breaks, or takes the whole server down, on an empty, huge, missing or wrong value |
+| **Wrong answers** | output that breaks the tool's own `outputSchema`, and errors that look like good answers |
+| **Security holes** | path traversal, injection, SSRF, leaked secrets, and hidden orders to the AI model. The attacks are harmless |
+| **Broken MCP rules** | every message of your server, checked against the official specification |
+| **Problems in resources and prompts** | each one is read, filled in, and asked for in ways that should fail |
+
+A **fail** is something vetto saw happen twice, the second time in a fresh start of your server. A **note** is worth knowing, and never fails your CI. Each finding comes with one line that shows it again. [All the rules](https://github.com/mustafasabahy/vetto/blob/main/docs/oracles.md), and [how vetto makes its tests](https://github.com/mustafasabahy/vetto/blob/main/docs/techniques/).
+
+## It happens to big teams too
+
+Bugs that vetto helped find in public MCP servers. Every report is open:
+
+| Server | What went wrong | The report |
 |---|---|---|
-| **fail** | vetto saw it happen, and then again in a fresh start of the server: a crash, a hang, an internal error, output that breaks the tool's own `outputSchema`, a broken MUST of the MCP specification, an injection that ran, a secret that came back | the job fails |
-| **note** | worth knowing. For example, the tool accepted input that its own schema forbids (a fail with `--strict`) | the job passes |
+| Microsoft, Azure MCP | One app was drawn as two in the diagram, with no warning | [Fix sent, waiting for review](https://github.com/microsoft/mcp/issues/4461) |
+| SAP, UI5 MCP | Valid files were called invalid, for 14 of 42 versions | [Confirmed by the UI5 team](https://github.com/UI5/mcp-server/issues/489) |
+| SAP, MDK MCP | Errors came back looking like normal answers | [Reported](https://github.com/SAP/mdk-mcp-server/issues/192) |
+| Nx, Nx MCP | A search with no match came back as a server error | [Reported](https://github.com/nrwl/nx-console/issues/3432) |
 
-When something happened once and not again, the report says so. Every finding has the reason, what was expected, what came back, a command that shows it again, and an id (`vf-...`) that stays the same. [All the rules](https://github.com/mustafasabahy/vetto/blob/main/docs/oracles.md).
+<sub>Found in December 2026 with an early version. Two of these four checks are not in today's version, because on other servers they raised too many false alarms. A third is back in a narrower form. These companies do not endorse vetto.</sub>
 
-## What it tests
+## On every change, in GitHub
 
-| Area | What vetto does |
-|---|---|
-| Tools | the smallest and largest allowed value and one step beyond, each kind of valid and invalid value, wrong types, missing and unknown fields, very long text |
-| Resources and prompts | reads each resource, fills in each template, gets each prompt, and asks for things that do not exist |
-| Security | path traversal, command, template and SQL injection and SSRF with harmless payloads; hostile files; whether a random secret in the server's environment comes back; hidden text and orders to the model in descriptions |
-| The protocol | every raw message against JSON-RPC and the MCP version the server speaks (2025-06-18, 2025-11-25 or 2026-07-28), and broken messages that an SDK refuses to send |
-| Tools that write | only when you ask: on a copy in a throwaway container, or on a test account with items that vetto made itself ([how](https://github.com/mustafasabahy/vetto/blob/main/docs/safe-writes.md)) |
-| Changes | `vetto diff` shows which tools are new, gone or described in another way since you looked |
-
-One page per technique is in [docs/techniques](https://github.com/mustafasabahy/vetto/blob/main/docs/techniques/). Servers at an address have [their own limits](https://github.com/mustafasabahy/vetto/blob/main/docs/limits.md#a-server-at-an-address).
-
-### From A to Z, with the gaps named
-
-Every report ends with a table that has a row for each thing your server offers: TESTED, SKIPPED (with the reason and the flag that changes it) or NOT SUPPORTED YET. This is a part of it, shortened, for the official `everything` server:
-
-```
- tools               TESTED            13   echo, get-annotated-message, get-env, …
- tools               SKIPPED            9   gzip-file-as-resource, …   may change data → --allow-side-effects (throwaway data only)
- resources           TESTED             8   demo://resource/static/document/architecture.md, …
- prompts             TESTED             4   simple-prompt, args-prompt, completable-prompt, …
- features            NOT SUPPORTED YET  2   sampling, OAuth login
-```
-
-A tool such as `get_order` is skipped by default, because "order" is also a verb. If it only reads, add `--allow-tool get_order`. More on [what is not tested yet](https://github.com/mustafasabahy/vetto/blob/main/docs/limits.md) and on [the table](https://github.com/mustafasabahy/vetto/blob/main/docs/coverage.md).
-
-## More than a scan
-
-For what a scan leaves out. Nothing here happens unless you ask for it.
-
-| Command | What it does |
-|---|---|
-| `vetto try "python my_server.py"` | opens a page on your computer with a form for each tool, to call them by hand ([how](https://github.com/mustafasabahy/vetto/blob/main/docs/try.md)) |
-| `vetto pick --model qwen3:4b` | asks an AI model your own questions, and shows which tool it picks. The model is one on your computer, or a company's with your key ([how](https://github.com/mustafasabahy/vetto/blob/main/docs/pick.md)) |
-| `vetto load "python my_server.py"` | many calls at the same time: how fast the answers come, and whether they stay right. Only for a server on your computer ([how](https://github.com/mustafasabahy/vetto/blob/main/docs/load.md)) |
-| `vetto packages ./my-server` | known problems in the packages that your server brings along, from pip-audit and npm audit ([how](https://github.com/mustafasabahy/vetto/blob/main/docs/packages.md)) |
-| `vetto scan https://host/mcp` | when the server wants a login (OAuth), vetto offers to open its login page in your browser ([how](https://github.com/mustafasabahy/vetto/blob/main/docs/login.md)) |
-
-## Which tool for which job
-
-| Job | Tool |
-|---|---|
-| Find crashes, broken output and protocol mistakes, on every commit | **vetto** |
-| Look at each message on the wire, answer a tool that asks something, test the login step by step | [MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector) |
-| Known bad packages in a project that is no MCP server | [pip-audit](https://pypi.org/project/pip-audit/), [npm audit](https://docs.npmjs.com/cli/commands/npm-audit) |
-| Does an AI model finish a task of several steps with the tools? | [promptfoo](https://www.promptfoo.dev/docs/configuration/expected-outputs/deterministic/) or [MCPJam](https://github.com/MCPJam/inspector). `vetto pick` looks only at the first tool |
-
-They work well next to each other.
-
-## In CI
-
-`vetto ci .mcp.json` writes `.github/workflows/vetto.yml` for your server and names the repository secrets to add. It commits nothing. By hand it is:
+`vetto ci .mcp.json` writes the workflow for your server. By hand it is:
 
 ```yaml
 - uses: mustafasabahy/vetto@v0
   with:
     target: python my_server.py
-    baseline: vetto.lock.json   # optional: from now on only new findings fail the job
-    upload-sarif: true          # optional: findings show up in GitHub code scanning
+    baseline: vetto.lock.json   # optional: only new findings fail the job
+    upload-sarif: true          # optional: show them in code scanning
 ```
 
-`vetto lock` writes `vetto.lock.json` with today's findings. To accept one finding for good, add a [waiver](https://github.com/mustafasabahy/vetto/blob/main/docs/config.md#baselines-and-waivers) with its id and a reason.
+`vetto lock` writes `vetto.lock.json` with today's findings. To accept one finding for good, add a [waiver](https://github.com/mustafasabahy/vetto/blob/main/docs/config.md#baselines-and-waivers) with a reason.
+
+<details>
+<summary><b>Exit codes</b></summary>
 
 | Exit code | Meaning |
 |---|---|
@@ -140,7 +129,10 @@ They work well next to each other.
 | 3 | a wrong option or config, or a question that nobody was there to answer |
 | 4 | the server did not start or answer |
 
-## Options you may need
+</details>
+
+<details>
+<summary><b>Options you may need</b></summary>
 
 ```bash
 vetto scan "python my_server.py" --quick                      # one minute at most; the default is about three
@@ -158,16 +150,33 @@ Reports are in `vetto-report/`: `summary.md` to read, `run.json` for programs. `
 
 vetto starts the server with the command you give it, so name the Python that has the server's packages: `.venv/bin/python server.py`, or `uv run server.py`.
 
-## Safety
+</details>
 
-- Tools that may write or delete are never called unless you allow it.
-- Security payloads are harmless: a multiplication, or reading `/etc/passwd`. They go only to tools you allowed.
-- The server gets only the variables you pass on, not your whole shell. Secrets are masked in every report.
-- The config of an app in your home folder is read only when you name the app with `--from`.
-- Test only servers that are yours or that you may test. Found a hole in someone else's? Read [responsible disclosure](https://github.com/mustafasabahy/vetto/blob/main/docs/responsible-disclosure.md) first. Found one in vetto? See [SECURITY.md](https://github.com/mustafasabahy/vetto/blob/main/SECURITY.md).
+## More than a scan
 
-## How vetto checks itself
+| Command | What it does |
+|---|---|
+| [`vetto try`](https://github.com/mustafasabahy/vetto/blob/main/docs/try.md) | opens a page with a form for each tool, to call them by hand |
+| [`vetto pick`](https://github.com/mustafasabahy/vetto/blob/main/docs/pick.md) | asks an AI model your own questions, and shows which tool it picks. You choose the model |
+| [`vetto load`](https://github.com/mustafasabahy/vetto/blob/main/docs/load.md) | many calls at once: how fast the answers come, and whether they stay right |
+| [`vetto packages`](https://github.com/mustafasabahy/vetto/blob/main/docs/packages.md) | known problems in the packages that your server brings along |
+| [`vetto diff`](https://github.com/mustafasabahy/vetto/blob/main/docs/techniques/definitions.md) | which tools are new, gone or described in another way since you looked |
+| [a login page](https://github.com/mustafasabahy/vetto/blob/main/docs/login.md) | when a server wants a login (OAuth), vetto offers to open it in your browser |
 
-On every change, vetto has to find the bugs planted in [its own test servers](https://github.com/mustafasabahy/vetto/blob/main/BUGS.md), and has to report no fail on six official servers. The numbers, and what they do not show, are in [docs/precision.md](https://github.com/mustafasabahy/vetto/blob/main/docs/precision.md). If a fail is wrong, please [open an issue](https://github.com/mustafasabahy/vetto/issues): it becomes a test.
+## Safe to run
 
-New checks are plugins: [CONTRIBUTING.md](https://github.com/mustafasabahy/vetto/blob/main/CONTRIBUTING.md) has an example. What changed: [CHANGELOG.md](https://github.com/mustafasabahy/vetto/blob/main/CHANGELOG.md). Website: [vetto.testbot.online](https://vetto.testbot.online). License: Apache-2.0.
+- Tools that may write or delete are skipped until you allow them. To test those too, use [a copy or a test account](https://github.com/mustafasabahy/vetto/blob/main/docs/safe-writes.md).
+- Your server gets only the variables you pass on, and secrets are masked in every report.
+- Test only servers that are yours or that you may test. Found a hole in someone else's? Read [responsible disclosure](https://github.com/mustafasabahy/vetto/blob/main/docs/responsible-disclosure.md) first.
+
+## What it cannot tell you
+
+A clean result is no promise that your server has no bugs. vetto does not know that a price should be 12 and not 21, unless you write it down. It does not test the login itself, sampling or tasks, and we have not tried vetto on Windows yet. Every report lists what was tested, what was skipped and why. Read [the full list](https://github.com/mustafasabahy/vetto/blob/main/docs/limits.md), and [how often vetto is wrong](https://github.com/mustafasabahy/vetto/blob/main/docs/precision.md).
+
+It works well next to other tools: [MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector) to look at each message on the wire, and [promptfoo](https://www.promptfoo.dev/docs/configuration/expected-outputs/deterministic/) or [MCPJam](https://github.com/MCPJam/inspector) to see whether an AI model finishes a task of several steps.
+
+## Help and contribute
+
+Is a fail wrong? Please [open an issue](https://github.com/mustafasabahy/vetto/issues): it becomes a test. New checks are plugins, and [CONTRIBUTING.md](https://github.com/mustafasabahy/vetto/blob/main/CONTRIBUTING.md) has an example. Found a hole in vetto itself? See [SECURITY.md](https://github.com/mustafasabahy/vetto/blob/main/SECURITY.md).
+
+[Apache-2.0](https://github.com/mustafasabahy/vetto/blob/main/LICENSE)
