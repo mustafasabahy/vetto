@@ -6,6 +6,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- A tool that answers forbidden input with "Error: ..." and no `isError: true` gets a note that says so. Before, vetto said that the tool
+  had accepted the input, and with `--strict` that was a fail. What you accepted in a lock file stays accepted.
+
 ## [0.4.0] - 2026-12-27
 
 Four new commands and a login, for what a scan leaves out. The checks and rules of a scan are the same as in 0.3.0, so a server that
