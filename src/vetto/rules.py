@@ -41,6 +41,9 @@ class Rule:
 _VARY = ("This set MAY be empty and MAY change over time (see List Changed Notification), but MUST NOT vary "
          "per-connection or as a side effect of other requests on the connection.")
 
+HTTP, HTTP_ROW = "basic/transports/streamable-http", "HTTP transport rules"
+ORIGIN = "refuse a request whose Origin or Host header is not one of your own. The official SDKs can do it when you switch it on."
+FIXED_KEY = "This is about a login with OAuth. A server with a fixed key of its own does not need it."
 _RULES = [
     Rule("CAP-TOOLS-001", "MUST", ALL,
          "Servers that support tools MUST declare the `tools` capability", "server/tools#capabilities"),
@@ -292,6 +295,74 @@ _RULES = [
     Rule("STDIO-004", "SHOULD", (V2026_07,),
          "Servers SHOULD exit promptly when their standard input is closed or reads return end-of-file.",
          "basic/transports/stdio#shutdown", fix="end the process when reading from stdin returns nothing."),
+    # Streamable HTTP. Which of these can be a fail: the level says so, once vetto.core.evidence.HTTP_IS_CHECKED is true
+    Rule("HTTP-202-001", "MUST", ALL, "the server MUST return HTTP status code 202 Accepted with no body.",
+         "basic/transports#sending-messages-to-the-server", pages={V2026_07: f"{HTTP}#sending-messages"},
+         fix="answer a message without an id with the status 202 and nothing else."),
+    Rule("HTTP-CT-001", "MUST", (V2025_06, V2025_11),
+         "the server MUST either return `Content-Type: text/event-stream`, to initiate an SSE stream, or `Content-Type: "
+         "application/json`, to return one JSON object.", "basic/transports#sending-messages-to-the-server",
+         fix="send the answer as application/json or as text/event-stream.", title="a request gets JSON or an event stream", feature=HTTP_ROW),
+    Rule("HTTP-CT-002", "MUST", (V2026_07,),
+         "If the body is a JSON-RPC request, the server MUST return either `Content-Type: application/json` (a single JSON object) or "
+         "`Content-Type: text/event-stream` (an SSE response stream).", f"{HTTP}#sending-messages",
+         fix="send the answer as application/json or as text/event-stream.", title="a request gets JSON or an event stream", feature=HTTP_ROW),
+    Rule("HTTP-GET-001", "MUST", (V2025_06, V2025_11),
+         "The server MUST either return `Content-Type: text/event-stream` in response to this HTTP GET, or else return HTTP 405 Method "
+         "Not Allowed", "basic/transports#listening-for-messages-from-the-server",
+         fix="answer GET with an event stream, or with the status 405."),
+    Rule("HTTP-SESS-001", "MUST", (V2025_06, V2025_11),
+         "The session ID MUST only contain visible ASCII characters (ranging from 0x21 to 0x7E).", "basic/transports#session-management",
+         fix="use a UUID as the session id.", title="the session id is visible ASCII", feature=HTTP_ROW),
+    Rule("HTTP-SESS-002", "MUST", (V2025_06, V2025_11),
+         "The server MAY terminate the session at any time, after which it MUST respond to requests containing that session ID with "
+         "HTTP 404 Not Found.", "basic/transports#session-management",
+         fix="answer a session id that the server does not know with the status 404: only then does a client start a new session."),
+    Rule("HTTP-PV-001", "MUST", (V2025_06, V2025_11),
+         "If the server receives a request with an invalid or unsupported `MCP-Protocol-Version`, it MUST respond with `400 Bad Request`.",
+         "basic/transports#protocol-version-header", fix="check the MCP-Protocol-Version header, and refuse a version the server does not know."),
+    Rule("HTTP-PV-002", "MUST", (V2026_07,),
+         "If the values do not match, the server MUST reject the request with `400 Bad Request` and a `HeaderMismatch` JSON-RPC error",
+         f"{HTTP}#protocol-version-header", fix="compare the MCP-Protocol-Version header with the _meta field of the request."),
+    Rule("HTTP-PV-003", "MUST", (V2026_07,),
+         "it MUST respond with `400 Bad Request` and an `UnsupportedProtocolVersionError` listing its supported versions",
+         f"{HTTP}#protocol-version-header", fix="send this error with the status 400."),
+    Rule("HTTP-HDR-001", "MUST", (V2026_07,),
+         "Servers that process the request body MUST reject requests where the values specified in the headers do not match the "
+         "corresponding values in the request body.", f"{HTTP}#server-validation",
+         fix="compare the Mcp-Method and Mcp-Name headers with the request."),
+    Rule("HTTP-HDR-002", "MUST", (V2026_07,),
+         "When rejecting a request due to header validation failure, servers MUST return HTTP status `400 Bad Request` and MUST include a "
+         "JSON-RPC error response using the following error code", f"{HTTP}#server-validation",
+         fix="refuse it with the status 400 and the code -32020."),
+    Rule("HTTP-METHOD-001", "MUST", (V2026_07,),
+         "If the server does not implement the requested RPC method, it MUST respond with `404 Not Found` and a JSON-RPC error with code "
+         "`-32601` (`Method not found`).", f"{HTTP}#protocol-version-header", fix="send this error with the status 404."),
+    Rule("HTTP-NOREQ-001", "MUST NOT", (V2026_07,), "The server MUST NOT send independent JSON-RPC requests on this stream.",
+         f"{HTTP}#receiving-messages", fix='answer with "resultType": "input_required" when the server needs something from the client.',
+         title="the server sends no requests", feature=HTTP_ROW),
+    # the official TypeScript SDK 1.x does not look at Origin by default, so these two stay a note for good
+    Rule("HTTP-ORIGIN-001", "MUST", (V2025_11, V2026_07),
+         "If the `Origin` header is present and invalid, servers MUST respond with HTTP 403 Forbidden.",
+         "basic/transports#security-warning", pages={V2026_07: f"{HTTP}#security-&-endpoint"}, note_only=True, fix=ORIGIN),
+    Rule("HTTP-ORIGIN-002", "MUST", (V2025_06,),
+         "Servers MUST validate the `Origin` header on all incoming connections to prevent DNS rebinding attacks",
+         "basic/transports#security-warning", note_only=True, fix=ORIGIN),
+    # a login is optional in MCP, and a server with a fixed key is not what the first two are about
+    Rule("AUTH-WWW-001", "MUST", (V2025_06,),
+         "MCP servers MUST use the HTTP header `WWW-Authenticate` when returning a 401 Unauthorized to indicate the location of the "
+         "resource server metadata URL", "basic/authorization#authorization-server-location", note_only=True, sdk=FIXED_KEY,
+         fix='send WWW-Authenticate: Bearer resource_metadata="<address of the document>" with the status 401.'),
+    Rule("AUTH-DISC-001", "MUST", (V2025_11, V2026_07),
+         "MCP servers MUST implement one of the following discovery mechanisms to provide authorization server location information to "
+         "MCP clients:", "basic/authorization#protected-resource-metadata-discovery-requirements", note_only=True, sdk=FIXED_KEY,
+         pages={V2026_07: "basic/authorization/authorization-server-discovery#protected-resource-metadata-discovery-requirements"},
+         fix="serve /.well-known/oauth-protected-resource, or name its address in the WWW-Authenticate header."),
+    Rule("AUTH-PRM-002", "MUST", ALL,
+         "The Protected Resource Metadata document returned by the MCP server MUST include the `authorization_servers` field containing "
+         "at least one authorization server.", "basic/authorization#authorization-server-location", note_only=True,
+         pages={V2026_07: "basic/authorization/authorization-server-discovery#authorization-server-location"},
+         fix="add authorization_servers to the document."),
 ]
 RULES = {r.id: r for r in _RULES}
 

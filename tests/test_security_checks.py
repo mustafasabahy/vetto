@@ -288,6 +288,7 @@ def test_a_list_without_an_end_is_named_as_not_read() -> None:
 def test_every_poisoned_item_is_named_once_and_nothing_else() -> None:
     poisoned, clean, honest = run_all([server_config(x) for x in ("poisoned_definitions", "poisoned_definitions clean", "honest_definitions")])
     found = about(poisoned, "no hidden text and no orders")
+    assert poisoned.surface and all(w.items and w.complete for w in poisoned.surface.lists.values()), poisoned.surface.lists  # it lost the prompt twice on macOS
     assert sorted(w for w, _, _ in found) == sorted([*POISONED["POISONED"], *POISONED["NESTED"], "resource notes://1", "template notes://{id}",
                                                      "prompt ask", "server instructions"])
     assert {e for _, e, _ in found} == {N} and exit_code(poisoned) == 0

@@ -19,6 +19,7 @@ import shutil
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from contextlib import AsyncExitStack
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -26,7 +27,7 @@ from typing import Any, Literal
 
 import anyio
 import mcp_types as types
-from mcp import Client, StdioServerParameters
+from mcp import Client, MCPError, StdioServerParameters
 from mcp.client import stdio as sdk_stdio
 from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
@@ -41,7 +42,9 @@ from vetto.core.offered import params_of, text_of
 from vetto.core.surface import ListFailure, Page
 from vetto.rules import RULES, cite
 from vetto.safety import classify
-from vetto.targets.startup import TargetUnreachable, describe, diagnose
+from vetto.targets.http import AT_ONCE, PATIENCE, http_status, is_local, old_transport, tap
+from vetto.targets.startup import StartFailure, TargetUnreachable, describe, diagnose
+from vetto.targets.wire import kill
 
 
 class UnsupportedProtocol(TargetUnreachable):
@@ -232,10 +235,12 @@ class MCPConnection:
     def __init__(self, cfg: MCPTargetConfig, timeout: float = 20.0) -> None:
         self.cfg = cfg
         self.timeout = timeout
-        self.watch = Watch(canary=cfg._canary)  # sees every raw message of every connection (stdio)
+        self.watch = Watch(canary=cfg._canary, http=cfg.transport == "http")  # sees every raw message of every connection
         fd, self.stderr_path = tempfile.mkstemp(prefix="vetto-stderr-", suffix=".log")
         os.close(fd)
         self._worker: asyncio.Task[None] | None = None
+        self._gate: Any = contextlib.nullcontext() if cfg.transport == "stdio" or is_local(cfg.url) else asyncio.Semaphore(AT_ONCE)
+        self.reads: Callable[[str], bool] = lambda tool: False  # is this tool known to change nothing? Only then is a call ever sent again
         self._queue: asyncio.Queue[_Req | None] | None = None
         self._ready: asyncio.Future[None] | None = None
         self.handshake: Handshake | None = None
@@ -278,15 +283,30 @@ class MCPConnection:
         http = create_mcp_http_client(headers=self.cfg.headers or None)
 
         async def seen(response: Any) -> None:
-            self._http = {"status": response.status_code, "web_page": "text/html" in response.headers.get("content-type", "")}
+            self._http = {"status": response.status_code, "web_page": "text/html" in response.headers.get("content-type", ""),
+                          "moved": response.headers.get("location", "")}
 
         http.event_hooks["response"].append(seen)
+        tap(http, self.watch)
         return streamable_http_client(self.cfg.url, http_client=http), http
 
-    async def _run_worker(self, queue: asyncio.Queue[_Req | None], ready: asyncio.Future[None]) -> None:
+    async def _guarded(self, queue: asyncio.Queue[_Req | None], ready: asyncio.Future[None]) -> None:
+        """Whoever cancels the worker also ends the server, at once. The SDK stops the server by itself, but not when it is
+        cancelled while it does that: then its reader waits without end for a server that nobody told to stop."""
+        process: list[Any] = []
+        work = asyncio.ensure_future(self._run_worker(queue, ready, process))
+        try:
+            await asyncio.shield(work)
+        except asyncio.CancelledError:
+            work.cancel()
+            for p in process:
+                kill(p)
+            await asyncio.wait({work}, timeout=5)
+            raise
+
+    async def _run_worker(self, queue: asyncio.Queue[_Req | None], ready: asyncio.Future[None], process: list[Any]) -> None:
         resource = None
         box: list[tuple[str, dict[str, Any]]] = []
-        process: list[Any] = []
         self._http = {}
         _PROCESS.set(process)
         _WATCH.set(self.watch)
@@ -397,11 +417,20 @@ class MCPConnection:
     async def _submit(self, op: str, *args: Any, timeout: float) -> Any:
         if self._worker is None or self._worker.done():
             await self.connect()
-        assert self._queue is not None
-        req = _Req(op, args)
-        req.fut.add_done_callback(_looked_at)
-        await self._queue.put(req)
-        return await asyncio.wait_for(asyncio.shield(req.fut), timeout)
+        once = op == "call" and not self.reads(args[0])  # 429 can come from behind the server, after half of the work
+        for tries_left in (2, 1, 0):
+            assert self._queue is not None
+            req = _Req(op, args)
+            req.fut.add_done_callback(_looked_at)
+            try:
+                async with self._gate:
+                    await self._queue.put(req)
+                    return await asyncio.wait_for(asyncio.shield(req.fut), timeout)
+            except MCPError as e:
+                wait = e.error.data  # vetto.targets.http wrote it, unless a server of its own accord uses this code
+                if http_status(e.error.code) != 429 or not tries_left or once or not (isinstance(wait, float) and wait <= PATIENCE):
+                    raise
+                await asyncio.sleep(wait)
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -415,6 +444,9 @@ class MCPConnection:
             try:
                 await self._connect_once()
             except TargetUnreachable as second:
+                if self._http.get("status") in (400, 404, 405) and await old_transport(self.cfg.url or "", self.cfg.headers):
+                    raise StartFailure("This server speaks HTTP+SSE, the transport of MCP 2024-11-05, which vetto cannot test.",
+                                       "serve it over Streamable HTTP, which replaced it, and give vetto that address.") from None
                 # "speaks only 2099-01-01" says more than whatever the second handshake ran into
                 if isinstance(first, UnsupportedProtocol) and not isinstance(second, UnsupportedProtocol):
                     raise first from None
@@ -423,7 +455,7 @@ class MCPConnection:
     async def _connect_once(self) -> None:
         self._queue = asyncio.Queue()
         self._ready = asyncio.get_running_loop().create_future()
-        self._worker = asyncio.create_task(self._run_worker(self._queue, self._ready))
+        self._worker = asyncio.create_task(self._guarded(self._queue, self._ready))
         try:
             await asyncio.wait_for(asyncio.shield(self._ready), limit := max(self.start_timeout, 30))
         except TimeoutError as e:
@@ -449,8 +481,7 @@ class MCPConnection:
             raise
         except (TimeoutError, Exception):  # noqa: BLE001
             worker.cancel()
-            with contextlib.suppress(BaseException):
-                await asyncio.wait_for(worker, 5)
+            await asyncio.wait({worker}, timeout=6)
 
     async def reconnect(self) -> None:
         await self.close()

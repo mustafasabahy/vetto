@@ -37,6 +37,7 @@ from vetto.core.conformance import (
 from vetto.core.crashlog import HIDDEN_CRASH_FAILS, MISTAKES
 from vetto.core.evidence import case_level, level_of, stamp
 from vetto.core.frames import as_message
+from vetto.core.http_probes import http_cases
 from vetto.core.ledger import Ledger
 from vetto.core.models import (
     TOOL_CALL,
@@ -63,6 +64,7 @@ from vetto.core.technique import GenerationContext, all_techniques
 from vetto.rules import RULES, applies, cite
 from vetto.safety import is_allowed
 from vetto.targets.base import CaseSkipped, Target
+from vetto.targets.http import AT_ONCE, is_local
 from vetto.techniques._common import new_case, refs
 
 ProgressFn = Callable[[str, int, int], None]
@@ -323,8 +325,10 @@ class Runner:
             self._announce(cases)
             silent: Counter[str] = Counter()  # requests in a row that got no answer, by method
             todo, total = by_value(cases) if self._deadline else list(cases), len(cases)
-            raw = planned and "protocol" in cfg.techniques and cfg.target.mcp is not None and cfg.target.mcp.transport == "stdio"
+            raw = planned and "protocol" in cfg.techniques and cfg.target.mcp is not None
             untouched = {c.calls[0].tool for c in todo if c.calls}
+            if planned and "concurrency" in cfg.techniques and (mcp := cfg.target.mcp) and mcp.transport == "http" and not is_local(mcp.url):
+                run.notes.append(f"Parallel calls were not tested: vetto sends a server that is not on this computer {AT_ONCE} requests at a time.")
             while todo:
                 case = todo.pop(0)
                 if self._left(0.8 if raw and not untouched else 1.0) == 0:  # every tool was tried: the raw messages get their share
@@ -538,7 +542,15 @@ class Runner:
         safe = {t.name for t in run.tools if t.risk == Risk.SAFE}
         logs = (watch.logged or {}).get("params", {})
         done: dict[str, CaseResult] = {}
-        cases = wire_cases(surface, self._slow, {k: logs.get(k) or {} for k in ("name", "arguments")} if logs.get("name") in safe else None)
+        log_call = {k: logs.get(k) or {} for k in ("name", "arguments")} if logs.get("name") in safe else None
+        mcp = self.cfg.target.mcp
+        if mcp and mcp.transport == "http":
+            cases = wire_cases(surface, self._slow, log_call, http=True, rough=self.cfg.safety.broken_messages or is_local(mcp.url))
+            cases += http_cases(surface, mcp)
+            for c in cases:
+                c.meta["http"] = True
+        else:
+            cases = wire_cases(surface, self._slow, log_call)
         for breaks in (False, True):  # messages that follow the protocol, then the others: most servers take each lot well
             lot = [c for c in cases if c.meta["wire"] and c.meta.get("greet", True) and c.meta["breaks"] == breaks]
             self.progress("raw messages", 0, len(cases))

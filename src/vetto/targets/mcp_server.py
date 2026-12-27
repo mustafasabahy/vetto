@@ -20,6 +20,7 @@ from vetto.core.ledger import answer_of, as_asked, dicts, fields_of, plain, purp
 from vetto.core.models import (
     TOOL_CALL,
     Observation,
+    Risk,
     StepOutcome,
     Surface,
     TargetKind,
@@ -32,6 +33,8 @@ from vetto.core.probes import raw_command
 from vetto.core.surface import LISTS, Page, items_of, raw_items, walk
 from vetto.core.toolspec import Seen, usable_schema
 from vetto.targets.base import CaseSkipped, Target
+from vetto.targets.http import http_status
+from vetto.targets.http_wire import play_http
 from vetto.targets.mcp_conn import (
     Answer,
     MCPConnection,
@@ -60,6 +63,7 @@ class MCPServerTarget(Target):
     def __init__(self, cfg: MCPTargetConfig, timeout: float = 20.0) -> None:
         self.cfg = cfg
         self.conn = MCPConnection(cfg, timeout=timeout)
+        self.conn.reads = lambda tool: {t.risk for t in self._tools if t.name == tool} == {Risk.SAFE}
         self.timeout = timeout
         self._restart = asyncio.Lock()  # concurrent calls that all see a dead server restart it once
         self._tools: list[ToolSpec] = []
@@ -165,6 +169,8 @@ class MCPServerTarget(Target):
         self.crashed = None
         if before and (rec.is_error or rec.protocol_error or rec.timed_out):
             rec.refused = inside.cause(before, f"{rec.result_text}\n{rec.protocol_error}\n{self.conn.log_since(start)}", args)
+        if status := http_status(rec.protocol_error_code):
+            rec.refused = (f"HTTP {status} came back instead of an MCP answer, from the server or from a proxy in front of it", "")
         if method == TOOL_CALL:
             self._check_output_schema(tool, rec, answer)
             (seen := self._seen.setdefault(tool, Seen())).add(args, rec, answer)
@@ -175,6 +181,8 @@ class MCPServerTarget(Target):
                     seen.crashes.setdefault(found, args)
             if rec.protocol_error_code == MISSING_REQUIRED_CLIENT_CAPABILITY:
                 self.needs_client.add(tool)
+            if status == 500 and not self._parallel and self.conn.reads(tool):
+                await self._breaks_on(tool, args, seen, timeout)
         alive = True
         if rec.protocol_error or rec.timed_out:
             # after a timeout the server may still be busy with calls queued behind this one (a handler that
@@ -188,6 +196,16 @@ class MCPServerTarget(Target):
                     if not await self.conn.alive():
                         await self.conn.reconnect()
         return rec, alive
+
+    async def _breaks_on(self, tool: str, args: dict[str, Any], seen: Seen, timeout: float | None) -> None:
+        """HTTP 500 for this input again, while the tool works in between: then it is the input, not a proxy that had a bad moment."""
+        if seen.breaks_on is not None or seen.good in (None, args) or seen.tries == 3:
+            return
+        seen.tries += 1
+        between, _ = await self.conn.call(tool, seen.good or {}, timeout)
+        if not (between.is_error or between.protocol_error or between.timed_out):
+            again, _ = await self.conn.call(tool, args, timeout)
+            seen.breaks_on = args if http_status(again.protocol_error_code) == 500 else None
 
     def _allow(self, tool: str, args: dict[str, Any]) -> None:
         if self.refuse is not None and (why := self.refuse(tool, args)):
@@ -239,7 +257,7 @@ class MCPServerTarget(Target):
         return obs
 
     async def _raw(self, case: TestCase, obs: Observation) -> None:
-        """A script for the raw client. The connection of the scan is closed first: a server may not run twice at once."""
+        """A script for the raw client. On stdio the connection of the scan is closed first: a server may not run twice at once."""
         if why := case.meta.get("why_not"):
             raise CaseSkipped(why)
         ex = self._rehearsed.pop(case.id, None)
@@ -254,9 +272,11 @@ class MCPServerTarget(Target):
         for m in (m for script in scripts for m in script if isinstance(m, dict) and m.get("method") == TOOL_CALL):
             params = m.get("params")
             self._allow(str(params.get("name")), params.get("arguments") or {}) if isinstance(params, dict) else None
-        await self.conn.close()
         hs = self.conn.handshake
         assert hs is not None
+        if self.cfg.transport == "http":
+            return await play_http(self.cfg, hs.version, scripts, greet=greet, limit=self._limit, capabilities=hs.capabilities)
+        await self.conn.close()
         return await play(self.cfg, hs.version, scripts, greet=greet, limit=self._limit, capabilities=hs.capabilities, grace=grace)
 
     async def rehearse(self, cases: list[TestCase]) -> list[TestCase]:

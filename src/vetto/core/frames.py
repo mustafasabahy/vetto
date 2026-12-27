@@ -1,7 +1,7 @@
-"""Judges every raw message of a stdio connection by the rules of JSON-RPC and MCP.
+"""Judges every raw message of a connection by the rules of JSON-RPC and MCP.
 
-A Watch reads the lines of both directions as they pass, so it sees what the SDK drops, repairs or refuses. It keeps no
-traffic: for each rule it counts the messages it could check, and holds the first one that broke it. Which rules belong
+A Watch reads the messages of both directions as they pass, so it sees what the SDK drops, repairs or refuses: line by line
+on stdio, whole on HTTP. It keeps no traffic: for each rule it counts the messages it could check, and holds the first one that broke it. Which rules belong
 to the negotiated version is decided later, see ``vetto.rules``.
 """
 
@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import time
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -57,8 +58,9 @@ def short(value: Any, limit: int = 120) -> str:
 
 
 class Watch:
-    def __init__(self, version: str = "", capabilities: dict[str, Any] | None = None, canary: dict[str, str] | None = None) -> None:
-        self.version, self.capabilities = version, capabilities  # None: not known yet
+    def __init__(self, version: str = "", capabilities: dict[str, Any] | None = None, canary: dict[str, str] | None = None,
+                 http: bool = False) -> None:
+        self.version, self.capabilities, self.http = version, capabilities, http  # None: not known yet
         self.seen: Counter[str] = Counter()
         self.broken: dict[str, Break] = {}
         self.canary = {name: needles(value) for name, value in (canary or {}).items()}
@@ -106,6 +108,32 @@ class Watch:
             if line.strip():
                 (self._sent if sent else self._received)(line)
         return lines
+
+    def whole(self, message: bytes, sent: bool) -> None:
+        """One message of HTTP. It may stand on many lines there."""
+        if message.strip():
+            (self._sent if sent else self._received)(message)
+
+    def answer(self, method: str, message: dict[str, Any] | None, status: int, headers: Mapping[str, str]) -> None:
+        """How HTTP itself answered a request with this method, which carried this message. A 4xx or 5xx is a refusal, and a
+        proxy can send one in the server's place: it breaks none of these rules."""
+        kind = headers.get("content-type", "").partition(";")[0].strip().lower()
+        if method == "GET" and status < 300:  # 404 is right for a session that ended, and what a second replica says
+            self._check("HTTP-GET-001", None if kind == "text/event-stream" else
+                        f"GET gets HTTP {status} with the content type {kind or 'none'!r}")
+        if method != "POST" or message is None or status >= 300:
+            return
+        if "method" in message and "id" in message:
+            for rule in ("HTTP-CT-001", "HTTP-CT-002"):
+                self._check(rule, None if kind in ("application/json", "text/event-stream") else
+                            f"{message['method']} gets HTTP {status} with the content type {kind or 'none'!r}", message)
+        else:
+            size = headers.get("content-length", "0")
+            self._check("HTTP-202-001", f"{message.get('method', 'an answer')} gets HTTP {status}" if status != 202 else
+                        f"{message.get('method', 'an answer')} gets HTTP 202 with a body of {size} bytes" if size != "0" else None)
+        if (session := headers.get("mcp-session-id")) is not None:
+            self._check("HTTP-SESS-001", None if session and all("!" <= c <= "~" for c in session) else
+                        "The session id holds characters other than visible ASCII", message)
 
     def _check(self, rule: str, problem: str | None, request: dict[str, Any] | None = None) -> None:
         self.seen[rule] += 1
@@ -157,7 +185,7 @@ class Watch:
         m = as_message(line)
         self._look(line, m)
         if m is None:
-            if len(self.noise) < 50:
+            if len(self.noise) < 50 and not self.http:
                 self.noise.append(line.decode("utf-8", "replace").strip()[:2000])
             return
         try:
@@ -175,7 +203,7 @@ class Watch:
 
     def _request(self, m: dict[str, Any], method: str) -> None:
         self._check("RPC-ID-001", f"The server sends a {method} request with the id null" if m["id"] is None else None)
-        self._check("STDIO-003", f"The server sends the client a {method} request")
+        self._check("HTTP-NOREQ-001" if self.http else "STDIO-003", f"The server sends the client a {method} request")
         needs = ASKS_FOR.get(method)
         self._check("LC-CAP-001", f"The server sends {method}, but the client did not declare {needs}"
                     if needs and needs not in self._client else None)
@@ -232,7 +260,7 @@ class Watch:
         request = self._requests.get(k)
         method = str(request["method"]) if request else ""
         has_result, error = "result" in m, m.get("error")
-        if m.get("id") is None and self._notified and not self._sent_garbage:
+        if m.get("id") is None and self._notified and not self._sent_garbage and not self.http:  # HTTP: see HTTP-202-001
             self._check("RPC-NOTIF-001", f"The server answers a message that has no id: {short(m)}")
         elif request is None and (has_result or m.get("id") is not None) and not self._sent_garbage and k not in self._cancelled:
             twin = next((r for r in self._requests if r and str(r[1]) == str(m.get("id"))), None)

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from vetto.core.conformance import _result
+from vetto.core.evidence import capped
 from vetto.core.frames import META, Watch, short
 from vetto.core.models import (
     TOOL_CALL,
@@ -40,12 +41,16 @@ MIN_SLOW = 0.5  # seconds a tool must take before vetto can cancel it in the mid
 Found = tuple[str | None, str]  # the broken rule, or None when no rule says so, and what happened
 
 
+def no_judge(ex: Any, p: dict[str, Any]) -> None:
+    """All that matters is that the server goes on answering."""
+
+
 @dataclass(frozen=True)
 class Probe:
     title: str
     why: str
     sent: str  # what was sent, for "the server process ends after …"
-    judge: Callable[[Any, dict[str, Any]], Found | str | None] = lambda ex, p: None  # a text: not decided, and why
+    judge: Callable[[Any, dict[str, Any]], Found | str | None] = no_judge  # a text: not decided, and why
     feature: str = ""  # the row of the coverage table it decides
     rules: tuple[str, ...] = ()  # a version that has none of them does not get this probe; (): it is for every version
     breaks: bool = False  # the message breaks the protocol. Without a rule for that, a server that gives up is only a note
@@ -220,7 +225,13 @@ def _case(name: str, script: list[Any], params: dict[str, Any] | None = None, **
                     tags=["spec"], meta={"wire": script, "breaks": p.breaks, **({"feature": p.feature} if p.feature else {}), **meta})
 
 
-def wire_cases(s: Surface, slow: tuple[str, dict[str, Any], float] | None, logs: dict[str, Any] | None) -> list[TestCase]:
+# Over HTTP the raw client opens no stream but the one of its request, and some of these are about stdin. "notified" is for HTTP
+STDIO_ONLY = ("no_id", "cancel", "quiet", "subscribe", "listen", "closes")
+ROUGH = ("not_json", "early", "big", "same_id", "old_jsonrpc")  # not for a server of somebody else, unless the user asks for it
+
+
+def wire_cases(s: Surface, slow: tuple[str, dict[str, Any], float] | None, logs: dict[str, Any] | None, *, http: bool = False,
+               rough: bool = True) -> list[TestCase]:
     """slow: a read-only tool, its arguments and the seconds it took. logs: the call of a read-only tool that logs."""
     v, modern, caps = s.protocol_version, s.protocol_version == MODERN, s.capabilities
     end = {"id": END, "method": "server/discover" if modern else "ping"}
@@ -270,7 +281,10 @@ def wire_cases(s: Surface, slow: tuple[str, dict[str, Any], float] | None, logs:
         out.append(_case("subscribe", [{"id": 1, "method": "resources/subscribe", "params": uri},
                                        {"id": 2, "method": "resources/unsubscribe", "params": uri}, end], uri))
     out.append(_case("old_jsonrpc", [json.dumps({"jsonrpc": "1.0", **listing}), 0.3, end]))
-    return [c for c in out if not (r := PROBES[c.oracles[0].params["probe"]].rules) or any(applies(x, v) for x in r)]
+    # from 2026-07-28 on a client cancels over HTTP by closing the stream
+    left_out = (STDIO_ONLY + (("cancel_unknown",) if modern else ()) if http else ()) + (() if rough else ROUGH)
+    return [c for c in out if (name := c.oracles[0].params["probe"]) not in left_out
+            and (not (r := PROBES[name].rules) or any(applies(x, v) for x in r))]
 
 
 MESSAGES = [r.id for r in RULES.values() if r.title]  # rules for every message of the scan
@@ -300,14 +314,15 @@ def message_result(rule: str, watch: Watch, s: Surface, tools: list[ToolSpec], c
     end = {"id": END, "method": "server/discover" if v == MODERN else "ping"}
     why = f"vetto checked {watch.seen[rule]} message(s)."
     greet = found is None or (found.greet if found.script else (found.request or {}).get("method") != "initialize")
-    meta: dict[str, Any] = {"greet": greet, **({"feature": r.feature} if r.feature else {})}
+    meta: dict[str, Any] = {"greet": greet, **({"feature": r.feature} if r.feature else {}), **({"http": True} if watch.http else {})}
+    proven = r.level == Evidence.FAIL and not capped(meta)
     after = watch.progressed if rule == "PROG-003" else None  # silence after the answer: somebody has to listen for it
     script = found.script or _resend(found.request, end) if found else _resend(after, end) if after else []
     tool = next((x["params"].get("name") for x in script if isinstance(x, dict) and x.get("method") == TOOL_CALL), None)
-    if script and r.level == Evidence.FAIL and not doubt and tool not in {t.name for t in tools if t.risk != Risk.SAFE}:
+    if script and proven and not doubt and tool not in {t.name for t in tools if t.risk != Risk.SAFE}:
         return new_case("protocol", r.title, why, [], [OracleRef(name="wire", params={"probe": "again", "rule": rule})],
                         severity=Severity.MEDIUM, tags=["spec"], meta={"wire": script, **meta})
-    once = f" (seen once: {doubt or f'{tool!r} may change data, so vetto did not call it again'})" if r.level == Evidence.FAIL else ""
+    once = f" (seen once: {doubt or f'{tool!r} may change data, so vetto did not call it again'})" if proven else ""
     return _result(r.title, why, "As the specification says.", found.what + once if found else None, rule=rule, version=v, oracle="wire",
                    reproduce=raw_command(cli, script, greet) if found else "", **meta)
 

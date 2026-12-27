@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from vetto.analysis.environment import judge
+from vetto.core.http_probes import BY_STATUS, plain
 from vetto.core.models import (
     Evidence,
     Expectation,
@@ -21,10 +22,11 @@ from vetto.core.models import (
 )
 from vetto.core.offered import COMPLETE, READ, answer_problem, completion_values, scheme_problem
 from vetto.core.oracle import Oracle, OracleContext, register
-from vetto.core.probes import END, PROBES
+from vetto.core.probes import END, PROBES, no_judge
 from vetto.core.surface import LISTS
 from vetto.core.toolspec import name_problem, schema_problem
 from vetto.rules import RULES, applies, cite
+from vetto.targets.wire import HELLO
 
 
 def version_of(ctx: OracleContext) -> str:
@@ -235,13 +237,16 @@ class Wire(Oracle):
     async def evaluate(self, case: TestCase, obs: Observation, params: dict[str, Any], ctx: OracleContext) -> OracleResult:
         probe, ex, limit = PROBES[params["probe"]], obs.exchange, obs.meta["limit"]
         if not ex.greeted:
-            return self.skip(f"The raw client got no valid answer to its first message within {limit:g} s.")
+            return self.skip(plain(ex, HELLO) or f"The raw client got no valid answer to its first message within {limit:g} s.")
         why, severity, level = "", Severity.CRITICAL, Evidence.FAIL
         if probe.breaks and not probe.rules:
             why, severity, level = f" The client broke the protocol first, so a server may give up. {probe.sdk}", Severity.LOW, Evidence.NOTE
         if ex.ended:
             last = next((f' Its last words: "{line.strip()[:200]}".' for line in reversed(ex.stderr.splitlines()) if line.strip()), "")
             return self.fail(f"The server process ends after {probe.sent} ({ex.ended}).{last}{why}".strip(), severity, level=level)
+        # what broken input gets is only of interest when it stops the server, and that shows in the request after it
+        if doubt := plain(ex, END) or (plain(ex, 1) if probe.judge not in (no_judge, *BY_STATUS) else ""):
+            return self.skip(doubt)
         if END in ex.silent:
             if not ex.received():
                 return self.skip(f"The server sent nothing within {limit:g} s. Not a finding; raise --timeout to test it.")

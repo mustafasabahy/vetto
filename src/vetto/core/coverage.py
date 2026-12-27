@@ -17,6 +17,7 @@ from typing import Literal
 from vetto.config import Config
 from vetto.core import inside
 from vetto.core.canary import FEATURE as ENVIRONMENT
+from vetto.core.http_probes import LOGIN, REBINDING, TRANSPORT
 from vetto.core.models import (
     TOOL_CALL,
     CaseResult,
@@ -34,6 +35,7 @@ from vetto.core.scenario import draft
 from vetto.core.surface import LISTS, MODERN
 from vetto.core.toolspec import wants_key
 from vetto.safety import is_allowed, slow_by_design
+from vetto.targets.http import is_local
 
 Status = Literal["TESTED", "SKIPPED", "NOT SUPPORTED YET"]
 TESTED: Status = "TESTED"
@@ -70,6 +72,16 @@ PROTOCOL = {
     "subscriptions": ("opened and closed; vetto causes no change, so no change notification is tested",
                       "the server declares nothing to subscribe to"),
 }
+
+# The same for a server at an address, on top of those above. Where vetto does less than on stdio, INSTEAD says it
+HTTP = {
+    TRANSPORT: ("", "the selected techniques leave it out"),
+    REBINDING: ("", "the selected techniques leave it out"),
+    LOGIN: ("only what a client can find out about it; vetto does not log in", "vetto was given no header, and got in without one"),
+}
+INSTEAD = {"subscriptions": "vetto opens no subscription over HTTP",
+           "cancellation": "over HTTP vetto cancels no call that is still running"}
+ROUGH = "no messages that break the protocol: the server is not on this computer"
 
 # Checks of what a server gives away and says about itself: why there is no result, and what changes that
 SECURITY = {ENVIRONMENT: ("the selected techniques leave it out", "drop --techniques / techniques:"),
@@ -277,15 +289,22 @@ def _protocol(run: RunResult, surface: Surface, cfg: Config) -> list[CoverageRow
     caps, rows = surface.capabilities, []
     declared = {"logging": ["logging"] if "logging" in caps else [], "subscriptions": [
         f"{k}.{x}" for k, v in caps.items() if isinstance(v, dict) for x in ("subscribe", "listChanged") if v.get(x)]}
-    for name, (limits, nothing) in PROTOCOL.items():
+    mcp = cfg.target.mcp
+    http = mcp is not None and mcp.transport == "http"
+    for name, (limits, nothing) in {**PROTOCOL, **(HTTP if http else {})}.items():
         detail = f"{DECLARED}: {', '.join(declared[name])}" if declared.get(name) else ""
         mine = [r for r in run.results if r.case.meta.get("feature") == name or (name == RAW and "wire" in r.case.meta)]
         why = next((r.skip_reason for r in mine if r.skip_reason), None)
         status, reason, unlock = SKIPPED, why or nothing, ""
-        if surface.unsupported or (cfg.target.mcp and cfg.target.mcp.transport != "stdio"):
-            status, reason = UNSUPPORTED, "vetto reads and sends raw messages on stdio only"
-        elif any(r.verdict in DECIDED for r in mine):
+        tested = any(r.verdict in DECIDED for r in mine)
+        if surface.unsupported:
+            status, reason = UNSUPPORTED, "vetto does not speak this version"
+        elif http and name in INSTEAD and not (name == "subscriptions" and not declared[name]):
+            status, reason = TESTED if tested else UNSUPPORTED, INSTEAD[name]
+        elif tested:
             status, reason = TESTED, limits
+            if name == RAW and http and mcp and not (is_local(mcp.url) or cfg.safety.broken_messages):
+                reason, unlock = ROUGH, "--broken-messages"
         elif why and why.startswith(TIME_LIMIT):
             reason, unlock = "the time limit ended first", "--full"
         elif name == "subscriptions" and declared[name] and surface.protocol_version != MODERN:

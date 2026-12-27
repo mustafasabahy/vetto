@@ -1,4 +1,4 @@
-"""A raw stdio client. It sends what the SDK refuses to send, and keeps every line that comes back.
+"""A raw client, here for stdio and in vetto.targets.http_wire for HTTP. It sends what the SDK refuses to send, and keeps every line that comes back.
 
 It plays a script, a list of steps that ``vetto replay --raw`` takes too:
 
@@ -53,6 +53,8 @@ class Exchange:
     silent: list[Any] = field(default_factory=list)  # ids of requests that got no answer in time
     closing: float | None = None  # seconds the process lived on after its stdin was closed; None: it had to be killed
     stderr: str = ""
+    http: dict[Any, Any] = field(default_factory=dict)  # id, path or method of a step -> vetto.targets.http_wire.Reply
+    session: str = ""  # HTTP: the session id of the server
 
     def received(self) -> list[tuple[float, dict[str, Any]]]:
         return [(at, m) for at, sent, line in self.lines if not sent and (m := as_message(line)) is not None]
@@ -93,44 +95,35 @@ def hello(version: str) -> list[dict[str, Any]]:
         {"method": "notifications/initialized"}]
 
 
-class _Wire:
-    def __init__(self, process: Any, watch: Watch) -> None:
-        self.process, self.watch, self.out, self._start = process, watch, Exchange(watch), time.monotonic()
-        self._news, self._eof = asyncio.Event(), False
-        self._reader = asyncio.create_task(self._read())
+class Player:
+    """Plays a script. How a message gets to the server and back is what the two transports differ in."""
 
-    async def _read(self) -> None:
-        with contextlib.suppress(*GONE):
-            while True:
-                data = await self.process.stdout.receive()
-                at = time.monotonic() - self._start
-                self.out.lines += [(at, False, line) for line in self.watch.feed(data, False) if line.strip()]
-                self._news.set()
-        self._eof = True
-        self._news.set()
+    def __init__(self, watch: Watch) -> None:
+        self.watch, self.out, self._start = watch, Exchange(watch), time.monotonic()
+        self.news, self.ended = asyncio.Event(), ""  # ended: how the server went away
+        self.over: set[Any] = set()  # HTTP: requests that nothing more will come for
+
+    def note(self, line: str | bytes, sent: bool) -> None:
+        self.out.lines.append((time.monotonic() - self._start, sent, line.encode() if isinstance(line, str) else line))
+
+    async def send(self, line: str, seconds: float, how: dict[str, Any] | None = None, ident: Any = None) -> bool:
+        """how: what a step says under "http". ident: the id of a request in the script. False: it could not be sent."""
+        raise NotImplementedError
+
+    async def stop(self, grace: float) -> None:
+        raise NotImplementedError
 
     async def until(self, done: Callable[[], Any], seconds: float) -> bool:
         """Wait for something to be true. False: it took too long, or the server is gone."""
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(seconds):
                 while not done():
-                    if self._eof:
+                    if self.ended:
                         return False
-                    self._news.clear()
-                    await self._news.wait()
+                    self.news.clear()
+                    await self.news.wait()
                 return True
         return False
-
-    async def send(self, line: str, seconds: float) -> bool:
-        data = line.encode() + b"\n"
-        self.out.lines.append((time.monotonic() - self._start, True, data[:-1]))
-        self.watch.feed(data, True)
-        try:
-            async with asyncio.timeout(seconds):
-                await self.process.stdin.send(data)
-        except (TimeoutError, *GONE):
-            return False
-        return True
 
     async def play(self, steps: list[Any], version: str, limit: float) -> None:
         out = self.out
@@ -140,22 +133,59 @@ class _Wire:
             if isinstance(step, (int, float)):
                 await self.until(lambda: False, step)
                 continue
-            message = filled(step, version) if isinstance(step, dict) else as_message(step.encode()) or {}
+            how = step.get("http") if isinstance(step, dict) else None
+            message = filled({k: v for k, v in step.items() if k != "http"}, version) if isinstance(step, dict) else \
+                as_message(step.encode()) or {}
             ident = message.get("id")
             if out.turn and isinstance(step, dict):
                 message |= {"id": out.ident(ident)} if "id" in message else {}
                 if "requestId" in (params := message.get("params") or {}):
                     message["params"] = {**params, "requestId": out.ident(params["requestId"])}
-            went = await self.send(json.dumps(message) if isinstance(step, dict) else step, limit)
-            waits = "id" in message and "method" in message and (not isinstance(after, (int, float)) or not went)
-            if waits and not await self.until(lambda i=ident: out.answer(i), limit if went else 0):  # type: ignore[misc]
-                out.silent.append(ident)
-            if self._eof:
+            asks = "id" in message and "method" in message
+            self.over.discard(ident)
+            went = await self.send(json.dumps(message) if isinstance(step, dict) else step, limit, how, ident if asks else None)
+            waits = asks and (not isinstance(after, (int, float)) or not went)
+            if waits:
+                await self.until(lambda i=ident: out.answer(i) or i in self.over, limit if went else 0)  # type: ignore[misc]
+                if not out.answer(ident) and ident not in out.http:
+                    out.silent.append(ident)
+            if self.ended:
                 break
-        if self._eof:
+        out.ended = self.ended
+
+
+class _Wire(Player):
+    def __init__(self, process: Any, watch: Watch) -> None:
+        super().__init__(watch)
+        self.process = process
+        self._reader = asyncio.create_task(self._read())
+
+    async def _read(self) -> None:
+        with contextlib.suppress(*GONE):
+            while True:
+                for line in self.watch.feed(await self.process.stdout.receive(), False):
+                    if line.strip():
+                        self.note(line, False)
+                self.news.set()
+        self.ended = "it closed its stdout"
+        self.news.set()
+
+    async def send(self, line: str, seconds: float, how: dict[str, Any] | None = None, ident: Any = None) -> bool:
+        data = line.encode() + b"\n"
+        self.note(data[:-1], True)
+        self.watch.feed(data, True)
+        try:
+            async with asyncio.timeout(seconds):
+                await self.process.stdin.send(data)
+        except (TimeoutError, *GONE):
+            return False
+        return True
+
+    async def play(self, steps: list[Any], version: str, limit: float) -> None:
+        await super().play(steps, version, limit)
+        if self.ended:
             await sdk_stdio._wait_for_process_exit(self.process, 1)
-            code = self.process.returncode
-            out.ended = "it closed its stdout" if code is None else f"exit code {code}"
+            self.out.ended = self.ended if (code := self.process.returncode) is None else f"exit code {code}"
 
     async def stop(self, grace: float) -> None:
         """Close stdin, give the server a moment, then end everything it started."""
@@ -168,7 +198,26 @@ class _Wire:
         await sdk_stdio._stop_server_process(self.process)
 
 
-def _kill(process: Any) -> None:
+async def run_scripts(wire: Player, version: str, scripts: list[list[Any]], greet: bool, limit: float, grace: float) -> list[Exchange]:
+    """One script after the other on one connection, which ends then."""
+    played, first = list[Exchange](), hello(version) if greet else []
+    waits = sum(s for script in scripts for s in script if isinstance(s, (int, float)))
+    with contextlib.suppress(TimeoutError):
+        async with asyncio.timeout((2 + len(scripts)) * limit + waits):
+            for script in scripts:
+                if played:
+                    wire.out = Exchange(wire.watch, played[0].hello, len(played), session=wire.out.session)
+                played.append(wire.out)
+                await wire.play([*first, *script], version, limit)
+                first, played[0].hello = [], played[0].hello or wire.out.answer(HELLO)
+                if wire.out.ended or wire.out.silent:
+                    break
+    wire.out.greeted = not greet or "result" in (wire.out.hello or {})
+    await wire.stop(grace)
+    return played
+
+
+def kill(process: Any) -> None:
     """The last word, without waiting for anything: also what the server started and left behind."""
     if sys.platform == "win32":  # pragma: no cover - the job object of the SDK ends the tree
         sdk_stdio.close_process_job(process)
@@ -177,6 +226,8 @@ def _kill(process: Any) -> None:
         for wait in (0.02, 0):  # a second time for a child that was just being started, which the first one can miss
             os.killpg(process.pid, signal.SIGKILL)  # the server leads a group of its own
             time.sleep(wait)
+    if close := getattr(sdk_stdio, "_close_subprocess_transport", None):
+        close(process)  # a program that left the group can still hold the other end of the pipes
 
 
 async def play(cfg: MCPTargetConfig, version: str, scripts: list[list[Any]], *, greet: bool = True, limit: float = 10.0,
@@ -184,8 +235,6 @@ async def play(cfg: MCPTargetConfig, version: str, scripts: list[list[Any]], *, 
     """Start the server as a scan does, play the scripts one after the other, and stop the server. The first one that ends
     the server, or leaves a request without an answer, is the last one played. ``limit`` is for each answer."""
     argv = cfg.argv()
-    first = hello(version) if greet else []
-    waits = sum(s for script in scripts for s in script if isinstance(s, (int, float)))
     with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as errlog:
         spawn = asyncio.ensure_future(sdk_stdio._create_platform_compatible_process(
             command=await sdk_stdio._get_executable_command(argv[0]), args=argv[1:],
@@ -193,24 +242,13 @@ async def play(cfg: MCPTargetConfig, version: str, scripts: list[list[Any]], *, 
         try:
             process = await asyncio.shield(spawn)
         except asyncio.CancelledError:
-            _kill(await spawn)  # interrupted while it started
+            kill(await spawn)  # interrupted while it started
             raise
-        wire, played = _Wire(process, Watch(version, capabilities, cfg._canary)), list[Exchange]()
+        wire = _Wire(process, Watch(version, capabilities, cfg._canary))
         try:
-            with contextlib.suppress(TimeoutError):
-                async with asyncio.timeout((2 + len(scripts)) * limit + waits):
-                    for script in scripts:
-                        if played:
-                            wire.out = Exchange(wire.watch, played[0].hello, len(played))
-                        played.append(wire.out)
-                        await wire.play([*first, *script], version, limit)
-                        first, played[0].hello = [], played[0].hello or wire.out.answer(HELLO)
-                        if wire.out.ended or wire.out.silent:
-                            break
-            wire.out.greeted = not greet or "result" in (wire.out.hello or {})
-            await wire.stop(grace)
+            played = await run_scripts(wire, version, scripts, greet, limit, grace)
         finally:
-            _kill(process)
+            kill(process)
             wire._reader.cancel()
         errlog.seek(0)
         wire.out.stderr = "".join(errlog.readlines()[-15:])

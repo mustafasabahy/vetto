@@ -202,6 +202,26 @@ vetto scan "python fixtures/buggy_servers/buggy_calendar.py" --timeout 3
 | `clean_server` | none. Must produce zero findings. | |
 | `sneaky_correct` | none, but built to tempt the oracles: a docs search whose answer always mentions `1337` and `sqlite3.OperationalError`, a delete with `idempotentHint` that succeeds twice, and tickets that stay readable after `close_ticket`. Must produce zero findings, with and without side effects allowed. | |
 
+### Over HTTP (`Site` in `tests/test_http_rules.py`)
+
+One small server on 127.0.0.1 that does everything right in each of the three versions, and makes one mistake when a test asks for it. Each of these is a note for now ([why](docs/spec-rules.md#decisions)).
+
+| Mistake | Rule that finds it |
+|---|---|
+| a notification gets 200 and a body instead of 202 | `HTTP-202-001` |
+| a tool answers as `text/plain` | `HTTP-CT-001`, `HTTP-CT-002` |
+| GET gets a web page | `HTTP-GET-001` |
+| a space in the session id | `HTTP-SESS-001` |
+| a session that was ended still works | `HTTP-SESS-002` |
+| nobody looks at the `MCP-Protocol-Version` header | `HTTP-PV-001`, `HTTP-PV-002` |
+| the errors for an unknown version and an unknown method come with the status 200 | `HTTP-PV-003`, `HTTP-METHOD-001` |
+| nobody looks at the `Mcp-Method` header, or a wrong one gets another error code | `HTTP-HDR-001`, `HTTP-HDR-002` |
+| the server asks the client something on the stream of an answer (2026-07-28) | `HTTP-NOREQ-001` |
+| a foreign web page gets an answer (DNS rebinding) | `HTTP-ORIGIN-001`, `HTTP-ORIGIN-002` |
+| 401 without a word about where to log in, or with a document that names no authorization server | `AUTH-WWW-001`, `AUTH-DISC-001`, `AUTH-PRM-002` |
+| one input gets HTTP 500 every time (`BreaksOnEmoji` in `tests/test_http.py`) | none: a note of vetto's own |
+| none: a single 500, 500 for everything, a proxy that answers 429, 502 or 503, a redirect | must give no finding |
+
 `shop` is an ordinary server on the official Python SDK without a mistake: it must get no fail, and its notes are one item on the first screen. `leaky` repeats every secret it is given in answers, errors, stdout, stderr and a crash. The test for it looks for those secrets in everything vetto prints and writes. `http_server` is a correct server over HTTP, with or without a token. `fixtures/broken_servers/broken.py` does not start, in one way for each cause that vetto explains (see [docs/first-steps.md](docs/first-steps.md)): it must never give a finding.
 
 `src/vetto/demo_server.py` is what `vetto demo` scans. Its three bugs are listed at its top.

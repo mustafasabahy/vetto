@@ -600,9 +600,9 @@ def test_the_page_about_third_party_work_names_what_is_there() -> None:
     root = Path(__file__).parents[1]
     page = (root / "THIRD_PARTY.md").read_text()
     texts = re.findall(r"`(licenses/[\w.-]+)`", page)
-    assert sorted(texts) == sorted(f"licenses/{p.name}" for p in (root / "licenses").iterdir()) and len(texts) == 3
+    assert sorted(texts) == sorted(f"licenses/{p.name}" for p in (root / "licenses").iterdir()) and len(texts) == 4
     pieces = re.findall(r"\| ([^|]+?) in `(src/[\w/]+\.py)` \|", page)
-    assert len(pieces) == 4
+    assert len(pieces) == 5
     for names, file in pieces:
         code = (root / file).read_text()
         assert "THIRD_PARTY.md" in code, f"{file} says where it is from"

@@ -126,10 +126,10 @@ def _os_error(e: BaseException) -> OSError | None:
 
 def diagnose(e: BaseException, cfg: MCPTargetConfig, *, stderr: str = "", printed: list[str] | None = None,
              code: int | None = None, refused: str = "", broke: str = "", status: int | None = None, web_page: bool = False,
-             waited: float | None = None) -> StartFailure:
+             moved: str = "", waited: float | None = None) -> StartFailure:
     """refused: the error the server answered with. broke: what is wrong with its answer. waited: how long vetto waited, when it was vetto that gave up."""
     if cfg.transport == "http":
-        return _http(e, cfg, status, web_page, waited)
+        return _http(e, cfg, status, web_page, moved, waited)
     stderr = _COLOR.sub("", stderr)
     argv, said = cfg.argv(), last_error(stderr)
     if code and not said:
@@ -200,7 +200,7 @@ def _right_python(argv: list[str], program: str) -> str:
     return 'start it with the Python that has its packages, for example "path/to/server/.venv/bin/python server.py".'
 
 
-def _http(e: BaseException, cfg: MCPTargetConfig, status: int | None, web_page: bool, waited: float | None) -> StartFailure:
+def _http(e: BaseException, cfg: MCPTargetConfig, status: int | None, web_page: bool, moved: str, waited: float | None) -> StartFailure:
     url = urlsplit(cfg.url or "")
     host, said = url.netloc.rpartition("@")[2], describe(e)
     if status in (401, 403):
@@ -209,8 +209,17 @@ def _http(e: BaseException, cfg: MCPTargetConfig, status: int | None, web_page: 
     if status in (404, 405):
         path = "" if url.path.strip("/") else f" Many servers use /mcp: {url.scheme}://{host}/mcp"
         return StartFailure(f"There is no MCP server at this address (HTTP {status}).", f"check the path of the URL.{path}")
+    if status == 429:
+        return StartFailure("The server gets too many requests just now (HTTP 429).", "wait a minute, then run vetto again.")
+    if status in (502, 503, 504):
+        return StartFailure(f"A proxy answered, and the server behind it did not (HTTP {status}).",
+                            "check that the server is running. One that sleeps when nobody uses it may need a second try.")
     if status and status >= 400:
         return StartFailure(f"The server answered with an error (HTTP {status}).", "look at the server's own log.")
+    if status and status >= 300:
+        to = urlsplit(moved)
+        return StartFailure(f"This address sends vetto on to {f'{to.scheme}://{to.netloc.rpartition("@")[2]}{to.path}' if to.hostname else 'another one'} (HTTP {status}).",
+                            "if that is your server, give vetto that address. vetto does not go there by itself, because it would take your token along.")
     if web_page:
         return StartFailure("This address is a web page, not an MCP server.", "use the address of the MCP endpoint.")
     if waited:

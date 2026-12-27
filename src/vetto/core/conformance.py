@@ -16,6 +16,7 @@ import shlex
 from typing import Any
 
 from vetto.config import Config
+from vetto.core.frames import short
 from vetto.core.models import (
     CaseResult,
     CaseRun,
@@ -173,6 +174,11 @@ def result_checks(seen: dict[str, Seen], surface: Surface, server: str) -> list[
                 "The content blocks carry the data that is in structuredContent.",
                 problem and f"'{tool}': {problem}", rule="TOOLS-OUT-002", version=v, reproduce=call(tool, args), tool=tool,
                 observed_answers=s.answers, accepted_answers=s.accepted))
+        if s.breaks_on is not None:
+            out.append(_result(
+                f"{tool} · no input gets HTTP 500", "The client learns nothing about what was wrong.", "A bad input gets an answer that says why.",
+                f"'{tool}' answers HTTP 500 to {short(s.breaks_on)}, twice, and a call with other arguments worked in between. That status "
+                "says that something broke, in the server or behind it", severity=Severity.MEDIUM, reproduce=call(tool, s.breaks_on), tool=tool))
     return out
 
 

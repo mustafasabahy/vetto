@@ -22,6 +22,15 @@ vetto itself is under the Apache License 2.0 (`LICENSE`). A few small pieces com
 |---|---|---|
 | `src/agent_scan/well_known_clients.py`, lines 30-322: where MCP clients keep their servers | the paths for `claude-code`, `gemini`, `kiro` and `copilot` in `home_config` in `src/vetto/start.py` | only these four paths, each checked against the documentation of the client. The code that reads the files is vetto's own |
 
+## The MCP conformance suite
+
+- Project: https://github.com/modelcontextprotocol/conformance, commit `42652fa94e5797dab97380c765564ecb2d4ccbbe`
+- Licence: Apache-2.0, and MIT for parts whose authors have not agreed to the change yet, `licenses/conformance.txt`
+
+| From | In vetto | What was changed |
+|---|---|---|
+| `src/scenarios/server/dns-rebinding.ts`, `session-lifecycle.ts` and `http-standard-headers.ts`: which request to send, a first message with a foreign `Host` and `Origin`, a request after the DELETE of its session, and a list request with another method in `Mcp-Method` | `origin`, `ended_session` and `method_header` in `src/vetto/core/http_probes.py` | written again in Python as scripts for vetto's raw client. The judgments are vetto's own, and so are the texts |
+
 ## ajv-formats
 
 - Project: https://github.com/ajv-validator/ajv-formats, release 3.0.1

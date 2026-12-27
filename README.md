@@ -94,13 +94,13 @@ MCP tools publish what these techniques need: a JSON Schema with `minimum`, `max
 | **Resources** | Every listed resource is read, every template filled in with usable, unusual and hostile values, and a uri that does not exist asked for |
 | **Prompts** | Every prompt with its arguments, without a required one, with unknown and wrongly typed ones, and with the harmless payloads |
 | **Completion** | Every prompt argument and template variable with an empty, a short and a very long prefix, when the server declares completions |
-| **Protocol** | Every list is followed to its last page; capabilities, tool names, schemas and content blocks are checked against the MCP version the server speaks (2025-06-18, 2025-11-25, 2026-07-28); a call to a tool that does not exist; every raw message is checked against JSON-RPC and that version, stdout must carry nothing else, and a raw client sends what an SDK refuses to send: broken JSON, unknown versions and methods, a cancellation, a 3 MB message (stdio only) |
+| **Protocol** | Every list is followed to its last page; capabilities, tool names, schemas and content blocks are checked against the MCP version the server speaks (2025-06-18, 2025-11-25, 2026-07-28); a call to a tool that does not exist; every raw message is checked against JSON-RPC and that version, stdout must carry nothing else, and a raw client sends what an SDK refuses to send: broken JSON, unknown versions and methods, a cancellation, a 3 MB message. Over HTTP also status codes, headers, sessions, a foreign web page (DNS rebinding) and where to log in, all as notes for now |
 
 Each technique has a page in [docs/techniques](https://github.com/mustafasabahy/vetto/blob/main/docs/techniques/) written the way a QA engineer would explain it.
 
 ### What it does not test yet
 
-vetto has no checks for change notifications, sampling, tasks or OAuth login, and it reads and sends raw messages only when it starts the server itself, not over HTTP. When a tool asks the user a question or asks for a folder, vetto only declines, so what the tool does with a real answer is not tested. Every report says so: it ends with a coverage table that has one row for each thing your server declares, marked TESTED, SKIPPED (with the flag or config line that changes it) or NOT SUPPORTED YET. The first screen shows it in a few lines, `vetto show` in full:
+vetto has no checks for change notifications, sampling, tasks or OAuth login. When a tool asks the user a question or asks for a folder, vetto only declines, so what the tool does with a real answer is not tested. Every report says so: it ends with a coverage table that has one row for each thing your server declares, marked TESTED, SKIPPED (with the flag or config line that changes it) or NOT SUPPORTED YET. The first screen shows it in a few lines, `vetto show` in full:
 
 ```
 Coverage: what this run tested and what it did not · MCP 2026-07-28
