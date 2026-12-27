@@ -22,7 +22,7 @@ from vetto.config import MCPTargetConfig
 
 PIP_AUDIT = "pip-audit>=2.9,<3"
 SECONDS = 180
-PYTHON_LISTS, NPM_LISTS = ("uv.lock", "requirements.txt", "pyproject.toml"), ("package-lock.json", "npm-shrinkwrap.json", "package.json")
+PYTHON_LISTS, NPM_LISTS = ("uv.lock", "requirements.txt", "pyproject.toml"), ("package-lock.json", "package.json")
 NO_CODE = ["--ignore-scripts", "--allow-git=none", "--git=false"]  # npm asks git about a package that lives there, and `false` always says no
 # A list may come from somebody else and can write ${NAME} into an address, so these programs get none of the shell's other variables
 KEEP = ("PATH", "HOME", "LANG", "TMPDIR", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "PATHEXT", "HTTPS_PROXY", "HTTP_PROXY",
@@ -52,19 +52,17 @@ class Answer:
 
 @dataclass
 class Source:
-    """Where a list of packages comes from. ``kind`` is pypi or npm."""
-
-    kind: str
-    name: str  # as a person knows it
+    kind: str  # pypi or npm
+    name: str  # where the list comes from, as a person knows it
     ask: Callable[[], Answer]
 
 
-def _run(argv: list[str], cwd: Path) -> tuple[str, str]:
+def _run(argv: list[str], cwd: Path, given: str = "") -> tuple[str, str]:
     """What it printed, and what it complained about. These programs also end with 1 when they found something."""
     if not (program := shutil.which(argv[0])):
         raise CannotTell(f"this needs {argv[0]}, and it is not installed here (see vetto doctor)")
     try:
-        done = subprocess.run([program, *argv[1:]], cwd=cwd, env={k: v for k, v in os.environ.items() if k in KEEP}, stdin=subprocess.DEVNULL,
+        done = subprocess.run([program, *argv[1:]], cwd=cwd, env={k: v for k, v in os.environ.items() if k in KEEP}, input=given,
                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=SECONDS)
     except subprocess.TimeoutExpired:
         raise CannotTell(f"{argv[0]} gave no answer in {SECONDS} seconds") from None
@@ -87,12 +85,9 @@ def _json(program: str, out: str, said: str, needs: str) -> dict[str, Any]:
 
 
 def python(argv: list[str], cwd: Path, given: str = "") -> Answer:
-    """``argv`` is the uv command that prints one name==version a line. ``given`` is the text of its in.txt."""
+    """``argv`` is the uv command that prints one name==version a line. ``given`` is what it reads in place of a file."""
     with tempfile.TemporaryDirectory(prefix="vetto-") as tmp:
-        if given:
-            cwd = Path(tmp)
-            (cwd / "in.txt").write_text(given, encoding="utf-8")
-        out, said = _run(argv, cwd)
+        out, said = _run(argv, Path(tmp) if given else cwd, given)
         rounds, answer = [dict[str, str]()], Answer()  # a lock can hold one package twice, for two systems, and pip-audit takes one at a time
         for line in dict.fromkeys(x.partition(" ;")[0].strip() for x in out.splitlines()):
             name, equals, version = line.partition("==")
@@ -132,12 +127,10 @@ def npm(files: list[Path], package: str = "") -> Answer:
             shutil.copyfile(f, cwd / f.name)
         if package:
             (cwd / "package.json").write_text('{"name": "vetto-looks", "version": "1.0.0", "private": true}', encoding="utf-8")
-        said = ""
-        if not lock.exists() and not (cwd / "npm-shrinkwrap.json").exists():
-            _, said = _run(["npm", "install", "--package-lock-only", *NO_CODE, "--no-fund", "--no-audit", "--omit=dev", *(["--", package] if package else [])], cwd)
-        lock = lock if lock.exists() else cwd / "npm-shrinkwrap.json"
         if not lock.exists():
-            raise _why("npm", said)
+            _, said = _run(["npm", "install", "--package-lock-only", *NO_CODE, "--no-fund", "--no-audit", "--omit=dev", *(["--", package] if package else [])], cwd)
+            if not lock.exists():
+                raise _why("npm", said)
         got = _json("npm audit", *_run(["npm", "audit", "--json", "--package-lock-only", "--omit=dev", *NO_CODE, "--fetch-retries=1"], cwd), "vulnerabilities")
         places = json.loads(lock.read_text(encoding="utf-8")).get("packages", {})
     answer = Answer(int(got.get("metadata", {}).get("dependencies", {}).get("prod", 1)) - 1)  # the folder itself is counted too
@@ -167,20 +160,18 @@ def in_folder(folder: Path) -> list[Source]:
     return out
 
 
-def _options(args: list[str], takes: dict[str, str], plain: set[str]) -> tuple[dict[str, list[str]], str]:
-    """(values of the options that name packages or do not matter, the first other word)."""
-    got: dict[str, list[str]] = {}
+def _options(args: list[str], takes: tuple[str, ...], plain: tuple[str, ...]) -> tuple[dict[str, list[str]], str]:
+    """(the values of the options that take one, the first other word)."""
+    got: dict[str, list[str]] = {name: [] for name in takes}
     rest = iter(args)
     for a in rest:
         name, equals, value = a.partition("=")
-        if a in plain:
-            continue
         if name in takes:
-            got.setdefault(takes[name], []).append(value if equals else next(rest, ""))
-        elif a.startswith("-"):
-            raise CannotTell(f"vetto does not know what {name} changes about the packages of this server")
-        else:
+            got[name].append(value if equals else next(rest, ""))
+        elif not a.startswith("-"):
             return got, a
+        elif a not in plain:
+            raise CannotTell(f"vetto does not know what {name} changes about the packages of this server")
     return got, ""
 
 
@@ -193,20 +184,18 @@ def of_server(mcp: MCPTargetConfig) -> list[Source]:
     if [program, *args[:2]] == ["uv", "tool", "run"]:
         program, args = "uvx", args[2:]
     if program == "uvx":
-        got, tool = _options(args, {"--from": "from", "--with": "with", "--python": "", "-p": ""}, {"-q", "--quiet", "--refresh", "--isolated", "--no-progress"})
-        main = got.get("from", [re.sub(r"@(?=[^@/]+$)", "==", tool).removesuffix("==latest")])
-        wants = [*main, *(x for w in got.get("with", []) for x in w.split(","))]
+        got, tool = _options(args, ("--from", "--with", "--python", "-p"), ("-q", "--quiet", "--refresh", "--isolated", "--no-progress"))
+        main = got["--from"] or [re.sub(r"@(?=[^@/]+$)", "==", tool).removesuffix("==latest")]
+        wants = [*main, *(x for w in got["--with"] for x in w.split(","))]
         if not all(re.fullmatch(r"[\w.-]+(\[[\w,. -]+\])?\s*([=<>!~][\w.*+!=<>~, -]*)?", w) for w in wants):
             raise CannotTell(f"{' '.join(wants)} is not a package on PyPI")
-        return [Source("pypi", " ".join(wants), lambda: python(_compile("in.txt"), Path("."), "\n".join(wants) + "\n"))]
+        return [Source("pypi", " ".join(wants), lambda: python(_compile("-"), Path(), "\n".join(wants) + "\n"))]
     if program in ("npx", "bunx"):
-        got, tool = _options(args, {"-p": "package", "--package": "package"}, {"-y", "--yes", "-q", "--quiet", "--"})
-        wants = got.get("package", [tool])
+        got, tool = _options(args, ("-p", "--package"), ("-y", "--yes", "-q", "--quiet", "--"))
+        wants = got["-p"] + got["--package"] or [tool]
         if len(wants) != 1 or not re.fullmatch(r"(@[\w.-]+/)?\w[\w.-]*(@[\w.^~<>=*+-]+)?", wants[0]):
             raise CannotTell(f"{' '.join(wants)} is not one package on npm")
         return [Source("npm", wants[0], lambda: npm([], wants[0]))]
-    if program in ("docker", "podman"):
-        raise CannotTell("the packages of this server are inside an image. Scanners for images can look there")
     for a in [*args, shlex.split(mcp.command)[0]]:  # python server.py, node dist/index.js, uv run --directory ..., .venv/bin/my-server
         path = (Path(mcp.cwd or ".") / Path(a).expanduser()).absolute()
         if path.exists() and (path.suffix or path.is_dir() or ".venv" in path.parts):

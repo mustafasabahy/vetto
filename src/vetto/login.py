@@ -45,22 +45,21 @@ class LoginFailed(Exception):
 
 
 class _Memory:
-    """What the SDK wants to keep. Nothing of it is written to a file."""
+    """Where the SDK puts the token. vetto registers anew each time, so there is nothing to give back, and nothing goes to a file."""
 
     tokens: OAuthToken | None = None
-    client: OAuthClientInformationFull | None = None
 
-    async def get_tokens(self) -> OAuthToken | None:
-        return self.tokens
+    async def get_tokens(self) -> None:
+        pass
 
     async def set_tokens(self, tokens: OAuthToken) -> None:
         self.tokens = tokens
 
-    async def get_client_info(self) -> OAuthClientInformationFull | None:
-        return self.client
+    async def get_client_info(self) -> None:
+        pass
 
     async def set_client_info(self, client_info: OAuthClientInformationFull) -> None:
-        self.client = client_info
+        pass
 
 
 class _Way:

@@ -14,7 +14,7 @@ from vetto.config import MCPTargetConfig
 from vetto.packages import CannotTell, of_server
 
 UV = """[ "$1" = export ] && printf 'numpy==1.26.4 ; python_full_version < "3.13"\\nnumpy==2.0.0 ; python_full_version >= "3.13"\\n' && exit
-cat in.txt requirements.txt 2>/dev/null > {bin}/asked
+[ "$3" = - ] && cat > {bin}/asked || cat "$3" > {bin}/asked
 printf 'jinja2==2.11.2\\nours==1.0 ; sys_platform == "linux"\\nhere @ file:///srv/here\\n'"""
 # pip-audit: jinja2 has one problem under two names, ours is not in the database, and one name twice is an error, as in the real one
 UVX = r"""cat pinned.txt >> {bin}/audited; echo -- >> {bin}/audited; env > {bin}/env
