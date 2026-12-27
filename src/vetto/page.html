@@ -5,18 +5,18 @@
 <title>vetto try</title>
 <style nonce="NONCE">
 :root {
-  --bg: #fbfaf7; --ink: #1c1b19; --mute: #6b675f; --line: #e6e2d9; --card: #fff; --accent: #2f5d50; --on: #fbfaf7;
+  --bg: #f5f7fe; --ink: #111a3a; --mute: #525c7c; --line: #d5dcf2; --card: #fff; --accent: #2a4be0; --on: #fff;
   --ok: #1f7a4d; --warn: #8f5106; --bad: #b42318; color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #121314; --ink: #ecebe7; --mute: #a29e95; --line: #2f3235; --card: #1a1c1e; --accent: #7fc4ad; --on: #121314;
+  :root { --bg: #0f1426; --ink: #e9edfb; --mute: #a3adcc; --line: #2c3659; --card: #182039; --accent: #9db0ff; --on: #0f1426;
           --ok: #5cc28b; --warn: #e3a34a; --bad: #f2756a; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
 button, input, select, textarea { font: inherit; color: inherit; }
 code, pre, textarea, .name { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; }
-:focus-visible { outline: 3px solid var(--warn); outline-offset: 1px; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 [hidden] { display: none !important; }
 .page { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: 100vh; }
 aside { border-right: 1px solid var(--line); padding: 20px 12px; }

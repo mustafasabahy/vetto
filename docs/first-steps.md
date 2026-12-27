@@ -45,7 +45,7 @@ Test only a server that is yours, or that you are allowed to test. vetto calls o
 
 | What vetto finds | What to do |
 |---|---|
-| the server wants you to log in (401, 403) | on a terminal vetto offers to open its login page (not in 0.3.0). Elsewhere: `--header "Authorization: Bearer <token>"` |
+| the server wants you to log in (401, 403) | on a terminal vetto offers to open its login page ([how](login.md)). Elsewhere: `--header "Authorization: Bearer <token>"` |
 | no MCP server there (404, 405) | check the path. Many servers use `/mcp` |
 | the old HTTP+SSE transport | serve it over Streamable HTTP. vetto cannot test the old one |
 | a redirect to another address | give vetto that address, if it is your server. vetto does not follow it, because it would take your token along |

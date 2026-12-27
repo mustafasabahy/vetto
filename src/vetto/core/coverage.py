@@ -77,7 +77,7 @@ PROTOCOL = {
 HTTP = {
     TRANSPORT: ("", "the selected techniques leave it out"),
     REBINDING: ("", "the selected techniques leave it out"),
-    LOGIN: ("only what a client can find out about it; vetto does not log in", "vetto was given no header, and got in without one"),
+    LOGIN: ("only what a client can find out about it; the login itself is not tested", "vetto was given no header, and got in without one"),
 }
 INSTEAD = {"subscriptions": "vetto opens no subscription over HTTP",
            "cancellation": "over HTTP vetto cancels no call that is still running"}

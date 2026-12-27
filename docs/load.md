@@ -1,6 +1,6 @@
 # Many calls at the same time
 
-`vetto load` calls the tools of your server for some seconds, first one call at a time, then many. It is not in 0.3.0.
+`vetto load` calls the tools of your server for some seconds, first one call at a time, then many. New in 0.4.0.
 
 ```bash
 vetto load "python server.py"

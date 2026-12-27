@@ -1,6 +1,6 @@
 # Known problems in a server's packages
 
-A server brings other people's packages along. `vetto packages` looks up whether something bad is known about them. It is not in 0.3.0.
+A server brings other people's packages along. `vetto packages` looks up whether something bad is known about them. New in 0.4.0.
 
 ```bash
 vetto packages pypi:mcp-server-time

@@ -6,15 +6,15 @@ vetto calls your tools and reports what it saw. This page is about the rest: wha
 
 | What | What happens today |
 |---|---|
-| **Does an AI model pick the right tool?** | Not part of a scan, which never asks a model. [`vetto pick`](pick.md), after 0.3.0, asks one your own questions. For tasks of several steps, use promptfoo or MCPJam |
-| Login pages (OAuth) | On a terminal, vetto after 0.3.0 opens the login page in your browser and goes on with the token it gets ([how](login.md)). In CI give it a token with `--header`. The login itself is not tested: vetto only reads where a client could log in |
+| **Does an AI model pick the right tool?** | Not part of a scan, which never asks a model. [`vetto pick`](pick.md) asks one your own questions. For tasks of several steps, use promptfoo or MCPJam |
+| Login pages (OAuth) | On a terminal, vetto opens the login page in your browser and goes on with the token it gets ([how](login.md)). In CI give it a token with `--header`. The login itself is not tested: vetto only reads where a client could log in |
 | The old HTTP+SSE transport | vetto cannot connect to it. Serve the server over Streamable HTTP |
 | Sampling and tasks | no check. The coverage table says NOT SUPPORTED YET |
 | A tool that asks the user a question, or asks for a folder | vetto declines. What the tool does with a real answer is not tested |
 | Change notifications | vetto opens a subscription and closes it, but changes nothing, so no notification comes |
-| Many users at once | vetto sends the same call a few times at the same moment. That is no load test. vetto after 0.3.0 has `vetto load` for a server on your computer ([how](load.md)) |
+| Many users at once | vetto sends the same call a few times at the same moment. That is no load test. For a server on your computer there is `vetto load` ([how](load.md)) |
 | Speed | a slow answer is never a finding. A call without an answer in time is SKIPPED |
-| Known bad packages | A scan does not look at them. vetto after 0.3.0 has `vetto packages`, which asks `pip-audit` and `npm audit` ([how](packages.md)) |
+| Known bad packages | A scan does not look at them. `vetto packages` asks `pip-audit` and `npm audit` ([how](packages.md)) |
 
 ## A server at an address
 

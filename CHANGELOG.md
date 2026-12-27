@@ -6,6 +6,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-27
+
+Four new commands and a login, for what a scan leaves out. The checks and rules of a scan are the same as in 0.3.0, so a server that
+passed still passes. What you have keeps working: `vetto.yaml`, `vetto.lock.json`, `uses: mustafasabahy/vetto@v0`.
+
+### Added
 - `vetto load <server>`: many calls at the same time on your own server, for some seconds. It shows how fast the answers come, and says when
   one is wrong only in a crowd: an error, another answer than the one the tool gives alone, or a server that died. It calls only tools that
   only read, and only servers on this computer. [What it does](docs/load.md).

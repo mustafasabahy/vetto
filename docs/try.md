@@ -1,6 +1,6 @@
 # Call the tools by hand
 
-`vetto try` opens a page on this computer with a form for each tool. It is not in 0.3.0.
+`vetto try` opens a page on this computer with a form for each tool. New in 0.4.0.
 
 ```bash
 vetto try "python my_server.py"      # or anything else that vetto scan takes

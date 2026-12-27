@@ -1,6 +1,6 @@
 # Does an AI model pick the right tool?
 
-`vetto pick` asks a model questions that you wrote, and compares the tool it picks with the one you said is right. It calls no tool. It is not in 0.3.0.
+`vetto pick` asks a model questions that you wrote, and compares the tool it picks with the one you said is right. It calls no tool. New in 0.4.0.
 
 A scan cannot answer this. A tool can work perfectly and never be used, because its description sounds like the one next to it.
 

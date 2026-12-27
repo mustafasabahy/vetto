@@ -1,6 +1,6 @@
 # Servers that want a login
 
-Many servers at an address let you in only after a login in the browser (OAuth). When vetto meets one and you sit at a terminal, it asks. This is not in 0.3.0.
+Many servers at an address let you in only after a login in the browser (OAuth). When vetto meets one and you sit at a terminal, it asks. New in 0.4.0.
 
 ```text
 vetto could not connect. The server wants you to log in (HTTP 401).
