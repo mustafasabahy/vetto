@@ -1,60 +1,23 @@
-:root {
-  --bg: #fbfaf7; --ink: #1c1b19; --mute: #6b675f; --line: #e6e2d9; --card: #ffffff;
-  --accent: #2f5d50; --ok: #1f7a4d; --warn: #a15c07; --bad: #b42318; --term: #16181d; --term-ink: #e7e5df;
-  color-scheme: light dark;
-}
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #121314; --ink: #ecebe7; --mute: #a29e95; --line: #2a2c2f; --card: #1a1c1e; --accent: #7fc4ad;
-          --ok: #5cc28b; --warn: #e3a34a; --bad: #f2756a; --term: #0b0c0e; }
-}
-* { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--bg); color: var(--ink);
-       font: 17px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
-.wrap { max-width: 980px; margin: 0 auto; padding: 0 22px; }
-a { color: var(--accent); }
-code, pre { font: 14px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-p code, li code { background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; font-size: 0.86em; white-space: nowrap; }
-
-.top { display: flex; align-items: center; justify-content: space-between; padding-top: 22px; padding-bottom: 22px; }
-.brand { font-weight: 800; font-size: 20px; letter-spacing: -0.02em; color: var(--ink); text-decoration: none; }
-nav { display: flex; gap: 20px; flex-wrap: wrap; }
-nav a { color: var(--mute); text-decoration: none; font-size: 15px; }
-nav a:hover { color: var(--ink); }
-
-.hero { padding-top: 40px; padding-bottom: 28px; }
-h1 { font-size: clamp(36px, 6vw, 60px); line-height: 1.05; letter-spacing: -0.035em; margin: 0 0 18px; max-width: 18ch; }
-.lead { font-size: 20px; color: var(--mute); max-width: 60ch; margin: 0 0 28px; }
-.install { display: flex; gap: 0; max-width: 420px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--card); }
-.install code { flex: 1; padding: 13px 16px; overflow-x: auto; white-space: nowrap; }
-.install button { border: 0; border-left: 1px solid var(--line); background: var(--accent); color: var(--bg);
-                  font: inherit; font-size: 14px; font-weight: 600; padding: 0 18px; cursor: pointer; }
-.install button:focus-visible { outline: 3px solid var(--warn); outline-offset: -3px; }
-.hint { color: var(--mute); font-size: 15px; margin-top: 12px; }
-
-.term { background: var(--term); color: var(--term-ink); border-radius: 12px; padding: 20px 22px; overflow-x: auto; margin: 24px 0 8px; }
-.term .dim { color: #8d8a83; } .term .bad { color: #ff8a7f; } .term .ok { color: #8fd6ad; }
-.term b { color: #fff; } .term b.bad { color: #ff8a7f; }
-.caption { color: var(--mute); font-size: 14px; margin: 0 0 40px; }
-
-h2 { font-size: 24px; letter-spacing: -0.02em; margin: 48px 0 10px; }
-main p { max-width: 70ch; }
-
-.levels { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin: 16px 0; }
-.levels > div { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
-.levels p { margin: 8px 0 0; color: var(--mute); font-size: 15px; }
-.chip { display: inline-block; font-size: 13px; font-weight: 600; line-height: 1; padding: 5px 10px; border-radius: 99px; border: 1px solid currentColor; }
-.chip { color: var(--mute); } .chip.fail { color: var(--bad); }
-
-.code { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; overflow-x: auto; }
-
-.jobs { display: grid; grid-template-columns: 3fr 2fr; margin: 16px 0; border-top: 1px solid var(--line); }
-.jobs dt, .jobs dd { margin: 0; padding: 11px 24px 11px 0; border-bottom: 1px solid var(--line); }
-
-.foot { display: flex; gap: 22px; flex-wrap: wrap; color: var(--mute); font-size: 14px; padding-top: 60px; padding-bottom: 50px; border-top: 1px solid var(--line); margin-top: 60px; }
-.foot a { color: var(--mute); }
-@media (max-width: 640px) {
-  nav { gap: 14px; } .lead { font-size: 18px; } .hero { padding-top: 20px; }
-  pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; } .term { padding: 16px; }
-  .jobs { display: block; } .jobs dt { border-bottom: 0; padding-bottom: 0; color: var(--mute); } .jobs dd { padding-top: 2px; }
-}
+/* The parts that move, and what a style attribute cannot say. The rest sits next to the words in index.html. */
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#111a3a}
+a{color:inherit}a:hover{opacity:.82}
+button{font-family:inherit;cursor:pointer}button:hover{filter:brightness(1.06)}
+[hidden]{display:none!important}
+:focus-visible{outline:3px solid #e0631a;outline-offset:3px}
+.card :focus-visible{outline-color:#ffffff}
+.chain{display:flex;align-items:stretch}
+.link{flex:0 0 64px;align-self:center;height:2px;position:relative;background:#c9d2ee}
+.dot{position:absolute;top:-5px;left:52px;width:12px;height:12px;border-radius:50%;animation:across 2.6s ease-in-out infinite}
+@keyframes across{0%{left:0;opacity:0}20%{opacity:1}80%{opacity:1}100%{left:52px;opacity:0}}
+.scan::before{content:"";position:absolute;top:0;bottom:0;left:0;width:34%;background:#2a4be0;opacity:.16;animation:sweep 1s ease-in-out infinite}
+.pop{animation:pop .35s ease-out}
+@keyframes sweep{from{transform:translateX(-110%)}to{transform:translateX(320%)}}
+@keyframes pop{from{transform:scale(0)}60%{transform:scale(1.25)}}
+@keyframes enter{from{opacity:0;transform:translateY(26px)}}
+@media (max-width:480px){.bell,header a[href="#try"]{display:none}}
+.card{animation:enter .6s cubic-bezier(.2,.8,.3,1)}
+@keyframes rise{from{opacity:0;transform:translateY(18px)}}
+@media (max-width:820px){.chain{flex-direction:column}.link{flex-basis:36px;width:2px;height:36px}.dot{left:-5px;top:24px;animation-name:down}}
+@keyframes down{0%{top:0;opacity:0}20%{opacity:1}80%{opacity:1}100%{top:24px;opacity:0}}
+@supports (animation-timeline:view()){.up{animation:rise linear;animation-timeline:view();animation-range:entry 0% entry 45%}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
