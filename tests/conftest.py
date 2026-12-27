@@ -88,9 +88,13 @@ def server_config(name: str, *, side_effects: bool = False, **runs: object) -> C
     return cfg
 
 
-@functools.cache
 def scan_server(name: str, side_effects: bool = False) -> RunResult:
-    """One scan for all tests that look at this server: some take half a minute."""
+    """One scan for all tests that look at this server: some take half a minute. Each test gets a copy that it may change."""
+    return _scanned(name, side_effects).model_copy(deep=True)
+
+
+@functools.cache
+def _scanned(name: str, side_effects: bool) -> RunResult:
     if not SCANS:
         return run(server_config(name, side_effects=side_effects))
     with open(SCANS[0] / f"{name} {side_effects}.json", "a+", encoding="utf-8") as file:

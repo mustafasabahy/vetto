@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import tomllib
 from collections.abc import Callable, Container, Iterator
 from pathlib import Path
@@ -380,8 +381,12 @@ def opened(cfg: Config, say: Say, progress: Callable[[str, int, int], None], **j
             yield run
         finally:
             with _undisturbed():
-                code, out = _docker("rm", "-f", "-v", name)
-                if code and not re.search("(?i)no such container|already in progress", out):
+                for _ in range(20):  # a container that ended by itself is being removed already, and that takes Docker a moment
+                    code, out = _docker("rm", "-f", "-v", name)
+                    if "already in progress" not in out:
+                        break
+                    time.sleep(0.5)
+                if code and "no such container" not in out.lower():
                     say(f"vetto could not remove the container {name}: {out[-200:]}. It ends by itself within {HOURS} hours, or now: docker rm -f {name}")
 
 
