@@ -79,6 +79,11 @@ def test_the_output_in_the_readme_is_what_the_demo_prints_and_the_site_tells_the
         assert printed in real and told in page, printed
 
 
+def test_the_cover_of_the_readme_is_there_for_light_and_dark() -> None:
+    names = re.findall(r"/main/(docs/images/[\w.-]+)", README.read_text(encoding="utf-8"))
+    assert sorted(names) == ["docs/images/cover-dark.svg", "docs/images/cover-light.svg"] and all((ROOT / n).is_file() for n in names)
+
+
 def test_quick_start_needs_nothing_but_uv() -> None:
     """CI runs these three lines in an empty container (.github/stranger/run.sh)."""
     block = README.read_text(encoding="utf-8").split("## Quick start\n\n```bash\n")[1].split("```")[0]
