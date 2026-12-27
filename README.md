@@ -1,6 +1,6 @@
 # vetto
 
-**vetto tests an MCP server.** It reads what each tool says it accepts, calls the tools with good and bad input, and shows you what broke, with one command that shows it again. You write no tests, and vetto never calls a model.
+**vetto tests an MCP server.** It reads what each tool says it accepts, calls the tools with good and bad input, and shows you what broke, with one command that shows it again. You write no tests, and a scan never asks an AI model anything.
 
 You need only [uv](https://docs.astral.sh/uv/getting-started/installation/). Try it on a small server that comes with vetto and has three mistakes in it:
 
@@ -34,7 +34,7 @@ What was checked (MCP 2026-07-28)
   not possible yet     sampling, multi round-trip requests (MRTR), tasks, OAuth login
 ```
 
-**What vetto does not test yet:** whether an AI model picks the right tool, login pages (OAuth), sampling, tasks, and what a tool does with the answer when it asks the user something. The [full list](https://github.com/mustafasabahy/vetto/blob/main/docs/limits.md) is short and worth reading before you trust a clean result.
+**What a scan does not test:** whether an AI model picks the right tool (that is [`vetto pick`](#more-than-a-scan)), the login itself (OAuth), sampling, tasks, and what a tool does with the answer when it asks the user something. The [full list](https://github.com/mustafasabahy/vetto/blob/main/docs/limits.md) is short and worth reading before you trust a clean result.
 
 ## Quick start
 
@@ -95,14 +95,26 @@ Every report ends with a table that has a row for each thing your server offers:
 
 A tool such as `get_order` is skipped by default, because "order" is also a verb. If it only reads, add `--allow-tool get_order`. More on [what is not tested yet](https://github.com/mustafasabahy/vetto/blob/main/docs/limits.md) and on [the table](https://github.com/mustafasabahy/vetto/blob/main/docs/coverage.md).
 
+## More than a scan
+
+For what a scan leaves out. Nothing here happens unless you ask for it.
+
+| Command | What it does |
+|---|---|
+| `vetto try "python my_server.py"` | opens a page on your computer with a form for each tool, to call them by hand ([how](https://github.com/mustafasabahy/vetto/blob/main/docs/try.md)) |
+| `vetto pick --model qwen3:4b` | asks an AI model your own questions, and shows which tool it picks. The model is one on your computer, or a company's with your key ([how](https://github.com/mustafasabahy/vetto/blob/main/docs/pick.md)) |
+| `vetto load "python my_server.py"` | many calls at the same time: how fast the answers come, and whether they stay right. Only for a server on your computer ([how](https://github.com/mustafasabahy/vetto/blob/main/docs/load.md)) |
+| `vetto packages ./my-server` | known problems in the packages that your server brings along, from pip-audit and npm audit ([how](https://github.com/mustafasabahy/vetto/blob/main/docs/packages.md)) |
+| `vetto scan https://host/mcp` | when the server wants a login (OAuth), vetto offers to open its login page in your browser ([how](https://github.com/mustafasabahy/vetto/blob/main/docs/login.md)) |
+
 ## Which tool for which job
 
 | Job | Tool |
 |---|---|
 | Find crashes, broken output and protocol mistakes, on every commit | **vetto** |
-| Click through a server by hand, log in, look at each message | [MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector) |
-| Known bad packages among your dependencies | [pip-audit](https://pypi.org/project/pip-audit/), [npm audit](https://docs.npmjs.com/cli/commands/npm-audit) |
-| Does an AI model pick the right tool? | [promptfoo](https://www.promptfoo.dev/docs/configuration/expected-outputs/deterministic/) or [MCPJam](https://github.com/MCPJam/inspector). **vetto does not test this yet** |
+| Look at each message on the wire, answer a tool that asks something, test the login step by step | [MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector) |
+| Known bad packages in a project that is no MCP server | [pip-audit](https://pypi.org/project/pip-audit/), [npm audit](https://docs.npmjs.com/cli/commands/npm-audit) |
+| Does an AI model finish a task of several steps with the tools? | [promptfoo](https://www.promptfoo.dev/docs/configuration/expected-outputs/deterministic/) or [MCPJam](https://github.com/MCPJam/inspector). `vetto pick` looks only at the first tool |
 
 They work well next to each other.
 

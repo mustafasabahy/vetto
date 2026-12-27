@@ -418,6 +418,10 @@ class Runner:
             await target.stop()
         return run
 
+    async def listed(self) -> RunResult:
+        """What the server says about itself, without the secrets vetto was given. No tool is called."""
+        return self._redact(await self._lists())
+
     async def plan(self) -> Plan:
         """What run() would call, without calling it."""
         cfg, book, run = self.cfg, self.book, await self._lists()

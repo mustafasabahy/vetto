@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vetto try</title>
+<style nonce="NONCE">
+:root {
+  --bg: #f5f7fe; --ink: #111a3a; --mute: #525c7c; --line: #d5dcf2; --card: #fff; --accent: #2a4be0; --on: #fff;
+  --ok: #1f7a4d; --warn: #8f5106; --bad: #b42318; color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0f1426; --ink: #e9edfb; --mute: #a3adcc; --line: #2c3659; --card: #182039; --accent: #9db0ff; --on: #0f1426;
+          --ok: #5cc28b; --warn: #e3a34a; --bad: #f2756a; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+button, input, select, textarea { font: inherit; color: inherit; }
+code, pre, textarea, .name { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+.page { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: 100vh; }
+aside { border-right: 1px solid var(--line); padding: 20px 12px; }
+aside h1 { font-size: 17px; margin: 0 8px 12px; overflow-wrap: anywhere; }
+#find { width: 100%; margin-bottom: 8px; }
+#list { list-style: none; margin: 0; padding: 0; }
+#list button { display: flex; gap: 8px; justify-content: space-between; align-items: center; width: 100%; padding: 9px 8px; border: 0; border-radius: 7px; background: none; text-align: start; cursor: pointer; }
+#list button:hover { background: var(--card); }
+#list [aria-current="true"] { background: var(--card); box-shadow: inset 3px 0 var(--accent); }
+.name { overflow-wrap: anywhere; }
+.kind { font-size: 13px; color: var(--mute); white-space: nowrap; } .kind.may { color: var(--warn); }
+main { padding: 24px 28px 60px; max-width: 900px; }
+h2 { margin: 0 0 4px; font-size: 22px; overflow-wrap: anywhere; } h3 { font-size: 16px; margin: 28px 0 8px; }
+.says { color: var(--mute); margin: 0 0 20px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12em; overflow: auto; }
+.field { margin: 0 0 14px; } .field label { display: block; font-weight: 600; } .field small { display: block; color: var(--mute); overflow-wrap: anywhere; }
+input, select, textarea { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--card); }
+textarea { resize: vertical; min-height: 96px; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 14px 0; }
+.row button { padding: 10px 18px; border-radius: 7px; border: 1px solid var(--line); background: var(--card); cursor: pointer; }
+.row #run.sure { background: var(--bad); border-color: var(--bad); }
+.row #run { background: var(--accent); color: var(--on); border-color: var(--accent); font-weight: 600; }
+button:disabled { opacity: .55; cursor: default; }
+.warn { color: var(--warn); } .bad { color: var(--bad); } .ok { color: var(--ok); }
+#verdict { font-weight: 600; font-size: 18px; margin: 28px 0 0; }
+pre { margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 7px; background: var(--card); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow: auto; }
+summary { cursor: pointer; margin: 20px 0 8px; }
+@media (max-width: 720px) {
+  .page { display: block; } aside { border-right: 0; border-bottom: 1px solid var(--line); } #list { max-height: 34vh; overflow: auto; } main { padding: 20px; }
+}
+</style>
+<div class="page">
+  <aside>
+    <h1 id="server">Connecting</h1>
+    <input id="find" type="search" placeholder="Find a tool" aria-label="Find a tool" hidden>
+    <ul id="list"></ul>
+  </aside>
+  <main>
+    <p id="note" role="alert"></p>
+    <section id="tool" hidden>
+      <h2 id="title"></h2>
+      <p class="says" id="says"></p>
+      <form id="form" autocomplete="off">
+        <div id="fields"></div>
+        <details id="more"><summary>The arguments as JSON, also for values the form does not send</summary><textarea id="json" rows="6" spellcheck="false" aria-label="The arguments as JSON"></textarea></details>
+        <p id="wrong" class="bad" role="alert"></p>
+        <div class="row"><button id="run">Call this tool</button><button id="no" type="button" hidden>No</button><span id="may" class="warn"></span></div>
+      </form>
+      <section id="result" hidden>
+        <p id="verdict" role="status"></p>
+        <p id="why"></p>
+        <h3 id="answerhead">Answer</h3><pre id="answer"></pre>
+        <div id="logs"><h3>What the server logged</h3><pre id="log"></pre></div>
+        <div class="row"><button id="keep" type="button">Test this answer in every scan</button><button id="copy" type="button">Copy the command</button><span id="done" role="status"></span></div>
+        <div id="kept" hidden><p>Add this to <code>vetto.yaml</code>:</p><pre id="block"></pre></div>
+      </section>
+      <details id="before" hidden><summary>Calls so far</summary><ul id="calls"></ul></details>
+    </section>
+  </main>
+</div>
+<script nonce="NONCE">
+"use strict";
+// Everything from the server goes in as text, never as HTML.
+const $ = id => document.getElementById(id), key = location.hash.slice(1);
+const make = (tag, text = "", cls = "") => Object.assign(document.createElement(tag), {textContent: text, className: cls});
+let tools = [], tool = null, last = null, armed = 0;
+
+function arm(on) {  // a tool that may change something needs a second click, and any change to the arguments takes the first one back
+  armed = on ? Date.now() : 0;
+  $("run").textContent = on ? `Yes, ${tool.deletes ? "delete" : "change"} real data` : "Call this tool";
+  $("run").classList.toggle("sure", on); $("no").hidden = !on;
+}
+
+async function ask(path, body = {}) {
+  let r;
+  try { r = await fetch(path, {method: "POST", headers: {"X-Vetto-Key": key, "Content-Type": "application/json"}, body: JSON.stringify(body)}); }
+  catch { throw Error("vetto try is not running any more. Start it again in the terminal."); }
+  const answer = await r.json();
+  if (!r.ok) throw Error(answer.refused);
+  return answer;
+}
+
+// ---------- the form: it writes the JSON, and the JSON is what is sent
+const plain = s => {  // one simple type, or null for anything that needs JSON
+  if (!s || typeof s !== "object") return null;
+  if (Array.isArray(s.enum)) return "enum";
+  let t = s.type;
+  if (!t && Array.isArray(s.anyOf)) { const some = s.anyOf.filter(x => x && x.type !== "null"); if (some.length === 1) return plain(some[0]); }
+  if (Array.isArray(t)) { t = t.filter(x => x !== "null"); t = t.length === 1 ? t[0] : null; }
+  return ["string", "integer", "number", "boolean"].includes(t) ? t : null;
+};
+const choices = s => s.enum || ((s.anyOf || []).find(x => x && x.enum) || {}).enum;
+
+function field(name, s, needed, value) {
+  const box = make("div", "", "field"), label = make("label", name), type = plain(s), id = "f-" + name;
+  let input;
+  if (type === "enum" || type === "boolean") {
+    input = make("select");
+    const all = type === "boolean" ? [true, false] : choices(s);
+    input.append(Object.assign(make("option", "(leave out)"), {value: ""}), ...all.map(v => Object.assign(make("option", typeof v === "string" ? v : JSON.stringify(v)), {value: JSON.stringify(v)})));
+    input.value = value === undefined ? "" : JSON.stringify(value);
+  } else if (type) {
+    input = make("input");
+    if (type !== "string") input.inputMode = "decimal";
+    input.value = value === undefined ? "" : String(value);
+  } else {
+    input = make("textarea");
+    input.value = value === undefined ? "" : JSON.stringify(value, null, 2);
+  }
+  input.id = id; input.dataset.name = name; input.dataset.type = type || "json";
+  label.htmlFor = id;
+  const hints = [needed ? "needed" : "optional", type === "enum" ? "" : type || "JSON"];
+  for (const [k, say] of [["format", v => v], ["minimum", v => "from " + v], ["maximum", v => "to " + v], ["minLength", v => "at least " + v + " characters"], ["maxLength", v => "at most " + v + " characters"], ["default", v => "default " + JSON.stringify(v)]])
+    if (s && s[k] !== undefined) hints.push(say(s[k]));
+  box.append(label, make("small", hints.filter(Boolean).join(", ") + (s && s.description ? ". " + s.description : "")), input);
+  return box;
+}
+
+const read = input => {
+  const {type} = input.dataset, v = input.value;
+  if (type === "string") return v;
+  if (type === "integer" || type === "number") return v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : v;  // a wrong value goes out as text, on purpose
+  return JSON.parse(v);
+};
+
+function fromForm(input) {
+  const args = current() || {}, name = input.dataset.name;
+  if (input.value === "") delete args[name];
+  else try { Object.defineProperty(args, name, {value: read(input), enumerable: true, configurable: true, writable: true}); }
+  catch { return say(name + " is not valid JSON yet."); }
+  $("json").value = JSON.stringify(args, null, 2);
+  say("");
+}
+const say = text => { $("wrong").textContent = text; $("run").disabled = !!text; arm(false); };
+function current() {
+  try { const v = JSON.parse($("json").value); return v && typeof v === "object" && !Array.isArray(v) ? v : null; } catch { return null; }
+}
+
+function show(t, args = t.start) {
+  tool = t; last = null;
+  for (const b of $("list").querySelectorAll("button")) b.setAttribute("aria-current", String(b.dataset.name === t.name));
+  $("title").textContent = t.name;
+  $("says").textContent = t.description || "This tool has no description.";
+  fill(args);
+  $("may").textContent = t.reads ? "" : t.deletes ? "This tool may delete real data." : "This tool may change real data.";
+  $("result").hidden = true; $("tool").hidden = false; $("note").textContent = "";
+}
+function fill(args) {
+  const props = tool.schema.properties && typeof tool.schema.properties === "object" ? tool.schema.properties : {}, needed = Array.isArray(tool.schema.required) ? tool.schema.required : [];
+  const names = Object.keys(props);
+  $("fields").replaceChildren(...names.map(n => field(n, props[n], needed.includes(n), Object.hasOwn(args, n) ? args[n] : undefined)));
+  if (!names.length) $("fields").append(make("p", "This tool takes no arguments.", "says"));
+  $("json").value = JSON.stringify(args, null, 2);
+  say("");
+}
+
+// ---------- the answer
+function answered(r) {
+  last = r;
+  const ms = Math.round(r.latency_ms), v = $("verdict");
+  const [text, cls] = !r.alive ? ["The server died on this call", "bad"] : r.timed_out ? ["No answer in time", "bad"] : r.protocol_error ? ["The server answered with a protocol error", "bad"]
+    : r.output_schema_error ? ["The answer breaks the tool's own outputSchema", "bad"] : r.is_error ? ["The tool answered with an error", "warn"] : ["The tool answered", "ok"];
+  v.textContent = `${text}, after ${ms} ms`; v.className = cls;
+  $("why").textContent = [!r.alive && "vetto started it again, so you can go on.", r.protocol_error, r.output_schema_error].filter(Boolean).join(" ");
+  const parts = [r.result_text, r.structured === null || r.structured === undefined ? "" : JSON.stringify(r.structured, null, 2)];
+  let same = false;
+  try { same = JSON.stringify(JSON.parse(parts[0])) === JSON.stringify(r.structured); } catch { /* not JSON */ }
+  $("answer").textContent = (same ? [parts[1]] : parts).filter(Boolean).join("\n\n") || "(empty)";
+  $("log").textContent = r.log.join("\n"); $("logs").hidden = !r.log.length;
+  $("keep").hidden = !r.keep; $("kept").hidden = true; $("done").textContent = ""; $("result").hidden = false;
+  const again = make("button", `${r.tool}  ${JSON.stringify(r.arguments)}`.slice(0, 160), "name"), item = make("li"), t = tool;
+  again.type = "button"; again.onclick = () => { show(t, r.arguments); window.scrollTo(0, 0); };
+  item.append(again, make("span", " " + text, cls)); $("calls").prepend(item); $("before").hidden = false;
+}
+
+$("form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const args = current(), t = tool;
+  if (!args) return say("The arguments have to be a JSON object, such as {\"city\": \"Cairo\"}.");
+  if (!t.reads && !armed) return arm(true);
+  if (!t.reads && Date.now() - armed < 700) return;  // a double click is one click
+  arm(false);
+  $("run").disabled = true; $("run").textContent = "Waiting for the answer";
+  try { const r = await ask("/call", {tool: t.name, arguments: args, yes: !t.reads}); if (tool === t) answered(r); }
+  catch (err) { $("wrong").textContent = err.message; }
+  finally { if (tool === t) { $("run").disabled = false; arm(false); } }
+});
+$("fields").addEventListener("input", e => fromForm(e.target));
+$("json").addEventListener("input", () => {
+  const args = current();
+  if (!args) return say("This is not a JSON object yet.");
+  const text = $("json").value;
+  fill(args); $("json").value = text;
+});
+$("copy").onclick = async () => { try { await navigator.clipboard.writeText(last.command); $("done").textContent = "Copied"; } catch { $("done").textContent = last.command; } };
+$("keep").onclick = async () => {
+  $("keep").disabled = true;
+  try { $("block").textContent = (await ask("/keep")).block; $("kept").hidden = false; } catch (err) { $("done").textContent = err.message; }
+  $("keep").disabled = false;
+};
+$("no").onclick = () => arm(false);
+$("find").addEventListener("input", () => { const w = $("find").value.toLowerCase(); for (const li of $("list").children) li.hidden = !li.textContent.toLowerCase().includes(w); });
+
+ask("/tools").then(got => {
+  tools = got.tools; $("server").textContent = got.server; document.title = `${got.server}, vetto try`;
+  $("find").hidden = tools.length < 8;
+  $("list").append(...tools.map(t => {
+    const li = make("li"), b = make("button");
+    b.type = "button"; b.dataset.name = t.name; b.onclick = () => show(t);
+    b.append(make("span", t.name, "name"), make("span", t.reads ? "reads" : t.deletes ? "may delete" : "may change", t.reads ? "kind" : "kind may"));
+    li.append(b); return li;
+  }));
+  if (tools.length) show(tools.find(t => t.reads) || tools[0]); else $("note").textContent = "This server lists no tools.";
+}).catch(err => { $("server").textContent = "Not connected"; $("note").textContent = err.message; });
+</script>

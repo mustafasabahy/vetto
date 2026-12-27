@@ -6,6 +6,26 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-27
+
+Four new commands and a login, for what a scan leaves out. The checks and rules of a scan are the same as in 0.3.0, so a server that
+passed still passes. What you have keeps working: `vetto.yaml`, `vetto.lock.json`, `uses: mustafasabahy/vetto@v0`.
+
+### Added
+- `vetto load <server>`: many calls at the same time on your own server, for some seconds. It shows how fast the answers come, and says when
+  one is wrong only in a crowd: an error, another answer than the one the tool gives alone, or a server that died. It calls only tools that
+  only read, and only servers on this computer. [What it does](docs/load.md).
+- `vetto packages <server>`: known problems in the packages that a server brings along, from `pip-audit` and `npm audit`. vetto works out the
+  list from the command, the package name or the folder, installs nothing and starts nothing. When there was no answer it says so, and never
+  "nothing known". [What it does](docs/packages.md).
+- vetto can log in. When a server at an address answers that it wants a login (OAuth), vetto offers to open its login page in your browser,
+  and goes on with the token it gets. It sees no password, and the token is never written to a file. [How it works](docs/login.md).
+- `vetto try`: a page on your computer with a form for each tool. It shows the answer, the server's log and a broken `outputSchema`, and
+  starts a server again that died. A tool that may change something needs a second click. [How it works](docs/try.md).
+- `vetto pick`: does an AI model pick the right tool? You write the questions and the right tool under `pick:`, vetto asks the model you
+  name, on this computer or with your own key, and shows which tools it picked. It calls no tool, says first where your questions go,
+  and is never part of a scan. [How it works](docs/pick.md).
+
 ## [0.3.0] - 2026-12-27
 
 ### What will look different if you used 0.2

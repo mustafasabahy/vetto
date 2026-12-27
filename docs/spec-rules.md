@@ -246,7 +246,7 @@ Checked against the pages above (fetched 2026-12-26). Files: `proposal-haiku.md`
 
 ## Decisions
 
-- Engine line cap raised from 5,500 to 9,000 lines (rules and fixtures excluded), decided 2026-12-26, and from 9,000 to 15,000 on 2026-12-26, because phases 1a, 1b and 1.5 averaged about 1,100 lines each and six phases remain; the 3-month stop rule stays.
+- Engine line cap raised from 5,500 to 9,000 lines (rules and fixtures excluded), decided 2026-12-26, and from 9,000 to 15,000 on 2026-12-26, because phases 1a, 1b and 1.5 averaged about 1,100 lines each and six phases remain; the 3-month stop rule stays. Raised to 15,100 on 2026-12-27: with `pick`, `try`, the login, `packages` and `load` the engine has 15,026 lines. These five were the last planned parts, so the next one has to make room for itself.
 - Phase 1a rules are live in `src/vetto/rules.py`; `tests/test_spec_rules.py` fails when a quote, keyword, version or page there differs from this file.
 - Phase 1b rules are live too. `RES-LIST-001` and `PRM-LIST-001` are a NOTE although the text says MUST NOT, for the same reason as `TOOLS-LIST-001`: lists may change over time, and two snapshots cannot tell the two apart. `RES-URI-001` judges only the scheme.
 - Phase 2a rules are live too, on raw messages, for servers over stdio. `CAP-LOG-001`, `LC-CAP-001` and `META-002` are a NOTE although the text says MUST: the Python SDK declares no logging and still sends log messages, and official SDKs let a server ask for something the client did not declare. `CANCEL-003` is a NOTE because the cancellation page lets a server ignore a cancellation it cannot act on.
