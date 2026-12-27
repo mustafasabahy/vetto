@@ -91,6 +91,20 @@ def test_messages_of_http_are_judged_whole() -> None:
     assert "HTTP-NOREQ-001" in watch.broken and "STDIO-003" not in watch.broken
 
 
+@pytest.mark.parametrize(("answer", "status", "broken"), [
+    # what the Python SDK 1.x writes when it refuses a request, for example one without a session
+    ({"id": "server-error", "error": {"code": -32600, "message": "Bad Request: Missing session ID"}}, 400, set()),
+    ({"id": "server-error", "error": {"code": "x", "message": "no"}}, 404, {"RPC-ERR-002"}),
+    ({"id": "server-error", "error": {"code": -32600, "message": "no"}}, 200, {"RPC-RESP-001"}),
+    ({"id": "somebody", "result": {}}, 400, {"RPC-RESP-001"}),
+])
+def test_a_refused_request_may_get_an_error_with_an_id_of_its_own(answer: dict[str, Any], status: int, broken: set[str]) -> None:
+    watch = Watch(http=True)
+    watch.whole(json.dumps(CALL).encode(), True)
+    watch.whole(json.dumps({"jsonrpc": "2.0", **answer}).encode(), False, status)
+    assert set(watch.broken) == broken
+
+
 class Raw(http.server.BaseHTTPRequestHandler):
     """A correct stateless server of MCP 2025-11-25, and what its subclasses do to one tool call."""
 

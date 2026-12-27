@@ -204,7 +204,7 @@ vetto scan "python fixtures/buggy_servers/buggy_calendar.py" --timeout 3
 
 ### Over HTTP (`Site` in `tests/test_http_rules.py`)
 
-One small server on 127.0.0.1 that does everything right in each of the three versions, and makes one mistake when a test asks for it. Each of these is a note for now ([why](docs/limits.md#a-server-at-an-address)).
+One small server on 127.0.0.1 that does everything right in each of the three versions, and makes one mistake when a test asks for it. Some of these are only a note ([which](docs/limits.md#a-server-at-an-address)).
 
 | Mistake | Rule that finds it |
 |---|---|

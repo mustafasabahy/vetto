@@ -18,7 +18,7 @@ A fail on one of the first two rows stops the release. It counts as a mistake of
 
 ## Servers with mistakes: does vetto find them?
 
-[BUGS.md](../BUGS.md) lists 179 mistakes that were built into small test servers, one in each row. The tests assert that each one is found. 12 more rows are servers without a mistake that must get no finding at all, and some of these were built to lead vetto astray. All 1,681 tests of the repository pass (`uv run pytest`). 23 of them need Docker or a TypeScript package and run in the workflows, the other 1,658 on any computer.
+[BUGS.md](../BUGS.md) lists 179 mistakes that were built into small test servers, one in each row. The tests assert that each one is found. 12 more rows are servers without a mistake that must get no finding at all, and some of these were built to lead vetto astray. All 1,685 tests of the repository pass (`uv run pytest`). 23 of them need Docker or a TypeScript package and run in the workflows, the other 1,662 on any computer.
 
 These servers were written by the author of vetto, for the rules of vetto. So this shows that the rules do what they were made for, not that they find the mistakes of others.
 
@@ -39,7 +39,20 @@ What this does not show:
 - Without a key, a server in front of an account answers little. Several of them were hardly tested.
 - We judged the findings ourselves. The authors of the servers did not.
 - **Two checks had nothing to find there.** None of the 20 gave the bare answer "Error executing tool", and none broke a `format`. So the check for a [hidden crash](oracles.md#an-error-that-hides-a-crash) and the check for a [broken format](oracles.md#output-that-breaks-only-a-format) were seen at work only on servers made for the purpose.
-- No server at an address was among them. That is why everything about raw messages over HTTP is [a note for now](limits.md#a-server-at-an-address).
+- No server at an address was among them. See the next part.
+
+## Servers at an address
+
+On 27 December 2026 vetto scanned 29 setups of small ordinary servers over HTTP, by hand and on one computer. 13 were on the official Python SDK (1.10 to 2.4.1), 13 on the official TypeScript SDK (1.13 to 2.6), 10 of them examples that come with it. The others were the official server "everything", and two servers behind a small proxy. They ran with sessions and without, and answered with JSON or with event streams.
+
+| | |
+|---|---|
+| checks decided | 2,752 |
+| fails with the first rules | 1: an example of the TypeScript SDK 1.17 answers 400 and not 404 for a session that ended. We made that rule a note. The same example of 1.13 and 1.24, scanned after that, does it too |
+| fails with the rules of 0.3.0 | 0 |
+| notes | 42, all of them habits of the SDKs |
+
+vetto also had a wrong note for each server on the Python SDK 1.30. That is fixed. Servers in other languages were not compared, and no server on the internet was.
 
 ## Why a fail can be believed
 

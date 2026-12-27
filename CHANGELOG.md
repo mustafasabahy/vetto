@@ -123,7 +123,7 @@ A server at an address (HTTP) has its own limits: see [docs/limits.md](docs/limi
 - Coverage rows for raw messages, progress, logging and cancellation.
 - **Servers at an address.** Raw messages work over HTTP too, and there are rules for what only HTTP has: status codes, content
   types, sessions, the `MCP-Protocol-Version` and `Mcp-Method` headers, a request from a foreign web page (DNS rebinding, only
-  for a server on this computer), and where a client can log in. **All of them are notes for now** ([why](docs/limits.md#a-server-at-an-address)).
+  for a server on this computer), and where a client can log in. A broken MUST is a fail, with four exceptions ([which](docs/limits.md#a-server-at-an-address)).
   New rules: `HTTP-*`, `AUTH-WWW-001`, `AUTH-DISC-001`, `AUTH-PRM-002`. New coverage rows: HTTP transport rules, DNS
   rebinding, login metadata.
 - A tool that reads and gets HTTP 500 for one input every time, while it works in between: a note.

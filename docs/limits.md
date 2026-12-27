@@ -18,11 +18,15 @@ vetto calls your tools and reports what it saw. This page is about the rest: wha
 
 ## A server at an address
 
-Everything that the raw messages over HTTP show is a note for now, even when the server breaks a MUST of the MCP specification, because these rules have not been compared with ordinary servers over HTTP yet.
+The rules for raw messages over HTTP were compared with servers on the official Python and TypeScript SDKs, on one computer ([the numbers](precision.md#servers-at-an-address)). They were not compared with servers in other languages, on other frameworks, or at a hosting company. If one of them fails such a server without a reason, [open an issue](https://github.com/mustafasabahy/vetto/issues).
 
-So for a server at an address, a fail comes only from what its lists, tools, resources and prompts answer. The rules for raw messages can fail a server that vetto starts itself: there they were compared with servers built with the official SDKs.
+Four things stay a note there, even when the server breaks a MUST: no look at the `Origin` header, another status than 404 for a session that ended, another error for a wrong `Mcp-Method` header, and how a client finds the login. An official SDK or its example does the first two by itself, the official tests call the third a SHOULD, and a login is optional.
 
-Two more things are different at an address. vetto cannot restart the server, so the second look at a fail goes to the same server. And a server that is not on this computer gets 10 requests a second at most, and no message that breaks the protocol.
+Three more things are different at an address:
+
+- vetto cannot restart the server, so the second look at a fail goes to the same server.
+- A server that is not on this computer gets 10 requests a second at most, and no message that breaks the protocol.
+- When the server answers HTTP 500 without an MCP message, the check is SKIPPED: a proxy in front of it can send that too. So a server that stops working in the middle of a scan can end with many checks SKIPPED, and no fail.
 
 ## Tools that are skipped although they only read
 

@@ -35,7 +35,7 @@ def _counts(run: RunResult) -> str:
     return s + f" · {dur:.1f}s"
 
 
-def finding_block(r: CaseResult, i: int, same: str = "") -> Panel:
+def finding_block(r: CaseResult, i: int, same: str = "", http: bool = False) -> Panel:
     sev = Text(f" {r.severity.value.upper()} ", style=SEV_STYLE[r.severity])
     level = Text(f" {r.evidence.value} ", style=EVIDENCE_STYLE[r.evidence]) if r.evidence else Text("")
     head = Text.assemble(sev, level, " ", (r.case.title, "bold"))
@@ -43,7 +43,7 @@ def finding_block(r: CaseResult, i: int, same: str = "") -> Panel:
     if r.verdict == Verdict.FLAKY and r.total > 1:
         lines.append(Text(f"Passed {r.passes} of {r.total} runs", style="yellow"))
     if r.confirmed:
-        lines.append(Text("Happened again in a fresh server process.", style="dim"))
+        lines.append(Text("Happened again " + ("on a new connection to the same server." if http else "in a fresh server process."), style="dim"))
     lines.append(Text.assemble(("Expected: ", "bold"), r.expected))
     lines.append(Text.assemble(("Actual:   ", "bold"), r.actual))
     if r.reproduce:
@@ -127,7 +127,7 @@ def print_report(run: RunResult, console: Console | None = None, max_findings: i
         console.print(t)
         console.print(Text(f"\nFindings ({len(findings)})", style="bold"))
         for i, (f, same) in enumerate(blocks[:max_findings], 1):
-            console.print(finding_block(f, i, same))
+            console.print(finding_block(f, i, same, run.target.get("transport") == "http"))
         if len(blocks) > max_findings:
             console.print(Text("... more in run.json and summary.md.", style="dim"))
     if advice := [*run.usability, *filter(None, [run.list_size])]:

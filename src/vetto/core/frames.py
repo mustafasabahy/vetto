@@ -109,10 +109,12 @@ class Watch:
                 (self._sent if sent else self._received)(line)
         return lines
 
-    def whole(self, message: bytes, sent: bool) -> None:
+    def whole(self, message: bytes, sent: bool, status: int = 200) -> None:
         """One message of HTTP. It may stand on many lines there."""
-        if message.strip():
-            (self._sent if sent else self._received)(message)
+        if message.strip() and sent:
+            self._sent(message)
+        elif message.strip():
+            self._received(message, refusal=status >= 400)
 
     def answer(self, method: str, message: dict[str, Any] | None, status: int, headers: Mapping[str, str]) -> None:
         """How HTTP itself answered a request with this method, which carried this message. A 4xx or 5xx is a refusal, and a
@@ -181,7 +183,7 @@ class Watch:
         if m["method"] == "subscriptions/listen":
             self._streams.add(k)
 
-    def _received(self, line: bytes) -> None:
+    def _received(self, line: bytes, refusal: bool = False) -> None:
         m = as_message(line)
         self._look(line, m)
         if m is None:
@@ -195,7 +197,8 @@ class Watch:
             self._check("TR-UTF8-001", f"A message is not UTF-8: byte 0x{line[e.start]:02x} at position {e.start}")
         self._check("RPC-MSG-001", None if m.get("jsonrpc") == "2.0" else f'A message does not say "jsonrpc": "2.0": {short(m)}')
         if "method" not in m:
-            self._response(m)
+            # HTTP 4xx refuses the request itself, and its body may be an error without an id. The Python SDK 1.x writes "server-error" there
+            self._response({**m, "id": None} if refusal and "error" in m and key(m.get("id")) not in self._requests else m)
         elif "id" in m:
             self._request(m, str(m["method"]))
         else:

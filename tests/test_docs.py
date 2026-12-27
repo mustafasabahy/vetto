@@ -109,13 +109,19 @@ def test_no_big_words(path: Path) -> None:
     assert not found, found
 
 
-def test_what_is_said_about_http_is_said_once_and_true() -> None:
-    from vetto.core.evidence import HTTP_IS_CHECKED
+def test_what_is_said_about_http_is_true() -> None:
+    from vetto.core.models import Evidence
+    from vetto.rules import RULES
 
-    said = "have not been compared with ordinary servers over HTTP"
-    assert HTTP_IS_CHECKED is False, "docs/limits.md says that raw messages over HTTP are notes"
-    pages = [*DOCS, ROOT / "CHANGELOG.md", SITE]
-    assert [p.name for p in pages for _ in range(" ".join(text_of(p).split()).count(said))] == ["limits.md"]
+    rows = [line for line in text_of(ROOT / "docs" / "techniques" / "protocol.md").split("**Over HTTP**")[1].splitlines() if line.startswith("| ")]
+    for rule in RULES.values():
+        if rule.id.startswith(("HTTP-", "AUTH-")):
+            [row] = [r for r in rows if f"`{rule.id}`" in r.rsplit(" | ", 1)[0]]
+            outcome = row.rsplit(" | ", 1)[1]
+            is_note = outcome.startswith("note") or f"a note for `{rule.id}`" in outcome
+            assert is_note == (rule.level == Evidence.NOTE), (rule.id, row)
+    everywhere = " ".join(" ".join(text_of(p).split()) for p in [*DOCS, ROOT / "CHANGELOG.md", SITE])
+    assert "for now ([why]" not in everywhere and "HTTP_IS_CHECKED" not in everywhere
 
 
 def test_the_site_loads_nothing_from_elsewhere() -> None:

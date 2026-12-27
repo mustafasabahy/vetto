@@ -16,7 +16,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from vetto.core.conformance import _result
-from vetto.core.evidence import capped
 from vetto.core.frames import META, Watch, short
 from vetto.core.models import (
     TOOL_CALL,
@@ -314,8 +313,8 @@ def message_result(rule: str, watch: Watch, s: Surface, tools: list[ToolSpec], c
     end = {"id": END, "method": "server/discover" if v == MODERN else "ping"}
     why = f"vetto checked {watch.seen[rule]} message(s)."
     greet = found is None or (found.greet if found.script else (found.request or {}).get("method") != "initialize")
-    meta: dict[str, Any] = {"greet": greet, **({"feature": r.feature} if r.feature else {}), **({"http": True} if watch.http else {})}
-    proven = r.level == Evidence.FAIL and not capped(meta)
+    meta: dict[str, Any] = {"greet": greet, **({"feature": r.feature} if r.feature else {})}
+    proven = r.level == Evidence.FAIL
     after = watch.progressed if rule == "PROG-003" else None  # silence after the answer: somebody has to listen for it
     script = found.script or _resend(found.request, end) if found else _resend(after, end) if after else []
     tool = next((x["params"].get("name") for x in script if isinstance(x, dict) and x.get("method") == TOOL_CALL), None)
