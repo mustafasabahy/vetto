@@ -12,6 +12,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -144,7 +145,8 @@ def npm(files: list[Path], package: str = "") -> Answer:
 
 
 def _compile(what: str) -> list[str]:
-    return ["uv", "pip", "compile", what, "--quiet", "--no-header", "--no-annotate", "--only-binary", ":all:"]  # a source package would have to run to say what it needs
+    """A source package would have to run to say what it needs, and without --python uv starts the one in the folder's .venv."""
+    return ["uv", "pip", "compile", what, "--quiet", "--no-header", "--no-annotate", "--only-binary", ":all:", "--python", sys.executable]
 
 
 def in_folder(folder: Path) -> list[Source]:

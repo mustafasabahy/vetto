@@ -18,7 +18,7 @@ vetto packages .mcp.json --server weather
 
 ## What it does
 
-1. It works out the list. For a package on PyPI or npm: what would be installed on this computer today. For a folder: `uv.lock`, else `requirements.txt`, else `pyproject.toml`, and `package-lock.json`, else `package.json`. Packages that only the developer needs are left out.
+1. It works out the list. For a package on PyPI or npm: what would be installed on this computer today (for Python: with the version of Python that vetto runs on). For a folder: `uv.lock`, else `requirements.txt`, else `pyproject.toml`, and `package-lock.json`, else `package.json`. Packages that only the developer needs are left out.
 2. [pip-audit](https://pypi.org/project/pip-audit/) (Python, downloaded by `uvx`) and [npm audit](https://docs.npmjs.com/cli/commands/npm-audit) look up the names and versions. The findings are theirs, not vetto's.
 
 Nothing is installed, no server is started and no code of the packages runs. The names and versions of all packages in the list go to pypi.org or to your npm registry, as they do when you install them.

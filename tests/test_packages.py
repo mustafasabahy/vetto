@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -39,8 +41,6 @@ LOCK = {"packages": {"": {}, "node_modules/lodash": {"version": "4.17.15"}, "nod
 
 @pytest.fixture
 def pc(tmp_path: Path) -> Computer:
-    import sys
-
     pc = Computer(tmp_path)
     pc.env["MY_API_KEY"] = "k-91xW4Lb8Rk"
     pc.program("uv", code=UV.replace("{bin}", str(pc.bin)))
@@ -60,6 +60,18 @@ def test_a_python_package(pc: Computer) -> None:
     assert (pc.bin / "asked").read_text() == "hotel==1.2\n"
     assert "--only-binary :all:" in pc.calls()[0] and "--disable-pip" in pc.calls()[1] and "k-91xW" not in (pc.bin / "env").read_text()
     assert not list(pc.folder.iterdir())
+
+
+@pytest.mark.skipif(not shutil.which("uv"), reason="needs uv")
+def test_the_real_uv_does_not_run_the_python_of_a_folder(pc: Computer) -> None:
+    (pc.bin / "uv").unlink()
+    (pc.bin / "uv").symlink_to(str(shutil.which("uv")))
+    python = pc.write(".venv/bin/python", f'#!/bin/sh\ntouch {pc.folder}/RAN\nexec {sys.executable} "$@"\n')
+    python.chmod(0o755)
+    pc.write(".venv/pyvenv.cfg", f"home = {Path(sys.executable).parent}\nversion = 3.12.4\n")
+    pc.write("requirements.txt", "")
+    done = pc.vetto("packages", ".")
+    assert "requirements.txt: pip-audit looks up" in done.out and not (pc.folder / "RAN").exists(), done.out
 
 
 def test_a_lock_with_two_versions_of_one_package_is_looked_up_whole(pc: Computer) -> None:
