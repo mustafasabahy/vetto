@@ -34,6 +34,7 @@ A server at an address (HTTP) has its own limits: see [docs/limits.md](docs/limi
 - **The summary for a pull request can be read by a beginner.** `summary.md` starts with three lines: what was found, what to
   fix first, how much was tested. After that comes one item for each kind of problem, with the reason, a command and a fix, and
   then a table with every finding and its id. Notes of one kind are one item, in the terminal too.
+- Tested on Python 3.15 too. `uvx` takes it on a computer that has no Python yet.
 - `docs/limits.md`: what vetto does not test yet, and why tools such as `get_order` are skipped by default. The coverage table
   names `--allow-tool` for them.
 - **`vetto scan` takes what you already have**: a command, an npm or PyPI package, a URL, a project folder, or the config of

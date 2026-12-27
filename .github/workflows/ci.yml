@@ -12,6 +12,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
         python: ["3.12", "3.13"]
+        include:
+          - os: ubuntu-latest
+            python: "3.15"  # what uvx takes on a computer without Python, so what most people who try vetto have
     env:
       UV_PYTHON: ${{ matrix.python }}  # without it `uv run` goes by .python-version, and every job tests 3.12
     steps:

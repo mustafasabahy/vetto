@@ -426,7 +426,8 @@ class Redactor:
             s = s.replace(lit, "***")
             at = s.find(lit[:6])
             while at >= 0:
-                end = at + len(os.path.commonprefix([lit, s[at:at + len(lit)]]))
+                here = s[at:at + len(lit)]
+                end = at + next((i for i, (a, b) in enumerate(zip(lit, here, strict=False)) if a != b), len(here))
                 if s[end:end + 1] in ("", "'", '"', "…"):
                     s = s[:at] + "***" + s[end:]
                 at = s.find(lit[:6], at + 3)
