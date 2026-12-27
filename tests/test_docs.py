@@ -64,15 +64,19 @@ def demo() -> list[str]:
     return [line.rstrip() for line in out[start:end + 1]]
 
 
-def test_the_output_in_the_readme_and_on_the_site_is_what_the_demo_prints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_output_in_the_readme_is_what_the_demo_prints_and_the_site_tells_the_same_story(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     real = demo()
     shown = README.read_text(encoding="utf-8").split("```\n")
     assert "\n".join(real) + "\n" in shown, "README.md shows another output than vetto demo:\n" + "\n".join(real)
-    page = re.search(r"<pre class=\"term\"[^>]*>(.*?)</pre>", SITE.read_text(encoding="utf-8"), re.S)
-    assert page
-    lines = [line for line in html.unescape(re.sub(r"<[^>]+>", "", page[1])).splitlines() if line.strip()]
-    assert lines[0] == "$ uvx vetto demo" and lines[1:] == [line for line in real if line][:len(lines) - 1]
+    page = text_of(SITE)
+    for printed, told in {
+        "vetto found 3 problems in this server.": "vetto found 3 problems",
+        "1. check_room kills the server when nights is 0": "Asking for 0 nights shuts the server down",
+        "2. convert_price breaks with an internal error when currency is missing": "A price without a currency breaks the tool",
+        "3. list_rooms returns data that breaks its own outputSchema: '120' is not of type 'number'.": "Room prices come back in the wrong format",
+    }.items():
+        assert printed in real and told in page, printed
 
 
 def test_quick_start_needs_nothing_but_uv() -> None:
@@ -125,8 +129,13 @@ def test_what_is_said_about_http_is_true() -> None:
 
 
 def test_the_site_loads_nothing_from_elsewhere() -> None:
-    page, css = SITE.read_text(encoding="utf-8"), (ROOT / "site" / "style.css").read_text(encoding="utf-8")
-    assert not re.findall(r"<(?:script|img|iframe|video)[^>]+src=|@import|url\(|<link rel=\"(?!canonical|stylesheet\" href=\"style\.css)", page + css)
+    folder = SITE.parent
+    page, css, js = (path.read_text(encoding="utf-8") for path in (SITE, folder / "style.css", folder / "page.js"))
+    loaded = re.findall(r"<(?!a |meta |link rel=\"canonical\")[^>]*?\b(?:src|poster|href)=\"([^\"]*)\"", page) + re.findall(r"<video[^>]*? src=\"([^\"]*)\"", page)
+    assert {"style.css", "page.js", "vetto-demo.mp4", "vetto-demo.jpg", "vetto-demo.vtt"} == set(loaded)
+    assert all((folder / name).is_file() for name in loaded)
+    assert not re.findall(r"@import|url\(", page + css)
+    assert not re.findall(r"fetch\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource|\bimport\b|\.src\b", js), "the page promises that nothing typed there leaves it"
 
 
 def test_install_lines_name_the_package_on_pypi() -> None:
