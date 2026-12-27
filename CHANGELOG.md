@@ -6,6 +6,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `vetto packages <server>`: known problems in the packages that a server brings along, from `pip-audit` and `npm audit`. vetto works out the
+  list from the command, the package name or the folder, installs nothing and starts nothing. When there was no answer it says so, and never
+  "nothing known". [What it does](docs/packages.md).
 - vetto can log in. When a server at an address answers that it wants a login (OAuth), vetto offers to open its login page in your browser,
   and goes on with the token it gets. It sees no password, and the token is never written to a file. [How it works](docs/login.md).
 - `vetto try`: a page on your computer with a form for each tool. It shows the answer, the server's log and a broken `outputSchema`, and

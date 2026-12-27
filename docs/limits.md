@@ -14,7 +14,7 @@ vetto calls your tools and reports what it saw. This page is about the rest: wha
 | Change notifications | vetto opens a subscription and closes it, but changes nothing, so no notification comes |
 | Many users at once | vetto sends the same call a few times at the same moment. That is no load test |
 | Speed | a slow answer is never a finding. A call without an answer in time is SKIPPED |
-| Known bad packages | not looked at. Use `pip-audit` or `npm audit` |
+| Known bad packages | A scan does not look at them. vetto after 0.3.0 has `vetto packages`, which asks `pip-audit` and `npm audit` ([how](packages.md)) |
 
 ## A server at an address
 

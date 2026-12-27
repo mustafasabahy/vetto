@@ -607,6 +607,44 @@ def pick(
 
 
 @app.command()
+def packages(target: Target = None, config: ConfigOpt = None, server: ServerOpt = None, source: FromOpt = None) -> None:
+    """Look up known problems in the packages a server brings along, with pip-audit and npm audit. Starts no server."""
+    from vetto import packages as p
+
+    folder = Path(target or ".")
+    known = failed = checked = 0
+    try:
+        lists = p.in_folder(folder) if folder.is_dir() and not (config or server or source) else []
+        if not lists:
+            mcp = _resolve_config(target, config, source=source, server=server, run=False).target.mcp
+            assert mcp
+            lists = p.of_server(mcp)
+    except p.CannotTell as e:
+        _stop(str(e))
+    for one in lists:
+        where, tool = ("pypi.org", "pip-audit") if one.kind == "pypi" else ("npm", "npm audit")
+        _say(f"{one.name}: {tool} looks up the names and versions of its packages at {where}. Nothing of the server runs.", "dim")
+        try:
+            with err.status("looking"):
+                got = one.ask()
+        except p.CannotTell as e:
+            _say(f"Not checked: {e}", "red")
+            failed += 1
+            continue
+        known, checked = known + len(got.known), checked + got.checked
+        bad = {k.package for k in got.known}
+        _out(f"{got.checked} package(s) looked up, {f'{len(bad)} with known problems' if bad else 'nothing known about them'}", "yellow" if bad else "green")
+        for k in got.known:
+            _out(f"  {k.package} {k.version}  {' · '.join(filter(None, (k.severity, k.ident, k.fixed and f'fixed in {k.fixed}')))}", "bold")
+            _out(f"     {short}" if len(short := ' '.join(k.title.split())) <= 160 else f"     {short[:157]}...")
+        if got.unchecked:
+            _out(f"Not looked up, because the database does not have them: {', '.join(got.unchecked)}", "yellow")
+    if known:
+        _out("Known means: written down for this version. It is no proof that your server can be hurt by it.", "dim")
+    raise typer.Exit(EXIT_FINDINGS if known else EXIT_UNREACHABLE if failed or not checked else EXIT_OK)
+
+
+@app.command()
 def demo() -> None:
     """See what vetto does, on a small server with mistakes made on purpose. Needs nothing, writes nothing."""
     cfg = _resolve_config(DEMO, None)
