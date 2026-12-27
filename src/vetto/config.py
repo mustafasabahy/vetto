@@ -226,6 +226,13 @@ class Expected(_M):
         return self
 
 
+class Question(_M):
+    """What a person would ask an AI model, and the tool that is right for it."""
+
+    ask: str = Field(pattern=r"\S")
+    tool: str = Field(min_length=1)  # none: the model should use no tool
+
+
 ALL_TECHNIQUES = [
     "resources",
     "prompts",
@@ -257,6 +264,8 @@ class Config(_M):
     scenarios: list[Scenario] = Field(default_factory=list)
     # Calls with a known answer
     expect: list[Expected] = Field(default_factory=list)
+    # Questions for an AI model, for vetto pick only. A scan never reads them
+    pick: list[Question] = Field(default_factory=list)
 
     @field_validator("techniques")
     @classmethod

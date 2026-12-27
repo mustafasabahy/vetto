@@ -6,7 +6,7 @@ vetto calls your tools and reports what it saw. This page is about the rest: wha
 
 | What | What happens today |
 |---|---|
-| **Does an AI model pick the right tool?** | Nothing. vetto never calls a model. Use promptfoo or MCPJam for this |
+| **Does an AI model pick the right tool?** | Not part of a scan, which never asks a model. [`vetto pick`](pick.md), after 0.3.0, asks one your own questions. For tasks of several steps, use promptfoo or MCPJam |
 | Login pages (OAuth) | vetto cannot log in. Give it a token with `--header`. It only reads where a client could log in |
 | The old HTTP+SSE transport | vetto cannot connect to it. Serve the server over Streamable HTTP |
 | Sampling and tasks | no check. The coverage table says NOT SUPPORTED YET |

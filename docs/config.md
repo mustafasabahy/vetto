@@ -40,6 +40,7 @@ safety:
 
 scenarios: []                   # what has to hold between create, get, update, delete and list: see safe-writes.md
 expect: []                      # calls with a known answer: exact, contains, regex, schema
+pick: []                        # questions for an AI model, for vetto pick only: see pick.md
 
 runs:
   seed: 42                      # same seed, same test cases
@@ -61,7 +62,7 @@ report:
   fail_on_change: false         # a definition that is not as it was in the baseline is a fail, not a note
 ```
 
-How to test tools that write, `scenarios:` and `expect:` have a page: [safe-writes.md](safe-writes.md).
+How to test tools that write, `scenarios:` and `expect:` have a page: [safe-writes.md](safe-writes.md). So has `pick:`: [pick.md](pick.md).
 
 ## Baselines and waivers
 

@@ -391,7 +391,7 @@ def opened(cfg: Config, say: Say, progress: Callable[[str, int, int], None], **j
 
 
 def scan(cfg: Config, what: str, lock: bool, progress: Callable[[str, int, int], None], say: Say) -> RunResult:
-    """What Runner(cfg).run() or diff() returns, from a container."""
+    """What Runner(cfg).run(), diff() or listed() returns, from a container."""
     got: dict[str, Any] = {}
 
     def heard(line: str) -> None:

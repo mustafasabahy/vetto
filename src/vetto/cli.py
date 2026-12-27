@@ -313,7 +313,7 @@ def _interrupted(e: BaseException | None) -> bool:
     return e is not None
 
 
-def _scan(cfg: Config, what: Literal["run", "diff", "plan"] = "run", lock: bool = False) -> Any:
+def _scan(cfg: Config, what: Literal["run", "diff", "plan", "listed"] = "run", lock: bool = False) -> Any:
     """Run a scan with live progress, or only compare or plan it. A server that does not start ends vetto here, with exit code 4."""
     from vetto import box
     from vetto.core.runner import Runner
@@ -491,6 +491,74 @@ def plan(target: Target = None, config: ConfigOpt = None, server: ServerOpt = No
         _stop("in a container vetto calls every tool, and nothing of yours is there. vetto plan is for the other ways: leave docker out.")
     for text, style in lines(_scan(cfg, "plan"), cfg, details, Redactor.from_config(cfg).known(" ".join(["vetto plan", *map(shlex.quote, sys.argv[2:])]))):
         _out(text, style)
+
+
+@app.command()
+def pick(
+    target: Target = None,
+    config: ConfigOpt = None,
+    model: Annotated[str, typer.Option("--model", "-m", help="The model to ask, by the name its API uses. claude-... and gpt-... go to their own "
+                                                             "companies with your key, any other name to Ollama on this computer")] = "",
+    api: Annotated[str | None, typer.Option("--api", help="Another OpenAI-compatible address, such as http://localhost:1234/v1")] = None,
+    key_env: Annotated[str | None, typer.Option("--key-env", help="The variable of your shell that holds the key for this address")] = None,
+    tries: Annotated[int, typer.Option(min=1, max=20, help="How often each question is asked")] = 3,
+    env: EnvOpt = None,
+    header: HeaderOpt = None,
+    server: ServerOpt = None,
+    source: FromOpt = None,
+    sandbox: SandboxOpt = None,
+    network: NetworkOpt = False,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Start the server and send the questions without asking")] = False,
+) -> None:
+    """Ask an AI model your own questions, and see whether it picks the right tool. Calls no tool.
+
+    The questions are in vetto.yaml under pick:. They and the tool definitions go to the model's address, which vetto names first."""
+    from vetto import pick as p
+
+    cfg = _resolve_config(target, config, source=source, server=server, yes=yes, env=env, header=header, sandbox=sandbox, network=network)
+    if cfg.pick and not model:
+        _stop("name the model to ask, such as --model gpt-5, --model claude-haiku-5-5, or one that you have in Ollama.")
+    where, variable = p.address(model, api)
+    key = os.environ.get(key_env or variable or "", "").strip()
+    host = str(p.urlsplit(where).hostname)
+    if problem := p.refusal(where, key):
+        _stop(problem)
+    if cfg.pick and not key and (key_env or variable):
+        _stop(f"{host} needs a key. Set {key_env or variable} in your shell, or name another variable with --key-env.")
+    run: RunResult = _scan(cfg, "listed")
+    names, seen = {t.name for t in run.tools}, run.surface
+    if not names:
+        got = seen.lists.get("tools/list") if seen else None
+        why = (seen and seen.unsupported) or (got and (got.error or got.refused))
+        _stop(f"vetto could not read the tools of this server: {why}" if why else "this server lists no tools, so there is nothing to pick from.")
+    if not cfg.pick:
+        _say("There are no questions yet. Write what a person would ask, and the tool that is right for it (none: no tool is), into vetto.yaml. "
+             "vetto init writes the rest of that file.", "yellow")
+        typer.echo(p.draft(run.tools))
+        raise typer.Exit(EXIT_CONFIG)
+    if missing := sorted({q.tool for q in cfg.pick} - names - {p.NO_TOOL}):
+        _stop(f"pick: names {', '.join(missing)}, and this server has no such tool. It has: {', '.join(sorted(names))}")
+    n = len(cfg.pick) * tries
+    local = p.is_local(where)
+    _say(f"vetto will ask {model} at {host}{'' if not local else ', on this computer,'} {n} times: {len(cfg.pick)} question(s), {tries} time(s) each, with the "
+         f"names, descriptions and inputs of {len(run.tools)} tool(s). That is about {p.about(p.tokens(cfg.pick, p.offer(run.tools)[0], tries))} tokens to read"
+         f"{'' if local else ', which its owner may charge you for'}. No tool is called.")
+    if not (yes or local):
+        if not sys.stdin.isatty():
+            _stop(f"nobody is here to say yes, so nothing was sent to {host}. Add --yes.")
+        if not typer.confirm(f"Send this to {host}?", default=False, err=True):
+            _say("OK, nothing was sent.")
+            raise typer.Exit(EXIT_CONFIG)
+    with err.status("asking") as status:
+        asked = asyncio.run(p.ask(cfg.pick, run.tools, model, where, key, tries, lambda i: status.update(f"asked {i} of {n}")))
+    if not any(a.picks for a in asked):
+        _stop(f"{host} gave no answer. {next(a.failed[0] for a in asked if a.failed)}"
+              + ("\nIs Ollama running, and is the model there? ollama pull " + shlex.quote(model) if where == p.OLLAMA else ""), EXIT_UNREACHABLE)
+    _out(f"\nDoes {model} pick the right tool? {len(asked)} question(s), {tries} time(s) each", "bold")
+    for text, style in p.report(asked, run.tools):
+        _out(text, style)
+    _out("\nThis is a note about this model today, not a fact about your server: another model, or the same one tomorrow, may pick another tool. "
+         "It changes no scan and no exit code.", "dim")
 
 
 @app.command()

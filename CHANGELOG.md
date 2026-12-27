@@ -6,6 +6,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `vetto pick`: does an AI model pick the right tool? You write the questions and the right tool under `pick:`, vetto asks the model you
+  name, on this computer or with your own key, and shows which tools it picked. It calls no tool, says first where your questions go,
+  and is never part of a scan. [How it works](docs/pick.md).
+
 ## [0.3.0] - 2026-12-27
 
 ### What will look different if you used 0.2
