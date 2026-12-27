@@ -2,7 +2,7 @@
 
 **Nobody has measured it.** There is no number here that says "vetto is right in so many cases out of 100". That would need many servers chosen at random, and people who do not know vetto to judge every finding. What follows is smaller: what ran, what came out, and what it does not show.
 
-All numbers about servers are for vetto 0.3.0, from 27 December 2026. 0.4.0 has the same checks and rules. The first two rows below can be run again from the repository.
+All numbers about servers are for vetto 0.3.0, from 27 December 2026. 0.4.0 has the same checks and rules, and 0.4.1 only words one finding differently. With 0.4.1 the first row was run again: as many checks decided, no fail. The first two rows below can be run again from the repository.
 
 ## Servers that are right: does vetto leave them alone?
 

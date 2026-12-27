@@ -4,7 +4,7 @@ All notable changes to vetto are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.1] - 2026-12-27
 
 ### Changed
 - A tool that answers forbidden input with "Error: ..." and no `isError: true` gets a note that says so. Before, vetto said that the tool
@@ -422,7 +422,9 @@ First version.
 - A GitHub Action with `fail-on` and SARIF upload.
 - A bug zoo of servers and agents with planted bugs, documented in BUGS.md, and clean controls.
 
-[Unreleased]: https://github.com/mustafasabahy/vetto/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/mustafasabahy/vetto/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/mustafasabahy/vetto/releases/tag/v0.4.1
+[0.4.0]: https://github.com/mustafasabahy/vetto/releases/tag/v0.4.0
 [0.3.0]: https://github.com/mustafasabahy/vetto/releases/tag/v0.3.0
 [0.2.0]: https://github.com/mustafasabahy/vetto/releases/tag/v0.2.0
 [0.1.0]: https://github.com/mustafasabahy/vetto/releases/tag/v0.1.0
