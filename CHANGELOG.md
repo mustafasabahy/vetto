@@ -6,6 +6,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `vetto try`: a page on your computer with a form for each tool. It shows the answer, the server's log and a broken `outputSchema`, and
+  starts a server again that died. A tool that may change something needs a second click. [How it works](docs/try.md).
 - `vetto pick`: does an AI model pick the right tool? You write the questions and the right tool under `pick:`, vetto asks the model you
   name, on this computer or with your own key, and shows which tools it picked. It calls no tool, says first where your questions go,
   and is never part of a scan. [How it works](docs/pick.md).

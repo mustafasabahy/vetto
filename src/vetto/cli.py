@@ -791,6 +791,50 @@ def call(
         _not_started(e, mcp)
 
 
+@app.command("try")
+def try_(
+    target: Target = None,
+    config: ConfigOpt = None,
+    env: EnvOpt = None,
+    header: HeaderOpt = None,
+    server: ServerOpt = None,
+    source: FromOpt = None,
+    yes: YesOpt = False,
+    timeout: Annotated[float, typer.Option(help="Seconds to wait for an answer")] = 60,
+    port: Annotated[int, typer.Option(min=0, max=65535, help="Port on this computer. Default: any free one")] = 0,
+    browser: Annotated[bool, typer.Option("--browser/--no-browser", help="Open the page, or only print its address")] = True,
+) -> None:
+    """Open a page on this computer with a form for each tool, and call them by hand. Nothing leaves this computer but the calls."""
+    import webbrowser
+
+    from vetto import page
+    from vetto.targets.mcp_conn import resolve_interpreter
+
+    cfg = _resolve_config(target, config, source=source, server=server, yes=yes, env=env, header=header)
+    if cfg.safety.sandbox == "docker" or cfg.safety._no_box:
+        _stop("vetto.yaml asks for a container, and this page calls the server outside of one. In a container: vetto call ... --sandbox docker")
+    mcp = cfg.target.mcp
+    assert mcp
+    if mcp.command:
+        mcp.command, _ = resolve_interpreter(mcp.command)
+
+    def ready(url: str, tools: int) -> None:
+        _say(f"{tools} tool(s), each with a form, on this page. Only this computer can open it, and only with the whole address:")
+        typer.echo(url)
+        _say("Every call is real. Ctrl+C stops the page and the server.", "dim")
+        if browser and console.is_terminal:
+            webbrowser.open(url)
+
+    try:
+        asyncio.run(page.serve(mcp, cfg.examples, timeout, port, ready))
+    except KeyboardInterrupt:
+        _say("Stopped.")
+    except OSError as e:
+        _stop(f"vetto could not open port {port} on this computer: {e.strerror}")
+    except TargetUnreachable as e:
+        _not_started(e, mcp)
+
+
 @app.command()
 def replay(
     target: OneServer,
