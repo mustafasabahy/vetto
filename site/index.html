@@ -26,7 +26,7 @@
 <div style="display: flex; flex-direction: column; align-items: flex-start; gap: 20px">
 <h1 style="margin: 0; font-size: clamp(36px, 4.4vw, 52px); line-height: 1.06; letter-spacing: -0.03em; font-weight: 700; text-wrap: balance">Catch MCP bugs before your users do.</h1>
 <p style="margin: 0; max-width: 42ch; font-size: 19px; color: #525c7c">Your MCP server is how AI apps use your product. vetto tests it for you and gives you a clear list: what's broken, why it matters, and how to fix it.</p>
-<a href="#try" style="padding: 15px 26px; border-radius: 10px; background: #2a4be0; color: #ffffff; font-size: 18px; font-weight: 700; text-decoration: none">Test my server</a>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 26px"><a href="#try" style="padding: 15px 26px; border-radius: 10px; background: #2a4be0; color: #ffffff; font-size: 18px; font-weight: 700; text-decoration: none">Test my server</a><a href="#watch" id="watch-link" style="padding: 10px 0; font-size: 17px; font-weight: 600; color: #2a4be0; text-underline-offset: 4px">Watch it work (49 seconds)</a></div>
 <p style="margin: 0; font-size: 16px; color: #525c7c"><a href="https://github.com/mustafasabahy/vetto" style="font-weight: 700; color: #111a3a">Free and open source</a>. No account, no test scripts, no AI tokens.</p>
 </div>
 <div>
@@ -104,6 +104,16 @@
 <a href="https://github.com/nrwl/nx-console/issues/3432" style="display: flex; flex-direction: column; padding: 20px 22px; border: 1px solid #d5dcf2; border-radius: 16px; text-decoration: none"><span style="display: flex; align-items: center; gap: 10px; min-height: 28px"><svg height="20" width="34" viewBox="0 5 24 14" aria-hidden="true" style="flex: none"><path d="M12.672 5.399h2.904c.229 0 .401.211.355.435l-2.104 10.321a3.057 3.057 0 0 1-5.788.629l-2.266-5.105a.362.362 0 0 0-.685.068l-1.468 6.57a.36.36 0 0 1-.354.284H.363a.364.364 0 0 1-.356-.435L2.104 7.85a3.061 3.061 0 0 1 5.797-.632l2.271 5.113c.142.32.61.273.685-.068l1.461-6.58a.36.36 0 0 1 .354-.284m6.297 6.597h-1.787a.363.363 0 0 1-.282-.591l1.982-2.459a.36.36 0 0 0 .002-.453l-1.992-2.505a.363.363 0 0 1 .284-.589h1.721c.11 0 .214.05.283.136l.941 1.173c.145.181.42.181.565.001l.947-1.175a.36.36 0 0 1 .282-.135h1.722c.303 0 .472.351.284.589l-1.992 2.505a.36.36 0 0 0 .001.453l1.982 2.459a.363.363 0 0 1-.282.591h-1.786a.36.36 0 0 1-.284-.137l-.87-1.094a.362.362 0 0 0-.568 0l-.869 1.094a.37.37 0 0 1-.284.137" fill="#143055"></path></svg><strong style="font-size: 19px; font-weight: 700">Nx</strong></span><span style="font-size: 15px; color: #525c7c">Nx MCP server</span><span style="margin: 12px 0 18px; line-height: 1.45">A search with no match came back as a server error.</span><span style="margin-top: auto; font-size: 15px; font-weight: 600; color: #525c7c">Reported</span><span style="margin-top: 2px; font-size: 15px; font-weight: 600; color: #2a4be0; text-decoration: underline; text-underline-offset: 3px">Read the report</span></a>
 </div>
 <p style="margin: 22px auto 0; max-width: 72ch; text-align: center; font-size: 15px; color: #525c7c; text-wrap: balance">Found in December 2026 with an early version of vetto. Three of these four checks are not in today's version, because on other servers they raised too many false alarms. The logos belong to their owners, who do not endorse vetto.</p>
+</div>
+</section>
+<section id="watch" style="background: #ffffff">
+<div style="max-width: 1064px; margin: 0 auto; padding: 0 24px 88px">
+<h2 style="margin: 0 0 10px; text-align: center; font-size: clamp(28px, 3.2vw, 38px); line-height: 1.15; letter-spacing: -0.025em; font-weight: 700">See it work in 49 seconds</h2>
+<p style="margin: 0 0 28px; text-align: center; font-size: 18px; color: #525c7c">A real run on our demo server: 3 bugs found, fixed, and tested again.<br>Turn the sound on.</p>
+<div style="position: relative">
+<video controls="" playsinline="" preload="none" poster="vetto-demo.jpg" src="vetto-demo.mp4" width="1920" height="1080" aria-label="vetto finds three bugs in a demo hotel server. They are fixed, and the second run finds no problems." style="display: block; width: 100%; height: auto; border-radius: 18px; border: 1px solid #d5dcf2"><track kind="captions" srclang="en" label="English" src="vetto-demo.vtt"></video>
+<button type="button" id="play" hidden style="position: absolute; left: 6%; bottom: 10%; display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 clamp(18px, 2.4vw, 32px); height: clamp(48px, 6vw, 68px); border: 0; border-radius: 99px; background: #ffffff; color: #2a4be0; font-size: clamp(16px, 2vw, 22px); font-weight: 700"><svg width="18" height="20" viewBox="0 0 18 20" aria-hidden="true"><path d="M2 2.2v15.6L16 10z" fill="#2a4be0" stroke="#2a4be0" stroke-width="2.4" stroke-linejoin="round"></path></svg><span>Play<span class="wide"> the demo</span></span></button>
+</div>
 </div>
 </section>
 <section id="try" style="background: color-mix(in srgb, #2a4be0 7%, white)">
@@ -202,13 +212,6 @@
 <div><h3 style="margin: 0; font-size: 18px; font-weight: 700">Is every problem real?</h3><p style="margin: 4px 0 0; color: #525c7c">vetto tries a problem a second time before it calls it a fail, and gives you the line to see it yourself.</p></div>
 <div><h3 style="margin: 0; font-size: 18px; font-weight: 700">If it finds nothing, is my server perfect?</h3><p style="margin: 4px 0 0; color: #525c7c">No tool can promise that. The report lists what was checked and what was not. <a href="https://github.com/mustafasabahy/vetto/blob/main/docs/limits.md">See what vetto does not test</a>.</p></div>
 </div>
-</div>
-</section>
-<section style="background: #ffffff">
-<div style="max-width: 1064px; margin: 0 auto; padding: 72px 24px 0">
-<h2 style="margin: 0 0 10px; text-align: center; font-size: clamp(28px, 3.2vw, 38px); line-height: 1.15; letter-spacing: -0.025em; font-weight: 700">See it work in 49 seconds</h2>
-<p style="margin: 0 0 28px; text-align: center; font-size: 18px; color: #525c7c">A real run on our demo server: 3 bugs found, fixed, and tested again.<br>Turn the sound on.</p>
-<video controls="" playsinline="" preload="none" poster="vetto-demo.jpg" src="vetto-demo.mp4" width="1920" height="1080" aria-label="vetto finds three bugs in a demo hotel server. They are fixed, and the second run finds no problems." style="display: block; width: 100%; height: auto; border-radius: 18px; border: 1px solid #d5dcf2"><track kind="captions" srclang="en" label="English" src="vetto-demo.vtt"></video>
 </div>
 </section>
 <section style="padding: 72px 24px 0">

@@ -129,6 +129,13 @@ $("#typed").oninput = $("#app").onchange = write;
 $("#typed").value = "";
 write();
 
+// The demo: one clear button on the picture, and the browser's own controls from then on.
+const film = $("video"), start = $("#play");
+film.controls = false; start.hidden = false;
+film.onplay = () => { start.hidden = true; film.controls = true; };
+const watch = () => { film.play().catch(() => { film.controls = true; }); film.focus({ preventScroll: true }); };
+start.onclick = $("#watch-link").onclick = watch;
+
 all("[data-copy]").forEach((b) => { b.onclick = () => {
   const from = $("#" + b.dataset.copy), text = from.dataset.ready ?? from.textContent;
   if (!text || !navigator.clipboard) return;
