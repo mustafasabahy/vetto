@@ -214,8 +214,8 @@ A server at an address (HTTP) has its own limits: see [docs/limits.md](docs/limi
 - Rarely a scan did not end after Ctrl+C until it was pressed again. Ctrl+C while the report was written, or while Python
   closed its event loop, showed a traceback. Both end with exit code 130 now.
 - Secrets in the arguments or the URL of a server could reach reports and repro commands. Everything in `env`, headers,
-  arguments and URLs is masked now, also in `vetto call` and in error messages. `vetto init` wrote a secret typed as part of
-  the command into `vetto.yaml`.
+  arguments and URLs is masked now, also in `vetto call`, in error messages and in the commands that vetto suggests.
+  `vetto init` wrote a secret typed as part of the command into `vetto.yaml`.
 - A tool name with shell characters was not quoted in the repro command.
 - A name from the server that contains `@` could mention a GitHub user or team in a job summary or comment.
 - One tool with a broken definition (`inputSchema: null`) ended the whole scan. It is a finding now, and the other

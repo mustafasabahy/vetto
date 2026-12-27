@@ -60,6 +60,7 @@ SETUP_NODE = """\
         with:
           node-version: lts/*
 """
+SCHEMES = ("bearer", "basic", "token", "apikey", "bot")  # any other first word may be a part of the secret itself
 SETUP_UV = "      - uses: astral-sh/setup-uv@v5\n"
 SETUP_PYTHON = """\
       - uses: actions/setup-python@v5
@@ -102,9 +103,9 @@ def build(mcp: MCPTargetConfig) -> tuple[str, list[str]]:
     def header(value: str) -> str:
         """What a person has is the token, not "Bearer <token>", so only the token becomes the secret."""
         scheme, _, token = value.partition(" ")
-        if value not in names or not re.fullmatch(r"[A-Za-z]+", scheme) or not token.strip() or " " in token.strip():
+        if value not in names or scheme.lower() not in SCHEMES or not token.strip() or " " in token.strip():
             return hide(value)
-        name = names[token.strip() if token.strip() in mcp._secrets else value]
+        name = (token.strip() in mcp._secrets and names.get(token.strip())) or names[value]
         alone[name] = scheme
         return f"{scheme} ${{{name}}}"
 

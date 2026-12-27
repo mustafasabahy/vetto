@@ -489,7 +489,7 @@ def plan(target: Target = None, config: ConfigOpt = None, server: ServerOpt = No
     assert cfg.target.mcp
     if cfg.safety.sandbox == "docker":
         _stop("in a container vetto calls every tool, and nothing of yours is there. vetto plan is for the other ways: leave docker out.")
-    for text, style in lines(_scan(cfg, "plan"), cfg, details, " ".join(["vetto plan", *map(shlex.quote, sys.argv[2:])])):
+    for text, style in lines(_scan(cfg, "plan"), cfg, details, Redactor.from_config(cfg).known(" ".join(["vetto plan", *map(shlex.quote, sys.argv[2:])]))):
         _out(text, style)
 
 

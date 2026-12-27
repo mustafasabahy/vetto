@@ -68,7 +68,8 @@ def test_ci_writes_a_workflow_that_gives_the_server_the_same_settings(pc: Comput
 
 @pytest.mark.parametrize(("header", "secret", "value", "word"), [
     ("Authorization: Bearer tok-998877", "AUTHORIZATION", "tok-998877", "Bearer"), ("Authorization: Basic dXNlcjpwYXNz", "AUTHORIZATION", "dXNlcjpwYXNz", "Basic"),
-    ("X-Api-Key: key-112233", "X_API_KEY", "key-112233", ""), ("Authorization: a b c-998877", "AUTHORIZATION", "a b c-998877", "")])
+    ("X-Api-Key: key-112233", "X_API_KEY", "key-112233", ""), ("Authorization: a b c-998877", "AUTHORIZATION", "a b c-998877", ""),
+    ("X-Passphrase: correct horse77battery", "X_PASSPHRASE", "correct horse77battery", "")])
 def test_the_secret_is_what_a_person_has(pc: Computer, monkeypatch: pytest.MonkeyPatch, header: str, secret: str, value: str, word: str) -> None:
     """A bare token stored as the secret gives the header that was typed. Before, it gave 401 every Monday."""
     done = pc.vetto("ci", "https://mcp.acme.example/mcp", "--header", header)
@@ -78,6 +79,14 @@ def test_the_secret_is_what_a_person_has(pc: Computer, monkeypatch: pytest.Monke
     pc.write("made.yaml", workflow(pc)[2])
     mcp = load_config(pc.folder / "made.yaml").target.mcp
     assert mcp and [f"{k}: {v}" for k, v in mcp.headers.items()] == [header]
+
+
+def test_a_very_short_token_from_a_variable(pc: Computer) -> None:
+    """Fewer than six characters are no secret of their own, only as a part of the header."""
+    pc.env["ACME"] = "abc"
+    pc.write(".mcp.json", {"mcpServers": {"w": {"type": "http", "url": "https://mcp.acme.example/mcp", "headers": {"Authorization": "Bearer ${ACME}"}}}})
+    done = pc.vetto("ci", ".mcp.json")
+    assert done.code == 0 and json.loads(workflow(pc)[2])["target"]["mcp"]["headers"] == {"Authorization": "Bearer ${AUTHORIZATION}"}, done.out
 
 
 def test_the_name_of_a_token_in_a_config_is_kept(pc: Computer) -> None:

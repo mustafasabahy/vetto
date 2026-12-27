@@ -61,10 +61,11 @@ class MCPTargetConfig(_M):
         return self.command if self.transport == "stdio" and self.command else (self.url or "?")
 
     def cli(self) -> str:
-        """What to type after ``vetto call`` to reach this server again. Variables are named, their values left out."""
+        """What to type after ``vetto call`` to reach this server again. It is printed, and a log may be public: variables
+        are named without their values, and a secret in the command or the URL is ***."""
         extra = [] if self._ref else [f"--env {k}" for k in self.env] + [f"--header {shlex.quote(k + ': ...')}" for k in self.headers]
         extra += [self._box] if self._box else []  # what was called in a container must not run outside of one when somebody pastes it
-        return " ".join([self._ref or shlex.quote(self.label()), *extra])
+        return Redactor(secrets_in(self)).known(" ".join([self._ref or shlex.quote(self.label()), *extra]))
 
 
 class TargetConfig(_M):
