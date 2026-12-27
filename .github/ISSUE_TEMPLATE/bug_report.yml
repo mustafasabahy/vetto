@@ -44,4 +44,4 @@ body:
     id: environment
     attributes:
       label: Environment
-      description: OS, Python version, and the target (MCP server or agent, stdio or HTTP).
+      description: OS, Python version, and the MCP server (started with a command, or at an address).

@@ -88,7 +88,7 @@ After the scan, a raw client sends what an SDK refuses to send. Each message is 
 
 The raw client starts the server exactly as the scan does, and never next to another copy of it. Each answer has a time limit, and the whole process tree ends with the script. It calls no tool that vetto does not treat as read-only.
 
-**Over HTTP** each message is one POST on a connection of its own, and vetto ends every session it opened. Some of the messages above are left out there: the cancellation of a running call, subscriptions, the log level and the end of stdin. These come on top, all of them notes for now ([why](../oracles.md)):
+**Over HTTP** each message is one POST on a connection of its own, and vetto ends every session it opened. Some of the messages above are left out there: the cancellation of a running call, subscriptions, the log level and the end of stdin. These come on top, all of them notes for now ([why](../limits.md#a-server-at-an-address)):
 
 | What is sent | What should come back |
 |---|---|

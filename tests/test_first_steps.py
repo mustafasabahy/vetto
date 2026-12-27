@@ -510,7 +510,13 @@ def test_demo_needs_nothing_and_leaves_nothing(pc: Computer) -> None:
     assert "vetto found 3 problems" in done.out and "check_room kills the server when nights is 0" in done.out
     assert "vetto call vetto:demo check_room '{\"nights\": 0}'" in done.out
     assert pc.files() == ""
+    # each of the three commands under "Try" shows the problem again
     assert '"server_alive_after": false' in pc.vetto("call", "vetto:demo", "check_room", '{"nights": 0}').out
+    assert '"protocol_error_code": -32603' in pc.vetto("call", "vetto:demo", "convert_price", '{"amount": 0.5}').out
+    third = pc.vetto("call", "vetto:demo", "list_rooms", '{"guests": 4}').out
+    assert "This answer breaks the tool's own outputSchema: '120' is not of type 'number'" in third and "expect:" not in third
+    third = pc.vetto("replay", "vetto:demo", '[{"tool": "list_rooms", "arguments": {"guests": 4}}]').out
+    assert '"output_schema_error": "\'120\' is not of type \'number\'"' in third
 
 
 @pytest.mark.parametrize(("prefix", "told"), [("/home/x/.cache/uv/archive-v0/X2oS5", True), ("/home/x/.cache/uv/environments-v2/ab", True),

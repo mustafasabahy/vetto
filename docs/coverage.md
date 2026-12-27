@@ -8,7 +8,7 @@ A report that only lists findings hides what was never tried. So every report en
 | **SKIPPED** | Not tested in this run. The row says why, and the one flag or `vetto.yaml` line that changes it. |
 | **NOT SUPPORTED YET** | vetto has no check for it. |
 
-The first screen of a scan shows it in a few lines: how many of each kind were tested, and why the others were not. The full table is in the terminal with `--details` or `vetto show`, in `summary.md` (so also in the GitHub job summary) and in `run.json` under `coverage`, where each item has its own row. The terminal and `summary.md` put items with the same status and reason on one line. There is no percentage and no grade: "80% covered" would hide which 20% was not.
+The first screen of a scan shows it in a few lines: how many of each kind were tested, and why the others were not. The full table is in the terminal with `--details` or `vetto show`, in `summary.md` (so also in the GitHub job summary) and in `run.json` under `coverage`, where each item has its own row. The terminal and `summary.md` put items with the same status and reason on one line. There is no percentage and no grade: "80% covered" would hide which 20% was not. What vetto has no check for at all is on [one page](limits.md).
 
 When no tool, resource or prompt was seen at work, vetto does not call the server fine. The first screen says that it could not really test it, with the reason and the next step (a real value, or a key), and without a finding the verdict is NO DATA. The exit code stays 0, because nothing was found.
 
@@ -36,7 +36,7 @@ Capabilities a server does not declare have no row. The line under the table nam
 | Reason | What changes it |
 |---|---|
 | vetto cannot tell whether it only reads (no annotation, and a name such as `convert`) | `--allow-tool <name>` if it does |
-| may change data | `--sandbox docker` for a server that vetto starts, `--sandbox account` with a test account ([how](safe-writes.md)), `--allow-side-effects` with data you can lose, or `--allow-tool <name>` if it only reads |
+| may change data | `--sandbox docker` for a server that vetto starts, `--sandbox account` with a test account ([how](safe-writes.md)), `--allow-side-effects` with data you can lose, or `--allow-tool <name>` if it only reads, as `get_order` may do ([why](limits.md#tools-that-are-skipped-although-they-only-read)) |
 | may delete data | `--sandbox docker` for a server that vetto starts, `--sandbox account` with a test account, or `--allow-destructive` with data you can lose |
 | on a test account: may act on more than one item, may reach people, or its name does not say what it does | the row says which. For an unclear name: a scenario that names the tool |
 | on a test account: vetto has no item of its own for it | a create tool whose answer has an id that [vetto can tell is its own](safe-writes.md), or `examples:` for what the create tool needs |

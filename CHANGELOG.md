@@ -6,7 +6,36 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-27
+
+### What will look different if you used 0.2
+
+What you have keeps working: `vetto.yaml`, `vetto.lock.json`, `uses: mustafasabahy/vetto@v0`, the ids of the findings and the
+numbers of the exit codes. This is what you will notice:
+
+- **More notes.** vetto now also tests resources, prompts, the protocol itself and the descriptions. Notes never fail a job.
+- **A server that passed can fail now**, with exit code 1. There are new checks that prove a mistake: a broken rule of the MCP
+  specification in a raw message, a secret that comes back, a crash hidden behind "Error executing tool". Look at them once. To
+  let only later ones fail the job, run `vetto lock` again.
+- **Some old fails are notes now**, because they were too harsh: an unknown tool answered with `-32603`, a hang that did not
+  happen again, a file reader that is made for every file.
+- **NO DATA instead of READY** when no tool, resource or prompt was seen at work. Nothing was found, but nothing was tested
+  either. The exit code is 0, as before.
+- **The report starts with a short summary**, in the terminal and in `summary.md`. `vetto show` prints everything.
+- **A scan on your computer stops after three minutes.** `--full` has no limit. In CI there is none, as before.
+- **vetto asks before it runs a package**, or a command from a file. In a script, add `--yes`. A command you type yourself,
+  and a `vetto.yaml` in CI, run without a question, as before.
+- **`vetto diff` needs a new lock file.** One from 0.2 still hides known findings, but it does not hold what the server said
+  about itself. Run `vetto lock` once more. vetto 0.2 can read the new file too.
+
+A server at an address (HTTP) has its own limits: see [docs/limits.md](docs/limits.md#a-server-at-an-address).
+
 ### Added
+- **The summary for a pull request can be read by a beginner.** `summary.md` starts with three lines: what was found, what to
+  fix first, how much was tested. After that comes one item for each kind of problem, with the reason, a command and a fix, and
+  then a table with every finding and its id. Notes of one kind are one item, in the terminal too.
+- `docs/limits.md`: what vetto does not test yet, and why tools such as `get_order` are skipped by default. The coverage table
+  names `--allow-tool` for them.
 - **`vetto scan` takes what you already have**: a command, an npm or PyPI package, a URL, a project folder, or the config of
   an MCP client (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `claude_desktop_config.json`). Without an argument it
   looks in the current folder. `--from claude-desktop | cursor | windsurf | vscode | claude-code | gemini | kiro | copilot` reads
@@ -17,7 +46,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A first screen of at most 25 lines: one sentence, up to three things to fix with the reason, a command and a fix, and what
   was checked. `--details` and `vetto show` print the rest. Without a terminal the details follow as before.
 - `vetto demo` scans a small server that comes with vetto.
-- `vetto ci` writes a GitHub workflow for your server, without any secret in it.
+- `vetto ci` writes a GitHub workflow for your server, without any secret in it. For `--header "Authorization: Bearer ..."` the
+  repository secret is the token alone, and the workflow adds the word `Bearer`.
 - `--quick` (one minute) and `--full`, `runs.max_seconds`. `--allow-tool NAME`, `--header "Name: value"`, and `--env NAME` to
   pass on a variable of your shell.
 - **Coverage table** in the terminal, `summary.md`, `run.json` and the GitHub job summary: one row for every tool,
@@ -92,7 +122,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Coverage rows for raw messages, progress, logging and cancellation.
 - **Servers at an address.** Raw messages work over HTTP too, and there are rules for what only HTTP has: status codes, content
   types, sessions, the `MCP-Protocol-Version` and `Mcp-Method` headers, a request from a foreign web page (DNS rebinding, only
-  for a server on this computer), and where a client can log in. **All of them are notes for now**, also a broken MUST.
+  for a server on this computer), and where a client can log in. **All of them are notes for now** ([why](docs/limits.md#a-server-at-an-address)).
   New rules: `HTTP-*`, `AUTH-WWW-001`, `AUTH-DISC-001`, `AUTH-PRM-002`. New coverage rows: HTTP transport rules, DNS
   rebinding, login metadata.
 - A tool that reads and gets HTTP 500 for one input every time, while it works in between: a note.
@@ -104,7 +134,6 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `examples:` takes prompt names and uriTemplates, and `safety.tool_denylist` takes them and resource uris.
 - `run.json` has `surface` (server, protocol version, capabilities, lists) and `coverage`.
 - The `official-servers` workflow also scans empty servers built with six releases of the Python and TypeScript SDKs.
-
 - **Tools that write can be tested without harm.** See `docs/safe-writes.md`. Without one of these, they stay SKIPPED as before:
   - `--sandbox account` (`safety.sandbox: account`), for a test account. vetto creates items whose names start with
     `vetto-test-`, with valid input only, and updates or deletes only an item whose id came from its own create call in the
@@ -175,6 +204,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `scripts/benchmark.py` and `scripts/zoo.yaml`. The script had not worked since the letter grades were removed.
 
 ### Fixed
+- `vetto call` did not compare the answer with the tool's `outputSchema`, so the command under a finding about broken output did not
+  show the problem. Now it says so.
 - An answer over HTTP with a wrong content type was reported as an error `-32600` of the server, which never sent one.
 - An HTTP error from a proxy, such as one 502 or 429, was reported as an internal error of the server (`-32603`), a fail. Now the
   case is not decided, and the report says which HTTP status came back. After a 429 vetto waits as long as `Retry-After` asks,
@@ -363,6 +394,7 @@ First version.
 - A GitHub Action with `fail-on` and SARIF upload.
 - A bug zoo of servers and agents with planted bugs, documented in BUGS.md, and clean controls.
 
-[Unreleased]: https://github.com/mustafasabahy/vetto/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/mustafasabahy/vetto/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/mustafasabahy/vetto/releases/tag/v0.3.0
 [0.2.0]: https://github.com/mustafasabahy/vetto/releases/tag/v0.2.0
 [0.1.0]: https://github.com/mustafasabahy/vetto/releases/tag/v0.1.0

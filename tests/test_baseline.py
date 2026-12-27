@@ -135,3 +135,32 @@ def test_case_ids_of_0_2_are_unchanged(server: str) -> None:
     old = json.loads((Path(__file__).parent / "data" / "case_ids_v0.2.0.json").read_text())[server]
     now = {r.case.id for r in scan_server(server, side_effects=True).results}
     assert not set(old) - now
+
+
+def test_config_and_lock_file_of_0_2_still_work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The lock file was written by the 0.2.0 release for buggy_library, which has one fail. It is still known, by the same id."""
+    for name in ("vetto.yaml", "vetto.lock.json"):
+        (tmp_path / name).write_text((Path(__file__).parent / "data" / "v0.2.0" / name).read_text())
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SERVER", server_cmd("buggy_library"))
+    known = CliRunner().invoke(app, ["scan", "-c", "vetto.yaml"])
+    assert known.exit_code == 0, known.output
+    assert "Baseline: 0 new finding(s), 1 already known." in " ".join(known.output.split())
+    run = json.loads((tmp_path / "vetto-report" / "run.json").read_text())
+    assert [r["suppressed"] for r in run["results"] if r["verdict"] == "fail"] == ["in baseline"]
+    # without the lock file the same fail counts
+    new = CliRunner().invoke(app, ["scan", server_cmd("buggy_library"), "-t", "negative"])
+    assert new.exit_code == 1, new.output
+    # diff is new in 0.3 and says what the old file does not hold
+    diff = CliRunner().invoke(app, ["diff", "-c", "vetto.yaml"])
+    assert diff.exit_code == 3 and "Write it again with: vetto lock" in " ".join(diff.output.split())
+
+
+def test_the_action_takes_what_it_took_in_0_2() -> None:
+    import yaml
+
+    action = yaml.safe_load((Path(__file__).parent.parent / "action.yml").read_text())
+    assert {"target", "config", "techniques", "fail-on", "strict", "baseline", "extra-args", "upload-sarif", "python-version",
+            "artifact-name"} <= set(action["inputs"])
+    assert {"fails", "verdict", "report-dir"} <= set(action["outputs"])
+    assert not any(i.get("required") for i in action["inputs"].values())

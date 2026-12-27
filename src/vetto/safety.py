@@ -139,6 +139,10 @@ _SLOW_NAME = re.compile(r"(?i)long[_-]?running|^slow([_-]|$)|^(sleep|wait|delay)
 _SLOW_TEXT = re.compile(r"(?i)\blong[- ]running (operation|task|job)\b|\btakes (several|many) (seconds|minutes)\b")
 
 
+def reads_first(name: str) -> bool:
+    return _read_lead(words(name)) is not None
+
+
 def slow_by_design(tool: ToolSpec) -> bool:
     return bool(_SLOW_NAME.search(tool.name) or _SLOW_TEXT.search(tool.description or ""))
 

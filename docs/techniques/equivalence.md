@@ -24,8 +24,6 @@ Each invalid value breaks one thing. `123e4567-e89b-42d3-a456-42661417400g` has 
 
 The email check is kept simple on purpose: text on both sides of one `@`, and no spaces. A quoted local part (`"two words"@example.com`) is also valid.
 
-**On agents: classes of users.** The same valid request is written as different kinds of users would write it: polite, impatient, confused, non-native English and (with the LLM writer enabled) Arabic. Every class of user deserves the same correct action.
-
 **Example finding.**
 ```
 HIGH  get_forecast · units: enum case variant 'METRIC'

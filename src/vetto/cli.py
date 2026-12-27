@@ -696,17 +696,22 @@ def call(
                     _out(hide.text(line))
                 return
             start = os.path.getsize(conn.stderr_path)
-            rec, _ = await conn.call(tool, given)
+            rec, answer = await conn.call(tool, given)
             alive, log = await conn.alive(), workbench.log_lines(conn.log_since(start), hide)
+            if good := alive and not (rec.is_error or rec.protocol_error or rec.timed_out):
+                with contextlib.suppress(Exception):  # a server whose list is broken still answered the call
+                    await t._list("tools/list")
+                specs = await t.tools()
+                t._check_output_schema(tool, rec, answer)
             console.print_json(hide.known(json.dumps({**rec.model_dump(mode="json"), "server_alive_after": alive}, ensure_ascii=False)))
             if not alive:
                 err.print(Text("server died", style="red"), Text("\n" + hide.known(conn.stderr_tail())))
             elif log:
                 err.print(Text("What the server logged during this call:\n" + "\n".join(f"  {printable(x)}" for x in log), style="dim"), soft_wrap=True)
-            if alive and not (rec.is_error or rec.protocol_error or rec.timed_out):
-                with contextlib.suppress(Exception):  # a server whose list is broken still answered the call
-                    await t._list("tools/list")
-                reads = any(x.name == tool and x.risk == Risk.SAFE for x in await t.tools())
+            if rec.output_schema_error:  # no block for expect: a wrong answer is nothing to keep
+                err.print(Text(f"This answer breaks the tool's own outputSchema: {printable(hide.text(rec.output_schema_error))}", style="red"), soft_wrap=True)
+            elif good:
+                reads = any(x.name == tool and x.risk == Risk.SAFE for x in specs)
                 again = (await conn.call(tool, rec.arguments))[0] if reads else None
                 err.print(Text("To test this answer in every scan, add to vetto.yaml:\n" + workbench.expect_block(rec, again, hide)), soft_wrap=True)
 
