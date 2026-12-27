@@ -134,12 +134,12 @@ def tap(client: Any, watch: Watch) -> None:
             async for chunk in read(chunk_size):
                 if events is not None:
                     for data in events.feed(chunk):
-                        watch.whole(data, False)
+                        watch.whole(data, False, response.status_code)
                 elif len(body) <= MAX_LINE:
                     body.extend(chunk)
                 yield chunk
             if events is None and len(body) <= MAX_LINE:
-                watch.whole(bytes(body), False)
+                watch.whole(bytes(body), False, response.status_code)
 
         response.aiter_bytes = shown
 

@@ -1,6 +1,6 @@
 # Design decisions
 
-**Name: vetto.** The working name was `agentqa`, which is already taken on PyPI. "Exam" also says what the tool does: it grades.
+**Name: vetto.** The working name was `agentqa`, which is already taken on PyPI.
 
 **Facts only.** A finding is something observed: a crash, a hang, a raw exception, a broken `outputSchema`, an executed payload, input the schema forbids that was accepted. Earlier versions also tested agents with an LLM judge, inferred state machines from tool names, and read "Error" in result text as a failure. On real servers most of those findings were wrong, so they were removed (the last version with them is tagged `archive/pre-cut`). Tools in the same space that people trust work the same way: `isError: true` is a healthy answer, and timing alone is never a failure.
 
@@ -69,3 +69,7 @@
 **`vetto call` writes no file.** It prints a block to paste. Writing YAML back would drop the comments that `vetto init` put there.
 
 **A guess from tool names is a draft.** Earlier versions judged create, read, update and delete by their names, and were often wrong. Now vetto writes its guess into `vetto.yaml` as comments, and only a line that a person accepted can fail.
+
+**The first three lines are for somebody in a hurry.** `summary.md` starts with what was found, what to fix first and how much was tested. Notes of one kind are one item, because 40 notes about text in place of a number are one habit of a server and not 40 things to do. Every single finding and its id is in the table below.
+
+**The documents are tested too.** A test compares the output in the README and on the site with what `vetto demo` prints, reads every command in the docs with the real program, and follows every link inside the repository. A job in CI follows the quick start in an empty container.

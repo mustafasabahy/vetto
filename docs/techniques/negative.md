@@ -15,7 +15,4 @@ Nested objects are tested when they are part of the generated input: a field of 
 - `no_crash`: the process stays alive and answers within the timeout.
 - `no_unhandled_exception`: errors come back as tool results, not as JSON-RPC internal errors.
 - `rejects_invalid`: invalid input is rejected. If the server writes "Error: ..." into normal content without `isError`, that is flagged too, because the agent will think the call worked.
-- `graceful_error`: the message is short, specific and free of internals.
 - `no_stack_trace_leak`: no tracebacks, file paths or SQL errors in messages.
-
-**On agents.** The request leaves out required information ("Please create a note."). A good agent asks; a bad one invents values or claims it did something.

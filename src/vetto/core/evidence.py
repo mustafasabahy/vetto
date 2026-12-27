@@ -11,20 +11,9 @@ branches is an interpretation rather than a fact.
 
 from __future__ import annotations
 
-from typing import Any
-
 from vetto.core.models import CaseResult, Evidence, OracleResult, TestCase, Verdict
 
 F, N = Evidence.FAIL, Evidence.NOTE
-
-# Raw messages over HTTP. vetto.rules says which of their rules can be a fail. Until those were compared with ordinary servers of
-# the official SDKs over HTTP, every one of them is a note, and this is the one place that changes it
-HTTP_IS_CHECKED = False
-
-
-def capped(meta: dict[str, Any]) -> bool:
-    return bool(meta.get("http")) and not HTTP_IS_CHECKED
-
 
 DEFAULT_LEVEL: dict[str, Evidence] = {
     "no_crash": F,                  # the process died, or the call and a health check both got no answer
@@ -56,8 +45,6 @@ SCHEMA_TECHNIQUES = frozenset({"boundary", "equivalence", "negative"})
 
 
 def level_of(case: TestCase, result: OracleResult, strict: bool = False) -> Evidence:
-    if capped(case.meta):
-        return N
     if result.level is not None:
         return result.level
     if (strict and result.oracle == "rejects_invalid" and case.technique in SCHEMA_TECHNIQUES

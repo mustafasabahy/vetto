@@ -1,6 +1,6 @@
 # The bug zoo
 
-Fixtures with **planted bugs**. `tests/test_zoo_servers.py` asserts that vetto finds the ones in the first table, and that the clean controls produce **zero findings**.
+Test servers with **planted bugs**. The tests assert that vetto finds each bug in the first two tables, and that the clean controls (the rows that say "Must produce zero findings") get **no finding**.
 
 Run any of them yourself:
 
@@ -204,7 +204,7 @@ vetto scan "python fixtures/buggy_servers/buggy_calendar.py" --timeout 3
 
 ### Over HTTP (`Site` in `tests/test_http_rules.py`)
 
-One small server on 127.0.0.1 that does everything right in each of the three versions, and makes one mistake when a test asks for it. Each of these is a note for now ([why](docs/spec-rules.md#decisions)).
+One small server on 127.0.0.1 that does everything right in each of the three versions, and makes one mistake when a test asks for it. Some of these are only a note ([which](docs/limits.md#a-server-at-an-address)).
 
 | Mistake | Rule that finds it |
 |---|---|

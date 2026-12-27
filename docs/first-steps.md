@@ -1,6 +1,6 @@
 # First steps
 
-`vetto scan` takes the one thing you already have. This page says what it does with it, what it asks you, and what it does when the server does not start. It describes vetto 0.3, which is not released yet: run it with `uvx --from git+https://github.com/mustafasabahy/vetto vetto ...`.
+`vetto scan` takes the one thing you already have. This page says what it does with it, what it asks you, and what it does when the server does not start. The commands say `vetto`; without installing it, type `uvx vetto` instead.
 
 ## What you can give it
 
@@ -56,7 +56,7 @@ An HTTP error in the middle of a scan is never a finding: a proxy can send it in
 
 A server that is not on this computer gets 10 requests a second at most, 2 at a time, no parallel calls and no message that breaks the protocol. After a 429 vetto sends a call again only when the tool reads.
 
-**Look once a week.** `vetto ci https://host/mcp --header "Authorization: Bearer $TOKEN"` writes `.github/workflows/vetto.yml`, which scans the address every Monday and when you press the button. It calls only tools that read. The token does not go into the file: vetto names the repository secret that you have to add. An address with a secret in it (`?api_key=…`) is refused, and not printed. To see when the server changes its tools, run `vetto lock https://host/mcp`, commit `vetto.lock.json`, and write the workflow again.
+**Look once a week.** `vetto ci https://host/mcp --header "Authorization: Bearer $TOKEN"` writes `.github/workflows/vetto.yml`, which scans the address every Monday and when you press the button. It calls only tools that read. The token does not go into the file: vetto names the repository secret that you have to add. The secret is the token alone, without `Bearer ` in front of it: the workflow adds that word. An address with a secret in it (`?api_key=…`) is refused, and not printed. To see when the server changes its tools, run `vetto lock https://host/mcp`, commit `vetto.lock.json`, and write the workflow again.
 
 ## One tool by hand: `vetto call`
 
@@ -104,7 +104,7 @@ With a limit, every tool gets its most telling checks before any tool gets all o
 
 ## Tools that write
 
-By default vetto calls only tools that read. It goes by the annotations first, then by the name. When it takes a harmless tool for a write, `--allow-tool NAME` adds that one. `add(a, b)` with two numbers, described as adding numbers, counts as reading. To test the others as well, `vetto scan "python server.py" --sandbox docker` runs the whole test on a copy, in a throwaway container. Or use a test account: `vetto plan "python server.py" --sandbox account` shows every tool that would be called, and `vetto scan` with the same flag does it. vetto then changes and deletes only what it made itself, and tells you what is left ([safe-writes.md](safe-writes.md)). `--sandbox auto` takes a container when Docker is there, and otherwise calls only tools that read.
+By default vetto calls only tools that read. It goes by the annotations first, then by the name. When it takes a harmless tool for a write, `--allow-tool NAME` adds that one ([why `get_order` is one of them](limits.md#tools-that-are-skipped-although-they-only-read)). `add(a, b)` with two numbers, described as adding numbers, counts as reading. To test the others as well, `vetto scan "python server.py" --sandbox docker` runs the whole test on a copy, in a throwaway container. Or use a test account: `vetto plan "python server.py" --sandbox account` shows every tool that would be called, and `vetto scan` with the same flag does it. vetto then changes and deletes only what it made itself, and tells you what is left ([safe-writes.md](safe-writes.md)). `--sandbox auto` takes a container when Docker is there, and otherwise calls only tools that read.
 
 ## When every call is refused
 

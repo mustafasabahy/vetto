@@ -1,0 +1,50 @@
+# What vetto does not test yet
+
+vetto calls your tools and reports what it saw. This page is about the rest: what it has no check for, what it leaves out on purpose, and what "no problems" does not mean.
+
+## No check yet
+
+| What | What happens today |
+|---|---|
+| **Does an AI model pick the right tool?** | Nothing. vetto never calls a model. Use promptfoo or MCPJam for this |
+| Login pages (OAuth) | vetto cannot log in. Give it a token with `--header`. It only reads where a client could log in |
+| The old HTTP+SSE transport | vetto cannot connect to it. Serve the server over Streamable HTTP |
+| Sampling and tasks | no check. The coverage table says NOT SUPPORTED YET |
+| A tool that asks the user a question, or asks for a folder | vetto declines. What the tool does with a real answer is not tested |
+| Change notifications | vetto opens a subscription and closes it, but changes nothing, so no notification comes |
+| Many users at once | vetto sends the same call a few times at the same moment. That is no load test |
+| Speed | a slow answer is never a finding. A call without an answer in time is SKIPPED |
+| Known bad packages | not looked at. Use `pip-audit` or `npm audit` |
+
+## A server at an address
+
+The rules for raw messages over HTTP were compared with servers on the official Python and TypeScript SDKs, on one computer ([the numbers](precision.md#servers-at-an-address)). They were not compared with servers in other languages, on other frameworks, or at a hosting company. If one of them fails such a server without a reason, [open an issue](https://github.com/mustafasabahy/vetto/issues).
+
+Four things stay a note there, even when the server breaks a MUST: no look at the `Origin` header, another status than 404 for a session that ended, another error for a wrong `Mcp-Method` header, and how a client finds the login. An official SDK or its example does the first two by itself, the official tests call the third a SHOULD, and a login is optional.
+
+Three more things are different at an address:
+
+- vetto cannot restart the server, so the second look at a fail goes to the same server.
+- A server that is not on this computer gets 10 requests a second at most, and no message that breaks the protocol.
+- When the server answers HTTP 500 without an MCP message, the check is SKIPPED: a proxy in front of it can send that too. So a server that stops working in the middle of a scan can end with many checks SKIPPED, and no fail.
+
+## Tools that are skipped although they only read
+
+vetto calls only tools that read. It goes by what the server says about the tool (`readOnlyHint`) and then by the name. Some names can be read in two ways: in `get_order` the word "order" is a thing, but "order" is also something you do. When in doubt, vetto does not call the tool. `find_order`, `order_status`, `get_post` and `show_book` are skipped for the same reason.
+
+The coverage table lists every such tool. If it only reads, say so:
+
+```bash
+vetto scan "python my_server.py" --allow-tool get_order
+```
+
+Repeat the flag for more tools, or list them under `safety.tool_allowlist` in `vetto.yaml`. If the server is yours, `readOnlyHint: true` on the tool is better: then every client knows it.
+
+## What "no problems" does not mean
+
+- **It is no promise that the server is free of bugs.** vetto knows what your schema says and what the MCP specification says. It does not know that a price should be 12 and not 21. For that, write down calls with a known answer (`expect:`, see [safe-writes.md](safe-writes.md)).
+- **It covers only what is TESTED in the [coverage table](coverage.md).** A tool that refused every call was tested only for how it refuses.
+- **Hidden orders in descriptions are found by known English phrases and hidden characters.** A new wording is not seen.
+- **`--sandbox docker` protects your computer from the mistakes of your own server.** It does not hold back malware.
+
+How often vetto itself is wrong, and how it looks for that, is on [another page](precision.md).

@@ -295,7 +295,7 @@ _RULES = [
     Rule("STDIO-004", "SHOULD", (V2026_07,),
          "Servers SHOULD exit promptly when their standard input is closed or reads return end-of-file.",
          "basic/transports/stdio#shutdown", fix="end the process when reading from stdin returns nothing."),
-    # Streamable HTTP. Which of these can be a fail: the level says so, once vetto.core.evidence.HTTP_IS_CHECKED is true
+    # Streamable HTTP. Compared with ordinary servers on the official SDKs on 2026-12-27, see docs/precision.md
     Rule("HTTP-202-001", "MUST", ALL, "the server MUST return HTTP status code 202 Accepted with no body.",
          "basic/transports#sending-messages-to-the-server", pages={V2026_07: f"{HTTP}#sending-messages"},
          fix="answer a message without an id with the status 202 and nothing else."),
@@ -314,9 +314,10 @@ _RULES = [
     Rule("HTTP-SESS-001", "MUST", (V2025_06, V2025_11),
          "The session ID MUST only contain visible ASCII characters (ranging from 0x21 to 0x7E).", "basic/transports#session-management",
          fix="use a UUID as the session id.", title="the session id is visible ASCII", feature=HTTP_ROW),
+    # an example of the official TypeScript SDK 1.13 to 1.24 answers 400 here, and people copy examples: a note for good
     Rule("HTTP-SESS-002", "MUST", (V2025_06, V2025_11),
          "The server MAY terminate the session at any time, after which it MUST respond to requests containing that session ID with "
-         "HTTP 404 Not Found.", "basic/transports#session-management",
+         "HTTP 404 Not Found.", "basic/transports#session-management", note_only=True,
          fix="answer a session id that the server does not know with the status 404: only then does a client start a new session."),
     Rule("HTTP-PV-001", "MUST", (V2025_06, V2025_11),
          "If the server receives a request with an invalid or unsupported `MCP-Protocol-Version`, it MUST respond with `400 Bad Request`.",
@@ -331,9 +332,10 @@ _RULES = [
          "Servers that process the request body MUST reject requests where the values specified in the headers do not match the "
          "corresponding values in the request body.", f"{HTTP}#server-validation",
          fix="compare the Mcp-Method and Mcp-Name headers with the request."),
+    # the official conformance suite calls this a SHOULD: a note for good
     Rule("HTTP-HDR-002", "MUST", (V2026_07,),
          "When rejecting a request due to header validation failure, servers MUST return HTTP status `400 Bad Request` and MUST include a "
-         "JSON-RPC error response using the following error code", f"{HTTP}#server-validation",
+         "JSON-RPC error response using the following error code", f"{HTTP}#server-validation", note_only=True,
          fix="refuse it with the status 400 and the code -32020."),
     Rule("HTTP-METHOD-001", "MUST", (V2026_07,),
          "If the server does not implement the requested RPC method, it MUST respond with `404 Not Found` and a JSON-RPC error with code "

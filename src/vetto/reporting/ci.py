@@ -162,40 +162,43 @@ def coverage_markdown(run: RunResult) -> list[str]:
     return lines
 
 
+def _code(text: str) -> str:
+    """A command as inert Markdown: only as many backticks as began a code span can end it."""
+    ticks = "`" * (max(map(len, re.findall("`+", text)), default=0) + 1)
+    return f"{ticks} {printable(text)} {ticks}"
+
+
 def markdown_summary(run: RunResult) -> str:
-    from vetto.core.scoring import evidence_counts
+    """Three lines for a person who reads nothing else, then the details."""
+    from vetto.reporting.clusters import cluster_findings
+    from vetto.reporting.first_screen import by_kind, in_three_lines, shortest, told
 
     lines = [f"## vetto: {run.verdict}", ""]
-    if run.verdict == "NO DATA" and run.verdict_reasons:
-        lines += [f"vetto could not really test this server. {md(run.verdict_reasons[0], 400)}", ""]
-    if run.findings():
-        ev = evidence_counts(run)
-        lines += [f"Findings: **{ev['fail']} fail** · {ev['note']} note", ""]
-    suppressed = run.suppressed_findings()
-    if suppressed:
+    for name, text in in_three_lines(run):
+        lines += [f"**{name}:** {md(text, 700)}", ""]
+    if suppressed := run.suppressed_findings():
         waived = sum(1 for r in suppressed if (r.suppressed or "").startswith("waived"))
         lines += [f"Not counted: {len(suppressed) - waived} in baseline · {waived} waived", ""]
-    lines += ["| Technique | Pass | Failed | Worst finding |", "|---|---|---|---|"]
-    for s in run.scores:
-        decided = s.passed + s.failed + s.flaky
-        if not decided:
-            continue
-        lines.append(f"| {md(s.title, 60)} | {s.passed}/{decided} | {s.failed + s.flaky} | {md(s.worst or '✓', 120)} |")
-    findings = run.findings()
-    if findings:
-        from vetto.reporting.clusters import cluster_findings
-
-        clusters = cluster_findings(findings)
-        lines += ["", f"### Root causes ({len(clusters)} behind {len(findings)} findings)", "",
-                  "| Severity | Tool | What goes wrong | Findings |", "|---|---|---|---|"]
-        for c in clusters[:15]:
-            lines.append(f"| {c.label} | {md(c.tool, 60)} | {md(c.message, 160)} | {c.size} |")
-        lines += ["", f"### Findings ({len(findings)})", ""]
-        for f in findings[:20]:
-            level = f" {f.evidence.value}" if f.evidence else ""
-            fp = f" `{f.fingerprint}`" if f.fingerprint else ""
-            lines.append(f"- **[{f.severity.value}{level}]**{fp} {md(f.case.title, 120)}: {md(f.actual, 200)}")
+    if findings := run.findings():
+        kinds = by_kind(cluster_findings(findings))
+        lines += ["### What vetto found", ""]
+        for i, group in enumerate(kinds[:20], 1):
+            what, why, fix = told(group)
+            command = shortest(group[0]).reproduce
+            lines.append(f"{i}. **{group[0].label}:** {md(what, 500)}")
+            lines += [f"   - Why: {md(why, 500)}"] if why else []
+            lines += [f"   - See it: {_code(command) if len(command) <= 600 else 'the command is long, run.json has it'}"] if command else []
+            lines += [f"   - What to do: {md(fix, 500)}"] if fix else []
+        lines += [f"\n{len(kinds) - 20} more in run.json."] if len(kinds) > 20 else []
+        lines += ["", f"<details><summary>Every finding with its id ({len(findings)}), for a waiver</summary>", "",
+                  "| Id | Level | Check | What came back |", "|---|---|---|---|"]
+        lines += [f"| `{f.fingerprint}` | {f.severity.value} {f.evidence.value if f.evidence else ''} | {md(f.case.title, 120)} | {md(f.actual, 300)} |"
+                  for f in findings[:100]]
+        lines += ["", *([f"{len(findings) - 100} more in run.json.", ""] if len(findings) > 100 else []), "</details>"]
     if advice := [*run.usability, *filter(None, [run.list_size])]:
         lines += ["", "### Tips for AI models", "", "Suggestions. They change no result.", "", *(f"- {md(tip, 600)}" for tip in advice)]
     lines += coverage_markdown(run)
+    if scores := [s for s in run.scores if s.passed + s.failed + s.flaky]:
+        lines += ["", "### Checks", "", "| Technique | Checks | With a finding |", "|---|---|---|"]
+        lines += [f"| {md(s.title, 60)} | {s.passed + s.failed + s.flaky} | {s.failed + s.flaky} |" for s in scores]
     return "\n".join(lines) + "\n"

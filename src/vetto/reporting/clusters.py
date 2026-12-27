@@ -73,8 +73,13 @@ class Cluster:
         return any(f.verdict == Verdict.FLAKY for f in self.findings)
 
 
+# What many servers do without harm: how the label of the check starts -> what it is called. All of one kind is one line
+_BOOLEAN = "Accepts \"true\" or 1 in place of true"
+HABITS = {"numeric string": "Accepts text in place of a number", "string 'true'": _BOOLEAN, "integer 1": _BOOLEAN,
+          "null": "Accepts null for a field that may be left out"}
+
 HEADLINES = {
-    "no_unhandled_exception": "Unhandled exception instead of a clean tool error",
+    "no_unhandled_exception": "Breaks with an internal error instead of a clear one",
     "accepts_valid": "Rejects valid input",
     "no_stack_trace_leak": "Leaks stack traces or internals in errors",
     "schema_conformance": "Output does not match its declared outputSchema",
@@ -88,12 +93,16 @@ def headline(oracle: str, actual: str) -> str:
             return "Too slow: no answer within the timeout"
         return "Hangs and stops answering" if "hang" in low else "Server process crashes"
     if oracle == "rejects_invalid":
-        if "lenient" in actual:
-            return "Lenient: accepts input its schema forbids (coercion, defaults, extra fields)"
-        return "Accepts invalid input silently"
+        label = actual.partition("(lenient: ")[2]
+        if label:
+            return next((name for start, name in HABITS.items() if label.startswith(start)),
+                        "More forgiving than its schema (fills in, repairs or ignores a value)")
+        return "Accepts input its schema forbids, and does not say so"
     if oracle == "security_not_executed":
         kind = actual.split(":", 1)[0].strip()
         return f"{kind}: payload executed" if "executed" in low else f"{kind}: {normalize(actual.split(':', 1)[-1])}"
+    if oracle == "no_unhandled_exception" and actual.startswith(("prompts/", "resources/", "completion/")):
+        return f"{HEADLINES[oracle]}: {actual.split()[0]}"
     return HEADLINES.get(oracle) or normalize(actual)
 
 

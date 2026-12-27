@@ -132,12 +132,12 @@ class HttpWire(Player):
                 if "text/event-stream" not in reply.headers.get("content-type", ""):
                     async for chunk in response.aiter_bytes():
                         reply.body += chunk if len(reply.body) <= MAX_LINE else b""
-                    self._take(reply.body, method == "POST" and "id" in message)
+                    self._take(reply.body, method == "POST" and "id" in message, reply.status)
                 elif method == "POST":  # the stream that GET opens stays open for as long as the server likes
                     events = Events()
                     async for chunk in response.aiter_bytes():
                         for data in events.feed(chunk):
-                            self._take(data, True)
+                            self._take(data, True, reply.status)
         except TimeoutError:
             return
         except Exception as e:  # noqa: BLE001 - whatever broke the connection, there is no answer
@@ -146,9 +146,9 @@ class HttpWire(Player):
         self.over.add(label)
         self.news.set()
 
-    def _take(self, data: bytes, judged: bool) -> None:
+    def _take(self, data: bytes, judged: bool, status: int) -> None:
         if data.strip() and judged:
-            self.watch.whole(data, False)
+            self.watch.whole(data, False, status)
         if data.strip():
             self.note(data.decode("utf-8", "replace"), False)
         self.news.set()

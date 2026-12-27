@@ -1,0 +1,26 @@
+name: stranger
+# Does the quick start of the README work for somebody who has nothing but a computer? Every line runs word for word in an
+# empty container, with the wheel built from this commit in place of the one on PyPI.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  quick-start:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv build --wheel
+      - name: The page on PyPI can be shown
+        run: uvx twine check --strict dist/*.whl
+      - name: Follow the README in an empty container
+        run: >-
+          docker run --rm
+          -v "$PWD/dist:/dist:ro" -v "$PWD/README.md:/README.md:ro" -v "$PWD/.github/stranger/run.sh:/run.sh:ro"
+          ubuntu:24.04 bash /run.sh

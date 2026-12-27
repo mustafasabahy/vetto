@@ -547,8 +547,6 @@ class Runner:
         if mcp and mcp.transport == "http":
             cases = wire_cases(surface, self._slow, log_call, http=True, rough=self.cfg.safety.broken_messages or is_local(mcp.url))
             cases += http_cases(surface, mcp)
-            for c in cases:
-                c.meta["http"] = True
         else:
             cases = wire_cases(surface, self._slow, log_call)
         for breaks in (False, True):  # messages that follow the protocol, then the others: most servers take each lot well
@@ -577,7 +575,7 @@ class Runner:
         self.progress(case.title, 0, 0)
         res = await self._in_time(target, case)
         return res, "" if res.verdict == Verdict.FAIL else "the time limit ended before vetto could repeat it" \
-            if res.verdict == Verdict.SKIPPED else "it did not happen again in a fresh server process"
+            if res.verdict == Verdict.SKIPPED else f"it did not happen again {self.anew}"
 
     async def _definitions(self, target: Target, surface: Surface, run: RunResult) -> None:
         """What the server lists, for the lock file or compared with it. What is not as it was is listed again by a fresh
@@ -802,6 +800,12 @@ class Runner:
                                    "the server kept answering health checks. Not a finding; raise --timeout to test it.")
         return res
 
+    @property
+    def anew(self) -> str:
+        """Where the second look at a fail happens: vetto cannot restart a server at an address."""
+        mcp = self.cfg.target.mcp
+        return "on a new connection to the same server" if mcp and mcp.transport == "http" else "in a fresh server process"
+
     async def _confirm(self, target: Target, case: TestCase, res: CaseResult, again_with: Callable[[], Awaitable[Observation]] | None = None) -> None:
         """Run a fail again in a fresh server process. One that does not come back is reported as a note.
 
@@ -834,12 +838,12 @@ class Runner:
         if first is not None and first.oracle == "no_crash" and not slow:
             # a dead process is a fact even when it needs the calls before it: it stays a fail. An answer that did not
             # come in time is none: a busy computer looks the same
-            res.actual = (f"{res.actual} It did not happen again with this call alone in a fresh server process, "
+            res.actual = (f"{res.actual} It did not happen again with this call alone {self.anew}, "
                           "so it may depend on earlier calls.")
             return
         res.verdict = Verdict.FLAKY
         res.evidence = Evidence.NOTE
-        res.actual = f"Did not happen again in a fresh server process. First run: {res.actual}"
+        res.actual = f"Did not happen again {self.anew}. First run: {res.actual}"
 
     async def evaluate(self, case: TestCase, obs: Observation) -> list[OracleResult]:
         out: list[OracleResult] = []

@@ -136,6 +136,16 @@ def test_a_container_that_ends_early(pc: Computer) -> None:
     assert "  Killed" in done.out and "80 checks" in done.out and "READY" not in done.out and not (pc.folder / "vetto-report").exists()
 
 
+def test_vetto_waits_until_docker_has_removed_the_container(pc: Computer) -> None:
+    """A container that ended by itself is being removed already (--rm), and Docker only says so."""
+    busy = """if args[:1] == ["rm"] and said("docker.log").count('["rm"') < 3:
+    print("Error response from daemon: removal of container x is already in progress"); sys.exit(1)
+if said("fails")"""
+    (pc.bin / "docker").write_text(FAKE.replace('if said("fails")', busy, 1))
+    done = scan(pc)
+    assert [a[0] for a in asked(pc)][-3:] == ["rm"] * 3 and "could not remove" not in done.out
+
+
 def test_a_container_that_cannot_be_removed_is_named(pc: Computer) -> None:
     (pc.bin / "fails").write_text("rm -f")
     done = scan(pc)

@@ -108,3 +108,19 @@ def test_without_a_terminal_a_vetto_yaml_runs_as_before_and_is_printed(pc: Compu
     pc.write("vetto.yaml", "target:\n  mcp:\n    command: npx -y some-package\ntechniques: [protocol]\n")
     done = pc.vetto("scan")
     assert done.code == 0 and "npx -y some-package" in done.out.split("vetto found")[0], done.out
+
+
+# ------------------------------------------------------------------------- what vetto prints may end in a public log
+
+
+def test_a_key_in_a_typed_command_is_never_printed_nor_written(pc: Computer) -> None:
+    """The findings always hid it. The lines that say what to type next printed it: a scan, a plan, a diff and a new workflow."""
+    pc.program("srv", "buggy_orders")
+    typed, hidden = f"srv --api-key {SECRET}", "'srv --api-key ***'"
+    for args, says in [(("scan", typed), f"vetto scan {hidden} --allow-side-effects"), (("plan", typed), f"vetto plan {hidden} --yes --details"),
+                       (("ci", typed), f"vetto lock {hidden}"), (("lock", typed), "Wrote"), (("call", typed), f"vetto call {hidden} get_order")]:
+        done = pc.vetto(*args, "--yes")
+        assert says in done.out and SECRET not in done.out + pc.files(), f"{args[0]}: {done.out}"
+    pc.program("srv", "clean_server")
+    done = pc.vetto("diff", typed, "--yes")
+    assert f"write the file again: vetto lock {hidden}" in done.out and SECRET not in done.out, done.out

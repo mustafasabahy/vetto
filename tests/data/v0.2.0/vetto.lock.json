@@ -1,0 +1,13 @@
+{
+  "vetto_lock": 1,
+  "vetto_version": "0.2.0",
+  "written_at": "2026-12-27T00:06:11+00:00",
+  "findings": [
+    {
+      "id": "vf-2409d32290d6",
+      "title": "get_book · unknown extra field",
+      "severity": "medium",
+      "evidence": "fail"
+    }
+  ]
+}

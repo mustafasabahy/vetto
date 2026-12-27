@@ -34,7 +34,7 @@ from vetto.core.offered import COMPLETE, PROMPT, READ
 from vetto.core.scenario import draft
 from vetto.core.surface import LISTS, MODERN
 from vetto.core.toolspec import wants_key
-from vetto.safety import is_allowed, slow_by_design
+from vetto.safety import is_allowed, reads_first, slow_by_design
 from vetto.targets.http import is_local
 
 Status = Literal["TESTED", "SKIPPED", "NOT SUPPORTED YET"]
@@ -278,7 +278,8 @@ def _policy(tool: ToolSpec, cfg: Config, playable: bool, docker: bool) -> tuple[
         return "may delete data", account + "--allow-destructive (throwaway data only)", tool.risk_reason
     if tool.risk == Risk.UNKNOWN:
         return "vetto cannot tell whether it only reads", (account if docker else "") + f"--allow-tool {tool.name}, if it does", ""
-    return "may change data", account + "--allow-side-effects (throwaway data only)", tool.risk_reason
+    reads = " or --allow-tool <name>, if it only reads" if reads_first(tool.name) else ""  # get_order: "order" is also a verb
+    return "may change data", account + "--allow-side-effects (throwaway data only)" + reads, tool.risk_reason
 
 
 # ----------------------------------------------------------------------------- the rest

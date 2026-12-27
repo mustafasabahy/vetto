@@ -1,0 +1,42 @@
+# Every setting that docs/config.md of vetto 0.2.0 showed. tests/test_baseline.py scans with it: never change it to make a test pass.
+target:
+  kind: mcp_server
+  mcp:
+    transport: stdio
+    command: ${SERVER}
+    env: {API_TOKEN: "${API_TOKEN:-none}"}
+    cwd: null
+    url: null
+    headers: {}
+techniques: [protocol, boundary, equivalence, negative, security, hostile_files, concurrency]
+examples:
+  get_order: {order_id: "ord-1001"}
+  read_file: {path: "README.md"}
+safety:
+  allow_side_effects: false
+  allow_destructive: false
+  allow_security_payloads: true
+  tool_allowlist: []
+  tool_denylist: []
+harvest:
+  enabled: true
+  max_calls: 8
+  show_values: false
+runs:
+  seed: 42
+  repeats: 1
+  concurrency: 4
+  concurrency_stress: true
+  timeout_seconds: 20
+  max_cases_per_tool: 60
+  max_confirmations: 40
+report:
+  formats: [terminal, json, markdown]
+  output_dir: vetto-report
+  fail_on: low
+  strict: false
+  baseline: vetto.lock.json
+waivers:
+  - id: vf-d93a105c9dc7
+    reason: "slow by design, tracked in #42"
+    expires: 2099-03-01

@@ -14,14 +14,13 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
-import vetto.core.evidence as evidence
 import vetto.targets.http as over_http
 from tests.conftest import RAW_MESSAGES, run
 from tests.test_http import served
 from vetto.cli import app
 from vetto.config import Config
 from vetto.core import coverage, http_probes, runner
-from vetto.core.models import Evidence, RunResult, Verdict
+from vetto.core.models import RunResult, Verdict
 from vetto.core.probes import PROBES, ROUGH
 from vetto.core.runner import Runner
 from vetto.core.surface import MODERN
@@ -188,28 +187,24 @@ BUGS = [("202", "HTTP-202-001", MIDDLE, "gets HTTP 200"), ("202", "HTTP-202-001"
         ("document", "AUTH-PRM-002", MODERN, "names no authorization server")]
 
 
+# what an official SDK or its example does by itself, what the official tests call a SHOULD, and the login, which is optional
+ONLY_NOTES = {"HTTP-ORIGIN-001", "HTTP-ORIGIN-002", "HTTP-SESS-002", "HTTP-HDR-002", "AUTH-WWW-001", "AUTH-DISC-001", "AUTH-PRM-002"}
+
+
 def test_every_rule_of_http_has_a_planted_bug() -> None:
     assert {r for r in RULES if r.startswith(("HTTP-", "AUTH-"))} == {rule for _, rule, _, _ in BUGS}
 
 
 @pytest.mark.parametrize(("bug", "rule", "version", "words"), BUGS, ids=[f"{r}-{v}" for _, r, v, _ in BUGS])
-def test_each_mistake_is_found_as_a_note(bug: str, rule: str, version: str, words: str) -> None:
+def test_each_mistake_is_found_with_its_outcome(bug: str, rule: str, version: str, words: str) -> None:
     login = {} if bug == "origin" else {"key": KEY, "header": KEY}  # a server that wants a key is safe from a foreign page
     result = scan(bug=bug, version=version, **login)
     found = rules(result)
     assert set(found) == {rule}, {k: v.actual for k, v in found.items()}
     f = found[rule]
-    assert words in f.actual and rule in f.actual and f.evidence == Evidence.NOTE and f.verdict == Verdict.FAIL
+    assert words in f.actual and rule in f.actual and f.evidence == RULES[rule].level and f.verdict == Verdict.FAIL
     assert "vetto replay http://127.0.0.1" in f.reproduce and "--raw" in f.reproduce and KEY not in f.reproduce
-    assert result.verdict != "NOT READY"
-
-
-def test_one_constant_turns_the_proven_rules_into_fails(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(evidence, "HTTP_IS_CHECKED", True)
-    for bug, rule, version, level in (("202", "HTTP-202-001", MIDDLE, Evidence.FAIL), ("content type", "HTTP-CT-001", MIDDLE, Evidence.FAIL),
-                                      ("origin", "HTTP-ORIGIN-001", MIDDLE, Evidence.NOTE), ("login", "AUTH-WWW-001", OLD, Evidence.NOTE)):
-        found = rules(scan(bug=bug, version=version, **({} if bug == "origin" else {"key": KEY, "header": KEY})))
-        assert found[rule].evidence == level, rule
+    assert (result.verdict == "NOT READY") == (rule not in ONLY_NOTES)
 
 
 def test_the_key_of_the_user_stays_where_it_belongs() -> None:

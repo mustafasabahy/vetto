@@ -1,40 +1,37 @@
-# Launch checklist (founder)
+# Release checklist (founder)
 
-Everything here needs an account, a credential or a decision in your name. The code,
-workflows and site are ready for it.
+Everything here needs an account or a decision in your name. The code, the workflows and the site are ready for it.
 
-## Accounts and names
+PyPI already has `vetto` 0.2.0, uploaded by `release.yml` with trusted publishing, so no token has to be set up.
 
-1. Create a PyPI account with 2FA.
-2. On pypi.org, under "Publishing", add a **pending publisher**: project `vetto`, owner `mustafasabahy`,
-   repository `vetto`, workflow `release.yml`, environment `pypi`.
+## Release 0.3.0
 
-   A pending publisher does not reserve the name. The name is taken only by the first successful upload.
-3. Publish the draft GitHub Release `v0.2.0` of vetto, after the work on `main` is merged. Publishing creates
-   the tag on `main` and runs `release.yml`: tests, build, a clean-install scan, then the upload to PyPI.
-   Do not publish `v0.1.0`: that tag holds the code from before the cut (agent testing, LLM judge).
-   Before publishing, change "## [0.2.0] - not released yet" in CHANGELOG.md to the date, and check that the
-   `official-servers` workflow is green on `main`: `release.yml` does not wait for it.
-4. GitHub Marketplace: open `action.yml` on GitHub, choose "Draft a release", tick "Publish this Action to
-   the GitHub Marketplace" (it asks you to accept the Marketplace terms once), and use the same `v0.2.0`
-   release. Then move the `v0` tag to it, so `uses: mustafasabahy/vetto@v0` gets the new version.
-5. Optional: reserve the names on npm and run a trademark search.
+Do these steps on one day: from step 2 on, the README and the site show commands that need 0.3.0.
+
+1. Merge the open pull requests in their order, and check that every workflow is green on `main`. Look at `official-servers`
+   and `stranger` yourself: `release.yml` does not wait for them.
+2. In CHANGELOG.md, check the date after `## [0.3.0]`. Merging to `main` also puts the new site online (`pages.yml`).
+3. On GitHub, draft a release with the new tag `v0.3.0` on `main` and publish it. That runs `release.yml`: the tests, the build,
+   a scan with the installed wheel, and then the upload to PyPI. A version on PyPI can never be uploaded a second time.
+4. On a computer without vetto, run `uvx vetto demo`. If it says that there is no command `demo`, wait a few minutes: PyPI and
+   `uvx` keep the old version for a while (`uvx --refresh vetto demo`).
+5. Move the tag `v0` to the same commit. Until then `uses: mustafasabahy/vetto@v0` stays on 0.2.0. From then on every workflow
+   with `@v0` gets 0.3.0, so read "What will look different" in CHANGELOG.md first: a server that passed can fail now.
+6. GitHub Marketplace, once: open `action.yml` on GitHub, choose "Draft a release" and tick "Publish this Action to the GitHub
+   Marketplace". It asks you to accept the terms.
+
+Leave the draft release `v0.1.0` unpublished: that tag holds code from before the first release.
+
+If something is wrong after the upload: "yank" 0.3.0 on pypi.org, and move `v0` back to `v0.2.0`. Then fix it in 0.3.1.
 
 ## Domain
 
-The site is at **https://vetto.testbot.online** (`site/CNAME`). testbot.online is registered at Namecheap
-(account `nadaraapp`) and its DNS is on Cloudflare. The record is a `CNAME` named `vetto` pointing to
-`mustafasabahy.github.io`, with the proxy **off** (DNS only), so GitHub can issue the certificate.
-The domain expires on Oct 26, 2027: keep auto-renew on.
+The site is at **https://vetto.testbot.online** (`site/CNAME`): a `CNAME` record named `vetto` that points to
+`mustafasabahy.github.io`, with the proxy off, so GitHub can issue the certificate. The domain expires on Oct 26, 2027: keep
+auto-renew on.
 
 ## Before you post
 
-1. Check that the `official-servers` workflow and the bug zoo are green on `main` (see `docs/precision.md`).
-   No human labeling is needed: those two gates are how vetto checks itself.
-2. Report any real bug vetto finds in someone else's server privately to its maintainer first. See
-   `docs/responsible-disclosure.md`.
-
-## Posts
-
-Drafts are in `~/Developer/launch-drafts/`, outside both repositories. Post them yourself, from your own
-accounts, once the numbers in them are real. Do not run star campaigns or star exchanges.
+1. Read [precision.md](precision.md): every number in a post has to be one from there, with its limits.
+2. A real bug in someone else's server goes to its maintainer first, privately. See [responsible-disclosure.md](responsible-disclosure.md).
+3. Post from your own accounts. No star campaigns and no star exchanges.

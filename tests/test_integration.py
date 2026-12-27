@@ -23,7 +23,7 @@ def test_all_report_formats(tmp_path: Path) -> None:
     junit = ET.parse(paths["junit"]).getroot()
     assert sum(int(s.get("failures", 0)) for s in junit) > 0
     assert json.loads(Path(paths["badge"]).read_text())["label"] == "contract"
-    assert "Root causes" in Path(paths["markdown"]).read_text()
+    assert "**Fix first:**" in Path(paths["markdown"]).read_text()
 
 
 def test_cli_exit_codes(tmp_path: Path) -> None:
