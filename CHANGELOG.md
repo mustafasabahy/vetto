@@ -6,6 +6,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- vetto can log in. When a server at an address answers that it wants a login (OAuth), vetto offers to open its login page in your browser,
+  and goes on with the token it gets. It sees no password, and the token is never written to a file. [How it works](docs/login.md).
 - `vetto try`: a page on your computer with a form for each tool. It shows the answer, the server's log and a broken `outputSchema`, and
   starts a server again that died. A tool that may change something needs a second click. [How it works](docs/try.md).
 - `vetto pick`: does an AI model pick the right tool? You write the questions and the right tool under `pick:`, vetto asks the model you

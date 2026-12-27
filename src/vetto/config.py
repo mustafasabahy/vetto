@@ -43,6 +43,7 @@ class MCPTargetConfig(_M):
     _secrets: dict[str, str] = PrivateAttr(default_factory=dict)  # value -> name, for values filled in from ${NAME}
     _written: MCPTargetConfig | None = PrivateAttr(default=None)  # the same settings with ${NAME} left in, to show them
     _canary: dict[str, str] = PrivateAttr(default_factory=dict)  # variables a scan adds, see vetto.core.canary
+    _logged_in: bool = PrivateAttr(default=False)  # the token came from a login page, so nobody has it to type it again
     _box: str = PrivateAttr(default="")  # it runs in a container of vetto.box, and these are the flags that ask for one
 
     @model_validator(mode="after")
@@ -63,7 +64,8 @@ class MCPTargetConfig(_M):
     def cli(self) -> str:
         """What to type after ``vetto call`` to reach this server again. It is printed, and a log may be public: variables
         are named without their values, and a secret in the command or the URL is ***."""
-        extra = [] if self._ref else [f"--env {k}" for k in self.env] + [f"--header {shlex.quote(k + ': ...')}" for k in self.headers]
+        extra = [] if self._ref else [f"--env {k}" for k in self.env] + [f"--header {shlex.quote(k + ': ...')}" for k in self.headers
+                                                                                   if not (self._logged_in and k == "Authorization")]
         extra += [self._box] if self._box else []  # what was called in a container must not run outside of one when somebody pastes it
         return Redactor(secrets_in(self)).known(" ".join([self._ref or shlex.quote(self.label()), *extra]))
 

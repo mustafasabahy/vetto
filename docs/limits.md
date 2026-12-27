@@ -7,7 +7,7 @@ vetto calls your tools and reports what it saw. This page is about the rest: wha
 | What | What happens today |
 |---|---|
 | **Does an AI model pick the right tool?** | Not part of a scan, which never asks a model. [`vetto pick`](pick.md), after 0.3.0, asks one your own questions. For tasks of several steps, use promptfoo or MCPJam |
-| Login pages (OAuth) | vetto cannot log in. Give it a token with `--header`. It only reads where a client could log in |
+| Login pages (OAuth) | On a terminal, vetto after 0.3.0 opens the login page in your browser and goes on with the token it gets ([how](login.md)). In CI give it a token with `--header`. The login itself is not tested: vetto only reads where a client could log in |
 | The old HTTP+SSE transport | vetto cannot connect to it. Serve the server over Streamable HTTP |
 | Sampling and tasks | no check. The coverage table says NOT SUPPORTED YET |
 | A tool that asks the user a question, or asks for a folder | vetto declines. What the tool does with a real answer is not tested |

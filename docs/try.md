@@ -27,4 +27,4 @@ Only the tab that vetto opened. The page listens on 127.0.0.1, so no other compu
 
 ## What it is not
 
-It has no login, does not answer when a tool asks the user something, and does not show the messages on the wire. For that, use the [MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector). It does not run in vetto's container either: with `sandbox: docker` in `vetto.yaml` it does not start.
+It does not answer when a tool asks the user something, and does not show the messages on the wire. For that, use the [MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector). It does not run in vetto's container either: with `sandbox: docker` in `vetto.yaml` it does not start.

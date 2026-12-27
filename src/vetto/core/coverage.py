@@ -58,7 +58,7 @@ FEATURES = {
     MRTR: "vetto continues a call only to decline; a call that needs real input is not tested",
     "tasks": "vetto does not start or poll long-running tasks",
     "roots": "vetto offers an empty list of folders; what a tool does with a real one is not tested",
-    "OAuth login": "vetto cannot log in; for an http server, pass a token under target.mcp.headers",
+    "OAuth login": "vetto can log in, on a terminal, and does not test the login itself",
 }
 
 

@@ -14,6 +14,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any, Literal, NoReturn
+from urllib.parse import urlsplit
 
 import typer
 import yaml
@@ -296,12 +297,54 @@ def _ask_and_retry(e: StartFailure, mcp: MCPTargetConfig, asked: set[str]) -> bo
         return False
     _say(f"{_failed(mcp)} {printable(e.cause)}")
     asked.update(names)
+    if e.login and _log_in(mcp):
+        return True
     got = {n: v for n in names if (v := _ask_hidden("Your token" if e.login else n))}
     if e.login:
         mcp.headers |= {n: f"Bearer {v}" for n, v in got.items()}
     else:
         mcp.env |= got
     return bool(got)
+
+
+def _log_in(mcp: MCPTargetConfig) -> bool:
+    """On the login page that the server names, in the person's browser. False: they have to give a token."""
+    import webbrowser
+
+    from vetto.login import LoginFailed, has_page, log_in
+
+    if not asyncio.run(has_page(mcp)) or not typer.confirm("Log in on its login page, in your browser? vetto sees no password. No: type a token", default=True, err=True):
+        return False
+
+    def show(url: str) -> None:
+        _say(f"The login page is at {p.netloc if (p := urlsplit(url)).port else p.hostname}. If no browser opens, go there yourself:")
+        typer.echo(url, err=True)
+        webbrowser.open(url)
+
+    try:
+        mcp.headers["Authorization"], mcp._logged_in = f"Bearer {asyncio.run(log_in(mcp, show))}", True
+    except LoginFailed as e:
+        _say(f"That did not work: {e}", "yellow")
+        return False
+    _say("Logged in. The token stays in memory and is gone when vetto ends.", "green")
+    return True
+
+
+def _let_in(mcp: MCPTargetConfig) -> None:
+    """A server at an address may want a login. This finds out before anything is called, so that no call goes out twice."""
+    from vetto.targets.mcp_conn import MCPConnection
+
+    async def knock() -> None:
+        async with MCPConnection(mcp):
+            pass
+
+    if mcp.transport != "http" or not sys.stdin.isatty() or any(k.lower() == "authorization" for k in mcp.headers):
+        return
+    try:
+        asyncio.run(knock())
+    except TargetUnreachable as e:  # anything but a login is said when the call itself fails
+        if isinstance(e, StartFailure) and e.login:
+            _ask_and_retry(e, mcp, set())
 
 
 def _interrupted(e: BaseException | None) -> bool:
@@ -712,6 +755,7 @@ def _one_server(target: str, env: list[str] | None, header: list[str] | None, se
     assert mcp
     if mcp.command:
         mcp.command, _ = resolve_interpreter(mcp.command)
+    _let_in(mcp)
     return mcp
 
 
@@ -817,6 +861,7 @@ def try_(
     assert mcp
     if mcp.command:
         mcp.command, _ = resolve_interpreter(mcp.command)
+    _let_in(mcp)
 
     def ready(url: str, tools: int) -> None:
         _say(f"{tools} tool(s), each with a form, on this page. Only this computer can open it, and only with the whole address:")
