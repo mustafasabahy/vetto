@@ -174,7 +174,8 @@ vetto scan "python fixtures/buggy_servers/buggy_calendar.py" --timeout 3
 | `everyday one_folder`, `joined` | a file reader that leaves its folder: with the plain path, or only with `../` | Security (path traversal) |
 | `everyday any_file`, `wrong_code` | no bug, one note each: a reader made for every file, and `-32603` for a tool that does not exist | Security, Protocol |
 | `everyday workbooks`, `no_key`, `no_list`, `writes_only`, `no_browser`, `unclear` | none: refuses every made-up path, has no key, lists nothing, has only tools that write, needs a program that is not there, or has a tool with an unclear name. Must produce zero findings and the verdict NO DATA. | |
-| `everyday says_so` | none: goes on without a field it does not know, and says so. Must produce zero findings. | |
+| `everyday unmarked` | answers wrong input with "Error: ..." and no `isError` | Boundary, Negative (a note) |
+| `everyday says_so`, `log` | none: goes on without a field it does not know, and says so; or a good answer begins with "Error:". Must produce zero findings. | |
 | `clean_surface` | none: the clean control for `buggy_lists`, `buggy_definitions`, `buggy_blocks`, `buggy_sessions` and `buggy_offers`, for every protocol version. Lists of several pages with an empty one in the middle, a JavaScript-only regex, a name of 128 characters, every kind of content block, one read that returns several resources, an SVG image as text, a prompt that repeats its arguments, a completion that knows only some arguments. With `slow_list` one list takes 1.5 seconds. Must produce zero findings. | |
 | `tutorial_server` | none: resources, templates and a prompt on the official Python SDK, written as a tutorial does. The SDK turns their plain exceptions into `-32603`. Notes are fine, a fail is a bug in vetto. | |
 | `empty_server` | none: offers nothing at all, with and without declaring the capabilities, for every protocol version. Must produce zero findings. | |
@@ -240,7 +241,7 @@ These need vetto to interpret what a tool meant, not observe what it did. Earlie
 
 | Server | Bug | Why it is not reported |
 |---|---|---|
-| `buggy_weather` | "Error: city not found" returned as a normal result without `isError` | Reading "Error" in text as a failure flagged correct tools whose content mentions errors |
+| `buggy_weather` | "Error: city not found" returned as a normal result without `isError`, for input that the schema allows | Reading "Error" in text as a failure flagged correct tools whose content mentions errors. vetto reports it only for input that the schema forbids |
 | | documented default `metric`, code uses `imperial` | Needs a guess about which result is "the same" |
 | | random output although `idempotentHint: true` | Many correct tools return time or live data |
 | | `get_station` answers an unknown id with "Error: station not found" and no `isError` | Same as the first row |

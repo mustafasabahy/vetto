@@ -15,7 +15,7 @@ from vetto.config import config_for_command
 from vetto.core.models import Evidence, Risk, RunResult, ToolCallRecord, ToolSpec
 from vetto.core.runner import fill_values
 from vetto.core.scoring import exit_code
-from vetto.core.toolspec import wants_key
+from vetto.core.toolspec import says_refused, wants_key
 from vetto.reporting.ci import badge_json, markdown_summary
 from vetto.reporting.first_screen import first_screen
 from vetto.targets.startup import diagnose
@@ -23,7 +23,7 @@ from vetto.techniques.security import opens_any_file
 
 F, N = Evidence.FAIL, Evidence.NOTE
 KINDS = ("workbooks", "no_key", "any_file", "wrong_code", "no_list", "writes_only", "one_folder", "joined", "no_browser", "unclear", "says_so",
-         "workbooks with a value")
+         "log", "unmarked", "workbooks with a value")
 
 
 @functools.cache
@@ -113,6 +113,26 @@ def test_a_field_that_is_ignored_out_loud_is_no_finding() -> None:
     assert scans()["says_so"].findings() == []
     silent = [r.case.title for r in scans()["wrong_code"].results if "unknown extra field" in r.case.title]
     assert silent, "the check is there"
+
+
+def test_a_refusal_that_only_words_tell_is_a_note_of_its_own() -> None:
+    run = scans()["unmarked"]
+    found = run.findings()
+    assert found and {r.evidence for r in found} == {N} and all("has no isError: true" in r.actual for r in found), [(r.case.title, r.actual) for r in found]
+    assert "list_pages refuses wrong input, but does not mark the answer as an error" in screen("unmarked") and "accepts input" not in screen("unmarked")
+    assert exit_code(run) == 0
+    assert scans()["log"].findings() == [], "a good answer may start with the word Error"
+
+
+@pytest.mark.parametrize(("text", "refused"), [
+    ("Error: limit is too large", True), ("\u274c Error: no such city", True), ("Validation error: nights must be 1 to 30", True), ("Invalid arguments: x", True),
+    ("Error executing tool list_pages: 1 validation error", True), ("Failed: x", True),
+    ('{"error": "bad limit"}', True), ('{"success": false, "message": "no"}', True), ('{"status": "error"}', True), ('{"error": null, "rows": []}', False),
+    ("Error handling in Go: a guide", False), ("Invalidated 3 keys", False), ("ok", False), ("", False), ('{"errors": 0}', False), ("{", False),
+    ("No results. Error: x", False), ('[{"error": "a line of a log"}]', False),
+])
+def test_which_answers_say_no(text: str, refused: bool) -> None:
+    assert says_refused(text) is refused
 
 
 def test_a_value_never_reaches_a_tool_that_may_write() -> None:

@@ -3,7 +3,8 @@
 The argument picks one. Correct: ``workbooks`` (wants the absolute path of a real file), ``no_key`` (passes on the 401 of the
 API behind it as a normal result), ``any_file`` (made to read every file), ``wrong_code`` (an unknown tool is -32603),
 ``no_list`` (lists nothing), ``writes_only``, ``no_browser`` (every tool needs a program that is not there), ``unclear`` (a name that
-does not say whether it only reads), ``says_so`` (goes on without a field it does not know, and says so). With a bug: ``one_folder`` and ``joined`` leave the folder they are made for.
+does not say whether it only reads), ``says_so`` (goes on without a field it does not know, and says so), ``log`` (a good
+answer of it starts with "Error:"). With a bug: ``one_folder`` and ``joined`` leave the folder they are made for, ``unmarked`` says no without isError.
 """
 
 import os
@@ -25,6 +26,8 @@ TOOLS = {
     "joined": [tool("read_file", PATH, description="Read contents from files.")],
     "no_browser": [tool("list_pages", LIMIT, description="Lists open pages."), tool("get_page", PATH, description="Gets a page.")],
     "unclear": [{**tool("convert_to_markdown", PATH, description="To Markdown."), "annotations": {}}],
+    "log": [tool("last_lines", LIMIT, description="Reads the last lines of the log.")],
+    "unmarked": [tool("list_pages", LIMIT, description="Lists pages.")],
     "says_so": [tool("list_pages", {**LIMIT}, description="Lists pages.")],
     "writes_only": [{**tool("send_mail", PATH, description="Sends a mail."), "annotations": {}}],
 }.get(KIND, [])
@@ -50,10 +53,12 @@ def call(params):
         return text('{"status":400,"object":"error","code":"invalid_request_url","message":"Invalid request URL."}')  # looked at before the key
     if KIND == "no_key":
         return text('{"status":401,"object":"error","code":"unauthorized","message":"Authorization header must use the format \\"Bearer <token>\\"."}')
-    if KIND in ("wrong_code", "says_so"):
+    if KIND in ("wrong_code", "says_so", "log", "unmarked"):
         limit = args.get("limit", 10)
         good = set(args) <= {"limit"} and type(limit) is int and 1 <= limit <= 50
-        return text("Welcome") if good else refuse("limit must be a whole number from 1 to 50")
+        if KIND == "unmarked" and not good:  # BUG: only the words say that it is an error
+            return text("Error: limit must be a whole number from 1 to 50")
+        return text("Error: disk full" if KIND == "log" else "Welcome") if good else refuse("limit must be a whole number from 1 to 50")
     path = args.get("path")
     if set(args) != {"path"} or not isinstance(path, str):
         return refuse("path must be a text, and the only argument")

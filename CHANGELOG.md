@@ -6,6 +6,15 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-27
+
+### Changed
+- A tool that answers forbidden input with "Error: ..." and no `isError: true` gets a note that says so. Before, vetto said that the tool
+  had accepted the input, and with `--strict` that was a fail. What you accepted in a lock file stays accepted.
+
+### Fixed
+- `vetto try` could miss Ctrl+C when it came in the moment after an answer, and went on until the second one.
+
 ## [0.4.0] - 2026-12-27
 
 Four new commands and a login, for what a scan leaves out. The checks and rules of a scan are the same as in 0.3.0, so a server that
@@ -415,7 +424,9 @@ First version.
 - A GitHub Action with `fail-on` and SARIF upload.
 - A bug zoo of servers and agents with planted bugs, documented in BUGS.md, and clean controls.
 
-[Unreleased]: https://github.com/mustafasabahy/vetto/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/mustafasabahy/vetto/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/mustafasabahy/vetto/releases/tag/v0.4.1
+[0.4.0]: https://github.com/mustafasabahy/vetto/releases/tag/v0.4.0
 [0.3.0]: https://github.com/mustafasabahy/vetto/releases/tag/v0.3.0
 [0.2.0]: https://github.com/mustafasabahy/vetto/releases/tag/v0.2.0
 [0.1.0]: https://github.com/mustafasabahy/vetto/releases/tag/v0.1.0

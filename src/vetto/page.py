@@ -155,7 +155,8 @@ async def serve(mcp: MCPTargetConfig, examples: dict[str, dict[str, Any]], timeo
         await target.start()
         web, url = door(Bench(mcp, target, examples), asyncio.get_running_loop(), port)
         ready(url, len(target._tools))
-        await asyncio.Event().wait()
+        while True:  # not one long wait: nothing ends that when Ctrl+C comes in the moment before it starts
+            await asyncio.sleep(0.5)
     finally:
         if web:
             web.shutdown()

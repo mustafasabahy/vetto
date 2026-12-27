@@ -26,7 +26,7 @@ from vetto.core.coverage import (
 from vetto.core.models import NO_TOOL, TOOL_CALL, CaseResult, Expectation, RunResult, Verdict
 from vetto.core.offered import NO_PROMPT, PROMPT
 from vetto.core.toolspec import wants_key
-from vetto.reporting.clusters import HABITS, Cluster, cluster_findings
+from vetto.reporting.clusters import HABITS, UNMARKED, Cluster, cluster_findings
 from vetto.rules import RULES
 from vetto.start import printable
 
@@ -139,6 +139,9 @@ def explain(c: Cluster) -> tuple[str, str, str]:
                 "catch the exception, and answer with a short message.")
     if c.message in _HABITS:
         return (f"{c.tool} {c.message[0].lower()}{c.message[1:]}{_fields(c)}", *_HABITS[c.message])
+    if c.message == UNMARKED:
+        return (f"{c.tool} refuses wrong input, but does not mark the answer as an error{when}", "Without isError: true, a client and its AI model "
+                "take the text for a result.", "set isError: true on every answer that says no.")
     if c.oracle == "rejects_invalid":
         return (f"{c.tool} accepts input its own schema forbids{when}", "A wrong call looks like a success, so nobody notices the mistake.",
                 "refuse it with an error, or change the schema to allow it.")

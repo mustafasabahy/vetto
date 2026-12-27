@@ -19,7 +19,7 @@ from vetto.core.models import (
 )
 from vetto.core.offered import NO_PROMPT, PROMPT, READ
 from vetto.core.oracle import Oracle, OracleContext, register
-from vetto.core.toolspec import wants_key
+from vetto.core.toolspec import says_refused, wants_key
 from vetto.judges.spec import broken, subject, version_of
 from vetto.rules import applies, cite
 from vetto.schema.analysis import EXTRA_FIELD
@@ -201,6 +201,9 @@ class RejectsInvalid(Oracle):
                 return self.skip(f"'{st.call.tool}' wants a key or a login before it looks at the input: {(r.result_text or '')[:120]}")
             if EXTRA_FIELD in st.call.arguments and _IGNORED.search((r.result_text or "").replace(EXTRA_FIELD, "")) and EXTRA_FIELD in r.result_text:
                 continue  # it says that it does not know this field, which is all a caller needs
+            if says_refused(r.result_text or ""):
+                return self.fail(f"'{st.call.tool}' refuses input its own schema forbids, but its answer has no isError: true, so a client takes it "
+                                 f"for a result. Response: {(r.result_text or '')[:200]!r}", Severity.LOW, level=Evidence.NOTE, step=i)
             if params.get("lenient"):
                 return self.fail(
                     f"'{st.call.tool}' accepts input its own schema forbids (lenient: {st.call.label}). "

@@ -211,6 +211,22 @@ def wants_key(r: ToolCallRecord) -> bool:
     return len(text) < 1500 and bool(_WANTS_KEY.match(text))
 
 
+# "Error: ...", "Invalid input: ...": a word for a refusal at the very start, and then punctuation. "Error handling in Go" is a title
+_REFUSED = re.compile(r"(?i)[\W_]*(((input )?validation |type|value )?error|exception|failed|failure|invalid( [\w'\"`]+){0,3})( executing tool [\w.-]+)?\s*[:!]")
+
+
+def says_refused(text: str) -> bool:
+    """An answer that is in words a refusal. Asked only about input that the schema forbids: a log reader may say "Error: ..." too."""
+    body = text.split("[server stderr]")[0].strip()
+    if _REFUSED.match(body):
+        return True
+    try:
+        data = json.loads(body) if body.startswith("{") else None
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(data, dict) and (bool(data.get("error")) or data.get("success") is False or str(data.get("status")).lower() in ("error", "failed"))
+
+
 @dataclass
 class Seen:
     """What the answers of one tool looked like over the whole scan, generated and baseline calls together."""
