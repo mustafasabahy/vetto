@@ -13,6 +13,7 @@ import textwrap
 from collections import Counter
 
 from vetto.core.coverage import (
+    DECIDED,
     ONLY_ERRORS,
     PLURAL,
     SKIPPED,
@@ -22,9 +23,10 @@ from vetto.core.coverage import (
     cut,
     not_declared,
 )
-from vetto.core.models import NO_TOOL, TOOL_CALL, CaseResult, Expectation, RunResult
+from vetto.core.models import NO_TOOL, TOOL_CALL, CaseResult, Expectation, RunResult, Verdict
+from vetto.core.offered import NO_PROMPT, PROMPT
 from vetto.core.toolspec import wants_key
-from vetto.reporting.clusters import Cluster, cluster_findings
+from vetto.reporting.clusters import HABITS, Cluster, cluster_findings
 from vetto.rules import RULES
 from vetto.start import printable
 
@@ -73,6 +75,11 @@ _PLAIN = {
     "annotation": ("Clients decide by these hints whether to ask the user first, and whether to send a call again.", "correct the hint, or what the tool does."),
     "result_shape": ("A client may refuse this content, or show it wrong.", "correct what the tool returns."),
 }
+# checked with the Python SDK 1.22 to 2.4: the tool gets 7 for "7" and true for "true" or 1, and refuses them with strict=True
+_SDK = ("Usually harmless: the official Python SDK, for one, turns such a value into the right type before your code sees it.",
+        "nothing, or declare the field with strict=True (Python SDK) to refuse it.")
+_HABITS = {**dict.fromkeys(HABITS.values(), _SDK), HABITS["null"]: (
+    "Usually harmless: null commonly means the same as leaving the field out.", "nothing, or allow null for this field in the schema.")}
 
 
 def _input(f: CaseResult) -> tuple[str, bool]:
@@ -108,6 +115,13 @@ def explain(c: Cluster) -> tuple[str, str, str]:
     if c.tool == NO_TOOL and c.oracle == "no_unhandled_exception" and c.outcome == "note":
         return ("a call of a tool that does not exist gets the wrong error code: -32603 instead of -32602",
                 "-32603 says that the server itself broke. The example in the MCP rules has -32602 here.", "answer with the code -32602 (invalid params).")
+    if c.oracle == "no_unhandled_exception" and not is_tool and c.outcome == "note" and f.verdict != Verdict.FLAKY:
+        if c.message.endswith(PROMPT):
+            who = _NOBODY[NO_PROMPT] if c.tool == NO_PROMPT else f"the prompt {c.tool} without a required argument"
+            return (f"{who} gets the wrong error code: -32603 instead of -32602", "-32603 says that the server itself broke. The official "
+                    "Python SDK before 2.4 answers like this by itself.", "update the SDK. With another SDK, answer with the code -32602 (invalid params).")
+        return (f"{c.tool} answers a value that vetto made up with an internal error (-32603)", "That says that the server itself broke. "
+                "A client cannot tell it from a value that only does not exist.", "answer with an error of its own for a value the server does not know.")
     if c.oracle == "no_unhandled_exception" and c.outcome == "fail":
         if not is_tool:
             return f.actual, INTERNAL, fix
@@ -123,16 +137,15 @@ def explain(c: Cluster) -> tuple[str, str, str]:
     if c.oracle == "no_stack_trace_leak":
         return (f"{c.tool} sends a stack trace to the caller{when}", "It shows your code and paths, and does not tell the model what to do.",
                 "catch the exception, and answer with a short message.")
-    if c.oracle == "rejects_invalid" and _number_as_text(f):
-        # checked with the Python SDK 1.22 to 2.4: the tool gets the number, and refuses the text with strict=True
-        return (f"{c.tool} accepts text in place of a number{when}", "Usually harmless: the official Python SDK, for one, turns such text "
-                "into the number before your code sees it.", "nothing, or declare the field with strict=True (Python SDK) to refuse text.")
+    if c.message in _HABITS:
+        return (f"{c.tool} {c.message[0].lower()}{c.message[1:]}{_fields(c)}", *_HABITS[c.message])
     if c.oracle == "rejects_invalid":
         return (f"{c.tool} accepts input its own schema forbids{when}", "A wrong call looks like a success, so nobody notices the mistake.",
                 "refuse it with an error, or change the schema to allow it.")
     if c.oracle == "accepts_valid":
-        return (f"{c.tool} refuses input its own schema allows{when}", "A model that follows the schema gets an error.",
-                "accept it, or write the limit into the schema.")
+        answer = next((x for r in f.runs for st in r.observation.steps if (x := st.record.result_text or st.record.protocol_error)), "")
+        return (f"{c.tool} refuses input its own schema allows{when}", "A model that follows the schema gets an error"
+                + (f': "{textwrap.shorten(answer, 90, placeholder=" …")}"' if answer else "."), "accept it, or write the limit into the schema.")
     said, quote = _QUOTE.sub("", f.actual).strip(), _QUOTE.search(f.actual)
     said = re.sub(r"(vetto made this value up\.).*", r"\1", said, flags=re.S)  # the advice after it is the fix below
     if c.oracle == "schema_conformance":
@@ -144,21 +157,34 @@ def explain(c: Cluster) -> tuple[str, str, str]:
     return said, *next((v for k, v in _SAID.items() if k in said), _PLAIN.get(c.oracle, ("", "")))
 
 
-def _number_as_text(f: CaseResult) -> bool:
-    return str(f.case.meta.get("probe", "")).startswith("numeric string")
+_NOBODY = {NO_TOOL: "a tool that does not exist", NO_PROMPT: "a prompt that does not exist"}
+
+
+def _fields(c: Cluster) -> str:
+    """" (a, b)": where a habit was seen. Empty for any other finding, which names its own field."""
+    names = list(dict.fromkeys(str(f.case.meta.get("field") or "") for f in c.findings)) if c.message in _HABITS else []
+    return f" ({', '.join(names[:4])}{f' and {len(names) - 4} more' * (len(names) > 4)})" if any(names) else ""
 
 
 def shortest(c: Cluster) -> CaseResult:
-    """The example to show: a fail before a note, a number sent as text last, then the one with the shortest command."""
-    return min(c.findings, key=lambda f: (f.evidence is None or f.evidence.value != c.outcome, _number_as_text(f), len(f.reproduce) or 9999))
+    """The example to show: a fail before a note, then the one with the shortest command."""
+    return min(c.findings, key=lambda f: (f.evidence is None or f.evidence.value != c.outcome, len(f.reproduce) or 9999))
 
 
 def by_kind(clusters: list[Cluster]) -> list[list[Cluster]]:
-    """The same kind of finding in several tools is one thing to read. A number sent as text comes after all the others."""
-    kinds: dict[tuple[str, str, str, bool], list[Cluster]] = {}
+    """The same kind of finding in several tools is one thing to read. A harmless habit comes after all the others."""
+    kinds: dict[tuple[str, str, str], list[Cluster]] = {}
     for c in clusters:
-        kinds.setdefault((c.outcome, c.oracle, c.message, _number_as_text(shortest(c))), []).append(c)
-    return sorted(kinds.values(), key=lambda group: (group[0].outcome != "fail", _number_as_text(shortest(group[0]))))
+        kinds.setdefault((c.outcome, c.oracle, c.message), []).append(c)
+    return sorted(kinds.values(), key=lambda group: (group[0].outcome != "fail", group[0].message in _HABITS))
+
+
+def told(group: list[Cluster]) -> tuple[str, str, str]:
+    """explain() for one kind of finding, with the other tools that have it."""
+    what, why, fix = explain(group[0])
+    if more := [_NOBODY.get(x.tool, x.tool) + _fields(x) for x in group[1:]]:
+        what = what.removesuffix(".") + f". The same in {', '.join(more[:4])}" + (f" and {len(more) - 4} more" if len(more) > 4 else "")
+    return what, why, fix
 
 
 def _some(n: int, thing: str) -> str:
@@ -168,7 +194,7 @@ def _some(n: int, thing: str) -> str:
 def verdict(run: RunResult) -> str:
     clusters = cluster_findings(run.findings())
     fails = sum(c.outcome == "fail" for c in clusters)
-    notes = len(clusters) - fails
+    notes = sum(group[0].outcome != "fail" for group in by_kind(clusters))
     if run.verdict == "NO DATA":
         text = "vetto could not really test this server. " + " ".join(run.verdict_reasons[:1])
     elif fails:
@@ -221,6 +247,20 @@ def checked(run: RunResult, again: str, width: int) -> list[str]:
     return out
 
 
+def in_three_lines(run: RunResult) -> list[tuple[str, str]]:
+    """The top of summary.md: what was found, what to do first, and how much was tested."""
+    kinds = by_kind(cluster_findings(run.findings()))
+    advice = [line for line in checked(run, "add", WIDTH)[1:] if not line.startswith("  ")]
+    if kinds:
+        what, _, fix = told(kinds[0])
+        first = ("Fix first" if kinds[0][0].outcome == "fail" else "Look at first", f"{what.removesuffix('.')}. What to do: {fix}")
+    else:
+        first = ("Do first", advice.pop(0) if advice and barely(run) else "nothing has to be fixed." if run.verdict != "NO DATA" else "read why, in the line above.")
+    items = [(PLURAL[k], [r.status == TESTED for r in run.coverage if r.kind == k]) for k in ("tool", "resource", "template", "prompt")]
+    seen = ", ".join(f"{name} {sum(done)} of {len(done)}" for name, done in items if done) or "nothing the server offers"
+    return [("Found", verdict(run)), first, ("Tested", " ".join([f"{seen}, with {sum(r.verdict in DECIDED for r in run.results)} checks.", *advice]))]
+
+
 def missing_value(run: RunResult) -> tuple[str, str] | None:
     """(what to give vetto, the flag) when tools refused every call and one value is likely to change that."""
     refused = {r.name for r in run.coverage if r.kind == "tool" and r.reason.startswith(ONLY_ERRORS) and "--example" in r.unlock}
@@ -266,19 +306,16 @@ def first_screen(run: RunResult, again: str = "", width: int = WIDTH) -> list[tu
         tail += wrap(line, "", " " * 30) if line.startswith(" ") else [(printable(line), "")]
     for shown in (3, 2, 1, 0):
         middle: list[tuple[str, str]] = []
-        for i, (c, *same) in enumerate(fails[:shown], 1):
-            what, why, fix = explain(c)
-            if same:
-                more = [x.tool for x in same]
-                what = what.removesuffix(".") + f". The same in {', '.join(more[:4])}" + (f" and {len(more) - 4} more" if len(more) > 4 else "")
+        for i, group in enumerate(fails[:shown], 1):
+            c, (what, why, fix) = group[0], told(group)
             middle += wrap(f"{i}. {what}", "bold red" if c.outcome == "fail" else "yellow", "   ")
             middle += wrap(f"   Why:  {why}", "", " " * 9) if why else []
             if command := printable(shortest(c).reproduce):  # shown whole or not at all: half of one is of no use
                 middle.append(("   Try:  " + (command if len(command) <= 3 * width - 9 else "the command is long: vetto show prints it"), "green"))
             middle += wrap(f"   Fix:  {fix}", "", " " * 9) if fix else []
         if middle:
-            seen = sum(map(len, fails[:shown]))
-            part = f" ({seen} of {len(first)})" if len(first) > seen else ""
+            seen, every = (sum(len(g) if g[0].outcome == "fail" else 1 for g in x) for x in (fails[:shown], fails))
+            part = f" ({seen} of {every})" if every > seen else ""
             middle = [("", ""), (("Fix these first" if first[0].outcome == "fail" else "Worth a look") + part, "bold"), *middle]
         if rows([line for line, _ in (*head, *middle, *tail)], width) <= LINES:
             break

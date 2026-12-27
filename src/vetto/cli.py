@@ -511,7 +511,7 @@ def show(path: Annotated[Path, typer.Argument(help="A run.json")] = Path("vetto-
         run = RunResult.model_validate_json(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         _stop(f"{path} is not the run.json of a scan. Run vetto scan first.")
-    print_report(run, console, details=True)
+    print_report(run, console, max_findings=200)
 
 
 @app.command()

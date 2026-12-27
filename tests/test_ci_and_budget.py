@@ -62,8 +62,30 @@ def test_ci_writes_a_workflow_that_gives_the_server_the_same_settings(pc: Comput
     pc.write("vetto.lock.json", "{}")
     assert pc.vetto("ci", ".mcp.json", "--server", "web", "--yes").code == 0
     job, action, config = workflow(pc)
-    assert json.loads(config)["target"]["mcp"]["headers"] == {"Authorization": "${AUTHORIZATION}"}
+    assert json.loads(config)["target"]["mcp"]["headers"] == {"Authorization": "Bearer ${AUTHORIZATION}"}
     assert action["with"]["baseline"] == "vetto.lock.json" and action["with"]["upload-sarif"] is True
+
+
+@pytest.mark.parametrize(("header", "secret", "value", "word"), [
+    ("Authorization: Bearer tok-998877", "AUTHORIZATION", "tok-998877", "Bearer"), ("Authorization: Basic dXNlcjpwYXNz", "AUTHORIZATION", "dXNlcjpwYXNz", "Basic"),
+    ("X-Api-Key: key-112233", "X_API_KEY", "key-112233", ""), ("Authorization: a b c-998877", "AUTHORIZATION", "a b c-998877", "")])
+def test_the_secret_is_what_a_person_has(pc: Computer, monkeypatch: pytest.MonkeyPatch, header: str, secret: str, value: str, word: str) -> None:
+    """A bare token stored as the secret gives the header that was typed. Before, it gave 401 every Monday."""
+    done = pc.vetto("ci", "https://mcp.acme.example/mcp", "--header", header)
+    assert done.code == 0 and secret in done.out and value not in done.out + pc.files(), done.out
+    assert (f'{secret} is the token alone, without "{word} " in front' in done.out) == bool(word) == ('" in front' in pc.files())
+    monkeypatch.setenv(secret, value)
+    pc.write("made.yaml", workflow(pc)[2])
+    mcp = load_config(pc.folder / "made.yaml").target.mcp
+    assert mcp and [f"{k}: {v}" for k, v in mcp.headers.items()] == [header]
+
+
+def test_the_name_of_a_token_in_a_config_is_kept(pc: Computer) -> None:
+    pc.write(".mcp.json", {"mcpServers": {"w": {"type": "http", "url": "https://mcp.acme.example/mcp", "headers": {"Authorization": "Bearer ${ACME}"}}}})
+    pc.env["ACME"] = "tok-998877"
+    done = pc.vetto("ci", ".mcp.json")
+    assert done.code == 0 and "ACME is the token alone" in done.out, done.out
+    assert json.loads(workflow(pc)[2])["target"]["mcp"]["headers"] == {"Authorization": "Bearer ${ACME}"}
 
 
 @pytest.mark.parametrize(("target", "says"), [("vetto:demo", "Name your own server"), ("/Users/me/x/server.py --a", "only on this computer"),
@@ -195,8 +217,8 @@ def test_the_same_kind_of_finding_in_several_tools_is_one_item() -> None:
 
     result = scan_server("shop")
     text = " ".join(" ".join(line for line, _ in first_screen(result)).split())
-    assert "Nothing broke. vetto noted 3 things" in text and text.count("Try:") == 1 and " of 3)" not in text, text
-    assert 'accepts text in place of a number when a is "7". The same in find_product, get_price' in text
+    assert "Nothing broke. vetto noted 1 thing you" in text and text.count("Try:") == 1 and "Worth a look 1." in text, text
+    assert "add accepts text in place of a number (a, b). The same in find_product (limit), get_price (product_id)" in text
     assert "Usually harmless" in text and "looks like a success" not in text
 
 
@@ -230,10 +252,23 @@ def test_the_python_sdk_really_turns_such_text_into_the_number() -> None:
         got.append(a)
         return ""
 
+    @server.tool()
+    def switch(a: bool) -> str:
+        got.append(a)
+        return ""
+
+    @server.tool()
+    def strict_switch(a: Annotated[bool, Field(strict=True)]) -> str:
+        got.append(a)
+        return ""
+
     asyncio.run(server.call_tool("number", {"a": "7"}))
-    with pytest.raises(Exception, match="valid integer"):
-        asyncio.run(server.call_tool("strict", {"a": "7"}))
-    assert got == [7] and type(got[0]) is int
+    for value in ("true", 1):
+        asyncio.run(server.call_tool("switch", {"a": value}))
+    for tool, value, wanted in (("strict", "7", "valid integer"), ("strict_switch", "true", "valid boolean"), ("strict_switch", 1, "valid boolean")):
+        with pytest.raises(Exception, match=wanted):
+            asyncio.run(server.call_tool(tool, {"a": value}))
+    assert got == [7, True, True] and [type(x) for x in got] == [int, bool, bool]
 
 
 @pytest.mark.parametrize("size", [(80, 24), (100, 25), (60, 24)])
@@ -244,7 +279,7 @@ def test_the_verdict_is_still_in_view_at_the_prompt(tmp_path: Path, size: tuple[
     for line in done.out.rstrip("\n").split("\n"):
         line = line.split("\r")[-1]
         in_view += [line[i:i + size[0]] for i in range(0, max(1, len(line)), size[0])]
-    assert "vetto noted 3 things" in " ".join(in_view[-(size[1] - 1):]), done.out
+    assert "vetto noted 1 thing you" in " ".join(in_view[-(size[1] - 1):]), done.out
     assert max(len(x) for x in done.out.split("\n") if x.startswith(("   Why", "  tools", "Nothing"))) <= size[0]
 
 

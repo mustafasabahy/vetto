@@ -35,7 +35,7 @@ def _counts(run: RunResult) -> str:
     return s + f" · {dur:.1f}s"
 
 
-def finding_block(r: CaseResult, i: int) -> Panel:
+def finding_block(r: CaseResult, i: int, same: str = "") -> Panel:
     sev = Text(f" {r.severity.value.upper()} ", style=SEV_STYLE[r.severity])
     level = Text(f" {r.evidence.value} ", style=EVIDENCE_STYLE[r.evidence]) if r.evidence else Text("")
     head = Text.assemble(sev, level, " ", (r.case.title, "bold"))
@@ -48,6 +48,8 @@ def finding_block(r: CaseResult, i: int) -> Panel:
     lines.append(Text.assemble(("Actual:   ", "bold"), r.actual))
     if r.reproduce:
         lines.append(Text.assemble(("Reproduce: ", "bold"), (r.reproduce, "green")))
+    if same:
+        lines.append(Text.assemble(("The same:  ", "bold"), same))
     fp = f" · {r.fingerprint}" if r.fingerprint else ""
     return Panel(Group(*lines), title=f"#{i} · {r.case.technique}{fp}", title_align="left",
                  border_style=SEV_STYLE[r.severity].split()[-1] if r.severity != Severity.CRITICAL else "red")
@@ -102,25 +104,32 @@ def print_report(run: RunResult, console: Console | None = None, max_findings: i
         console.print(Text(f"Not counted: {len(hidden) - waived} in baseline · {waived} waived (listed in run.json)", style="dim"))
     if findings:
         from vetto.reporting.clusters import cluster_findings
+        from vetto.reporting.first_screen import by_kind, shortest
 
-        clusters = cluster_findings(findings)
-        t = Table(title=f"Root causes: {len(clusters)} behind {len(findings)} finding(s)",
+        kinds = by_kind(cluster_findings(findings))
+        t = Table(title=f"Root causes: {len(kinds)} behind {len(findings)} finding(s)",
                   title_justify="left", show_lines=False, expand=True)
         t.add_column("Sev", no_wrap=True)
         t.add_column("Tool", no_wrap=True)
         t.add_column("What goes wrong")
         t.add_column("#", justify="right")
         t.add_column("Seen with", style="dim")
-        for c in clusters[:15]:
+        blocks: list[tuple[CaseResult, str]] = []
+        for group in kinds:
+            c, every = group[0], [f for x in group for f in x.findings]
+            one = shortest(c)  # every fail has a block; a kind of note has one, which names the others
+            blocks += [(f, "") for f in every] if c.outcome == "fail" else [
+                (one, "; ".join(f"{f.case.title} ({f.fingerprint})" for f in every if f is not one))]
             # plain Text, not markup strings: tool names and messages come from the server under test
-            t.add_row(Text(c.label, style=SEV_STYLE[c.severity] if c.outcome == "fail" else "dim"), Text(c.tool),
-                      Text(c.message + (" (flaky)" if c.flaky else "")), str(c.size), Text(", ".join(c.examples)))
+            t.add_row(Text(c.label, style=SEV_STYLE[c.severity] if c.outcome == "fail" else "dim"),
+                      Text(c.tool + (f" +{len(group) - 1}" if len(group) > 1 else "")), Text(c.message + (" (flaky)" if c.flaky else "")),
+                      str(len(every)), Text(", ".join(c.examples)))
         console.print(t)
         console.print(Text(f"\nFindings ({len(findings)})", style="bold"))
-        for i, f in enumerate(findings[:max_findings], 1):
-            console.print(finding_block(f, i))
-        if len(findings) > max_findings:
-            console.print(Text(f"... {len(findings) - max_findings} more in run.json and summary.md.", style="dim"))
+        for i, (f, same) in enumerate(blocks[:max_findings], 1):
+            console.print(finding_block(f, i, same))
+        if len(blocks) > max_findings:
+            console.print(Text("... more in run.json and summary.md.", style="dim"))
     if advice := [*run.usability, *filter(None, [run.list_size])]:
         console.print(Text("\nTips for AI models (suggestions, they change no result)", style="bold"))
         for tip in advice:
