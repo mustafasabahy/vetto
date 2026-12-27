@@ -18,7 +18,7 @@ A fail on one of the first two rows stops the release. It counts as a mistake of
 
 ## Servers with mistakes: does vetto find them?
 
-[BUGS.md](../BUGS.md) lists 180 mistakes that were built into small test servers, one in each row. The tests assert that each one is found. 12 more rows are servers without a mistake that must get no finding at all, and some of these were built to lead vetto astray. All 1,793 tests of the repository pass (`uv run pytest`). 23 of them need Docker or a TypeScript package and run in the workflows, the other 1,770 on any computer.
+[BUGS.md](../BUGS.md) lists 180 mistakes that were built into small test servers, one in each row. The tests assert that each one is found. 12 more rows are servers without a mistake that must get no finding at all, and some of these were built to lead vetto astray. All 1,794 tests of the repository pass (`uv run pytest`). 23 of them need Docker or a TypeScript package and run in the workflows, the other 1,771 on any computer.
 
 These servers were written by the author of vetto, for the rules of vetto. So this shows that the rules do what they were made for, not that they find the mistakes of others.
 

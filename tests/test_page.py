@@ -150,6 +150,14 @@ def test_ctrl_c_ends_the_page_and_the_server() -> None:
         page.send("/tools")
 
 
+def test_ctrl_c_is_seen_when_nothing_else_wakes_the_page() -> None:
+    """It hung once, on a busy computer: the signal came just before the loop began to wait. One that another thread gets does the same each time."""
+    late = ("import signal, threading, time\ndef press():\n    time.sleep(3)\n    signal.pthread_kill(threading.get_ident(), signal.SIGINT)\n"
+            "threading.Thread(target=press, daemon=True).start()\nfrom vetto.cli import app\napp()")
+    done = subprocess.run([sys.executable, "-c", late, "try", "vetto:demo", "--no-browser"], capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0 and "http://127.0.0.1" in done.stdout and "Stopped." in done.stderr
+
+
 def test_a_container_that_the_settings_ask_for_is_not_left_out(tmp_path: Path) -> None:
     path = tmp_path / "vetto.yaml"
     path.write_text(json.dumps({"target": {"mcp": {"command": server_cmd("clean_server")}}, "safety": {"sandbox": "auto"}}))
