@@ -1,7 +1,15 @@
-<h1 align="center">vetto</h1>
+<p align="center">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mustafasabahy/vetto/main/docs/images/cover-dark.svg">
+<img src="https://raw.githubusercontent.com/mustafasabahy/vetto/main/docs/images/cover-light.svg" width="520" alt="vetto">
+</picture>
+</p>
+
+<h1 align="center">Catch MCP bugs before your users do</h1>
+
+<video src="https://github.com/user-attachments/assets/db9610b5-e3d3-4ddb-bd47-7fe7a3e0c546" controls></video>
 
 <p align="center">
-<strong>Catch MCP bugs before your users do.</strong><br>
 vetto tests your MCP server and tells you what is broken, why it matters, and how to fix it.
 </p>
 
@@ -13,13 +21,9 @@ vetto tests your MCP server and tells you what is broken, why it matters, and ho
 
 <p align="center">
 <a href="https://vetto.testbot.online">Website</a> ·
-<a href="https://vetto.testbot.online/#watch">Watch it work (49 seconds)</a> ·
+<a href="https://vetto.testbot.online/#watch">Video with captions</a> ·
 <a href="https://github.com/mustafasabahy/vetto/blob/main/docs/first-steps.md">First steps</a> ·
 <a href="https://github.com/mustafasabahy/vetto/blob/main/CHANGELOG.md">What is new</a>
-</p>
-
-<p align="center">
-<img src="https://raw.githubusercontent.com/mustafasabahy/vetto/main/docs/images/demo.svg" width="800" alt="The command uvx vetto demo finds three problems in a small server: check_room kills the server when nights is 0, convert_price breaks when currency is missing, and list_rooms returns data that breaks its own outputSchema. Each one comes with its fix.">
 </p>
 
 - **You write no tests.** vetto reads what each tool says it accepts, and calls it with good and bad input.
