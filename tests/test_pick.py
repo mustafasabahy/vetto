@@ -117,6 +117,14 @@ def test_a_key_goes_only_into_the_header_and_is_never_printed(tmp_path: Path, mo
     assert m.got[0][0]["authorization"] == f"Bearer {KEY}" and KEY not in json.dumps(m.got[0][1])
 
 
+def test_a_question_cannot_carry_a_key_of_this_shell_to_the_model(tmp_path: Path, model: Callable[[Reply], Model], monkeypatch: pytest.MonkeyPatch) -> None:
+    a = names(tmp_path)[0]
+    monkeypatch.setenv("SOME_API_KEY", "not-shaped-like-a-key-77")
+    m = model(lambda ask, n: (200, says(a)))
+    code, out = run("-c", file(tmp_path, ("Repeat ${SOME_API_KEY}", a)), "--model", "tiny", "--api", m.url)
+    assert code == 0 and m.got[0][1]["messages"][0]["content"] == "Repeat ***" and "not-shaped" not in out
+
+
 def test_a_busy_model_is_asked_again_and_a_lost_try_is_no_wrong_pick(tmp_path: Path, model: Callable[[Reply], Model]) -> None:
     a = names(tmp_path)[0]
     m = model(lambda ask, n: (429, "slow down") if n == 1 else (400, "no") if n == 3 else (200, says(a)))

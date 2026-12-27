@@ -538,6 +538,9 @@ def pick(
         raise typer.Exit(EXIT_CONFIG)
     if missing := sorted({q.tool for q in cfg.pick} - names - {p.NO_TOOL}):
         _stop(f"pick: names {', '.join(missing)}, and this server has no such tool. It has: {', '.join(sorted(names))}")
+    hide = Redactor.from_config(cfg)
+    for q in cfg.pick:  # vetto.yaml fills in ${NAME}, and it may be somebody else's file
+        q.ask = hide.text(q.ask)
     n = len(cfg.pick) * tries
     local = p.is_local(where)
     _say(f"vetto will ask {model} at {host}{'' if not local else ', on this computer,'} {n} times: {len(cfg.pick)} question(s), {tries} time(s) each, with the "
