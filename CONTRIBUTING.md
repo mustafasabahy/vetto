@@ -7,7 +7,7 @@ Thanks for helping. The bar for every change: **no new false positives**. A QA t
 ```bash
 git clone https://github.com/mustafasabahy/vetto && cd vetto
 uv sync
-uv run pytest -n 5     # about three minutes, no network, no API key
+uv run pytest -n 5     # about six minutes, no network, no API key
 uv run ruff check .
 uv run pytest -n 5 --cov   # same as above, with a coverage summary
 uv run mypy src/       # type check, also runs in CI

@@ -1,6 +1,6 @@
 # The bug zoo
 
-Fixtures with **planted bugs**. `tests/test_zoo_servers.py` asserts that vetto finds the ones in the first table, and that the clean controls produce **zero findings**.
+Test servers with **planted bugs**. The tests assert that vetto finds each bug in the first two tables, and that the clean controls (the rows that say "Must produce zero findings") get **no finding**.
 
 Run any of them yourself:
 
