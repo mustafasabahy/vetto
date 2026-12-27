@@ -776,7 +776,6 @@ def _one_server(target: str, env: list[str] | None, header: list[str] | None, se
                 network: bool = False, again: list[str] | None = None) -> MCPTargetConfig:
     """The server to call. In a container the whole command, ``again``, runs there, and vetto ends here."""
     from vetto import box
-    from vetto.targets.mcp_conn import resolve_interpreter
 
     cfg = _resolve_config(target, None, server=server, yes=yes, env=env, header=header, sandbox=sandbox, network=network)
     if cfg.safety._no_box:  # a call that was meant for a container must not run here
@@ -789,12 +788,7 @@ def _one_server(target: str, env: list[str] | None, header: list[str] | None, se
             _not_started(e, cfg.target.mcp or MCPTargetConfig())
         _say(said.rstrip())
         raise typer.Exit(code)
-    mcp = cfg.target.mcp
-    assert mcp
-    if mcp.command:
-        mcp.command, _ = resolve_interpreter(mcp.command)
-    _let_in(mcp)
-    return mcp
+    return _ready(cfg)
 
 
 @app.command()
@@ -867,10 +861,28 @@ def call(
                 again = (await conn.call(tool, rec.arguments))[0] if reads else None
                 err.print(Text("To test this answer in every scan, add to vetto.yaml:\n" + workbench.expect_block(rec, again, hide)), soft_wrap=True)
 
+    _go(go(), mcp)
+
+
+def _go(work: Any, mcp: MCPTargetConfig) -> Any:
     try:
-        asyncio.run(go())
+        return asyncio.run(work)
     except TargetUnreachable as e:
         _not_started(e, mcp)
+
+
+def _ready(cfg: Config, here: bool = False) -> MCPTargetConfig:
+    """The server, about to be called without a scan. ``here``: by a command that never uses a container."""
+    from vetto.targets.mcp_conn import resolve_interpreter
+
+    if here and (cfg.safety.sandbox == "docker" or cfg.safety._no_box):
+        _stop("vetto.yaml asks for a container, and this command calls the server outside of one. In a container: vetto call ... --sandbox docker")
+    mcp = cfg.target.mcp
+    assert mcp
+    if mcp.command:
+        mcp.command, _ = resolve_interpreter(mcp.command)
+    _let_in(mcp)
+    return mcp
 
 
 @app.command("try")
@@ -890,16 +902,9 @@ def try_(
     import webbrowser
 
     from vetto import page
-    from vetto.targets.mcp_conn import resolve_interpreter
 
     cfg = _resolve_config(target, config, source=source, server=server, yes=yes, env=env, header=header)
-    if cfg.safety.sandbox == "docker" or cfg.safety._no_box:
-        _stop("vetto.yaml asks for a container, and this page calls the server outside of one. In a container: vetto call ... --sandbox docker")
-    mcp = cfg.target.mcp
-    assert mcp
-    if mcp.command:
-        mcp.command, _ = resolve_interpreter(mcp.command)
-    _let_in(mcp)
+    mcp = _ready(cfg, here=True)
 
     def ready(url: str, tools: int) -> None:
         _say(f"{tools} tool(s), each with a form, on this page. Only this computer can open it, and only with the whole address:")
@@ -909,13 +914,55 @@ def try_(
             webbrowser.open(url)
 
     try:
-        asyncio.run(page.serve(mcp, cfg.examples, timeout, port, ready))
+        _go(page.serve(mcp, cfg.examples, timeout, port, ready), mcp)
     except KeyboardInterrupt:
         _say("Stopped.")
     except OSError as e:
         _stop(f"vetto could not open port {port} on this computer: {e.strerror}")
-    except TargetUnreachable as e:
-        _not_started(e, mcp)
+
+
+@app.command()
+def load(
+    target: Target = None,
+    tool: Annotated[str | None, typer.Option(help="Only this tool. Default: every tool that only reads")] = None,
+    config: ConfigOpt = None,
+    at_once: Annotated[int, typer.Option("--at-once", min=2, max=100, help="Calls at the same time")] = 10,
+    seconds: Annotated[float, typer.Option(min=1, max=60)] = 10,
+    max_ms: Annotated[float | None, typer.Option("--max-ms", help="Exit 1 when 95 of 100 answers do not come within this time")] = None,
+    env: EnvOpt = None,
+    header: HeaderOpt = None,
+    server: ServerOpt = None,
+    source: FromOpt = None,
+    yes: YesOpt = False,
+    timeout: Annotated[float, typer.Option(help="Seconds to wait for an answer")] = 20,
+) -> None:
+    """Many calls at the same time, on your own server: how fast it answers, and whether the answers stay right. Only tools that only read."""
+    from vetto import load as ld
+    from vetto.targets.http import is_local
+
+    cfg = _resolve_config(target, config, source=source, server=server, yes=yes, env=env, header=header)
+    if (url := cfg.target.mcp and cfg.target.mcp.url) and not is_local(url):
+        _stop("vetto puts load only on a server on this computer. It cannot know whose server is at this address. Start yours here, and give vetto that.")
+    mcp = _ready(cfg, here=True)
+    hide = Redactor(secrets_in(mcp))
+    _say(f"One call at a time for {min(3, round(seconds / 3, 1)):g} s, then {at_once} at a time for {seconds:g} s", "dim")
+    got: ld.Result = _go(ld.run(mcp, cfg.examples, tool, cfg.safety, at_once, seconds, timeout), mcp)
+    for name, why in got.left.items():
+        _say(hide.text(f"Left out: {name}. {why}")[:400], "yellow")
+    if not got.tools:
+        _stop("there is no tool to call. Real arguments go under examples: in vetto.yaml." if got.left or not tool else f"this server has no tool {tool}")
+    _out(f"Called: {', '.join(got.tools)}")
+    for p in got.paces:
+        _out(f"{p.at_once:>4} at a time: {len(p.ms)} good answers in {p.seconds:.1f} s ({len(p.ms) / p.seconds:.0f} per second) · half within {p.under(0.5):.0f} ms · "
+             f"95 of 100 within {p.under(0.95):.0f} ms · slowest {p.under(1):.0f} ms", "bold")
+        for text, n in p.wrong.most_common(5):
+            _out(hide.text(f"     {n} times  {text}"), "red")
+        if p.died:
+            _out("     The server died.", "red")
+    slow = max_ms is not None and got.paces[-1].under(0.95) > max_ms
+    if slow:
+        _out(f"Slower than your limit of {max_ms:g} ms.", "red")
+    raise typer.Exit(EXIT_FINDINGS if slow or any(p.wrong or p.died for p in got.paces) else EXIT_OK)
 
 
 @app.command()
@@ -984,10 +1031,7 @@ def replay(
                  "server_alive_after": st.server_alive_after}
                 for i, st in enumerate(obs.steps)]
 
-    try:
-        out = asyncio.run(go())
-    except TargetUnreachable as e:
-        _not_started(e, mcp)
+    out = _go(go(), mcp)
     known = Redactor(secrets_in(mcp)).known
     if raw_steps:
         ends = f"The server process ended by itself ({out.ended}). {out.stderr}" if out.ended else \
@@ -1005,7 +1049,7 @@ def replay(
 
 
 DOCTOR_TOOLS = (
-    ("uv", "only needed to run vetto from a source checkout", "https://docs.astral.sh/uv/"),
+    ("uv", "needed to scan packages from PyPI, and for vetto packages", "https://docs.astral.sh/uv/"),
     ("node", "needed to scan MCP servers written in JavaScript", "https://nodejs.org/"),
     ("npx", "needed to scan servers launched with 'npx -y ...'", "comes with Node.js"),
     ("docker", "needed for --sandbox docker, which tests tools that write in a throwaway container", "https://docs.docker.com/get-docker/"),

@@ -6,6 +6,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `vetto load <server>`: many calls at the same time on your own server, for some seconds. It shows how fast the answers come, and says when
+  one is wrong only in a crowd: an error, another answer than the one the tool gives alone, or a server that died. It calls only tools that
+  only read, and only servers on this computer. [What it does](docs/load.md).
 - `vetto packages <server>`: known problems in the packages that a server brings along, from `pip-audit` and `npm audit`. vetto works out the
   list from the command, the package name or the folder, installs nothing and starts nothing. When there was no answer it says so, and never
   "nothing known". [What it does](docs/packages.md).

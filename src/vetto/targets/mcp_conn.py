@@ -415,7 +415,7 @@ class MCPConnection:
                 raise
 
     async def _submit(self, op: str, *args: Any, timeout: float) -> Any:
-        if self._worker is None or self._worker.done():
+        if not self.up:
             await self.connect()
         once = op == "call" and not self.reads(args[0])  # 429 can come from behind the server, after half of the work
         for tries_left in (2, 1, 0):
@@ -526,8 +526,12 @@ class MCPConnection:
         """Health check that does not depend on any list: ping, or server/discover from 2026-07-28 on."""
         return await self._answers("ping", grace=grace)
 
+    @property
+    def up(self) -> bool:
+        return self._worker is not None and not self._worker.done()
+
     async def _answers(self, op: str, *args: Any, grace: float) -> bool:
-        if self._worker is None or self._worker.done():
+        if not self.up:
             return False
         try:
             await self._submit(op, *args, timeout=max(grace, HEALTH))

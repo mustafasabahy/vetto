@@ -12,7 +12,7 @@ vetto calls your tools and reports what it saw. This page is about the rest: wha
 | Sampling and tasks | no check. The coverage table says NOT SUPPORTED YET |
 | A tool that asks the user a question, or asks for a folder | vetto declines. What the tool does with a real answer is not tested |
 | Change notifications | vetto opens a subscription and closes it, but changes nothing, so no notification comes |
-| Many users at once | vetto sends the same call a few times at the same moment. That is no load test |
+| Many users at once | vetto sends the same call a few times at the same moment. That is no load test. vetto after 0.3.0 has `vetto load` for a server on your computer ([how](load.md)) |
 | Speed | a slow answer is never a finding. A call without an answer in time is SKIPPED |
 | Known bad packages | A scan does not look at them. vetto after 0.3.0 has `vetto packages`, which asks `pip-audit` and `npm audit` ([how](packages.md)) |
 
