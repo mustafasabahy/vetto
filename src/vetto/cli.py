@@ -557,10 +557,9 @@ def pick(
     if not any(a.picks for a in asked):
         _stop(f"{host} gave no answer. {next(a.failed[0] for a in asked if a.failed)}"
               + ("\nIs Ollama running, and is the model there? ollama pull " + shlex.quote(model) if where == p.OLLAMA else ""), EXIT_UNREACHABLE)
-    _out(f"\nDoes {model} pick the right tool? {len(asked)} question(s), {tries} time(s) each", "bold")
-    for text, style in p.report(asked, run.tools):
+    for text, style in [("", ""), (f"Does {model} pick the right tool? {len(asked)} question(s), {tries} time(s) each", "bold"), *p.report(asked, run.tools), ("", "")]:
         _out(text, style)
-    _out("\nThis is a note about this model today, not a fact about your server: another model, or the same one tomorrow, may pick another tool. "
+    _out("This is a note about this model today, not a fact about your server: another model, or the same one tomorrow, may pick another tool. "
          "It changes no scan and no exit code.", "dim")
 
 

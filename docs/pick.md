@@ -48,5 +48,6 @@ There is no percentage. A few questions are not a measurement.
 
 - It is always a note. It is not part of `vetto scan`, writes no report file and never fails a job. The exit code is 0 when the model answered, whatever it picked.
 - The result is about this model today. Another one, or the same one tomorrow, may pick another tool.
+- A small model on your computer often answers by itself instead of using a tool. Before you change a description because of it, ask a second model.
 - The model sees only your question and your tools. In a real app it also has the app's own instructions, a longer conversation and the tools of other servers.
 - Only the name of the tool is compared, not the arguments, and only the first step of a task.

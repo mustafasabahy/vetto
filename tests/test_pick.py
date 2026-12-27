@@ -100,7 +100,7 @@ def test_right_mixed_and_wrong_picks_are_counted_and_shown(tmp_path: Path, model
     assert "always right  2" in out and "mixed         1" in out and "always wrong  1" in out and "no answer     0" not in out
     assert f'"second"\n  picked: {b} 2 of 3, {a} 1 of 3\n  right:  {b}\n  {b} says: ' in out
     assert f'"third"\n  picked: no tool 3 of 3\n  right:  {a}\n' in out
-    assert '"first"' not in out and '"fourth"' not in out
+    assert '"first"' not in out and '"fourth"' not in out and "\\x" not in out
     assert len(m.got) == 12 and "12 times" in out and "No tool is called" in out
     headers, body = m.got[0]
     assert headers["path"] == "/v1/chat/completions" and "authorization" not in headers
