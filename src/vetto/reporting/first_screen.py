@@ -70,6 +70,7 @@ _PLAIN = {
     "expected": ("vetto.yaml says what this call has to return.", "correct the tool, or the example under expect: in vetto.yaml."),
     "hidden_error": ("The AI model cannot see what was wrong, so it cannot try again better.",
                      "handle this value, or raise ToolError(\"the reason\") (Python SDK): the model reads that text."),
+    "annotation": ("Clients decide by these hints whether to ask the user first, and whether to send a call again.", "correct the hint, or what the tool does."),
     "result_shape": ("A client may refuse this content, or show it wrong.", "correct what the tool returns."),
 }
 
@@ -206,14 +207,16 @@ def checked(run: RunResult, again: str, width: int) -> list[str]:
         out.append(f"  {'not possible yet':<21}" + textwrap.shorten(later, width - 23, placeholder=" …"))
     if again and (value := missing_value(run)):
         out.append(f"{value[0]}: {again} {value[1]}")
+    if again and (cut_off := sum(r.kind == "tool" and r.unlock == "--network" for r in run.coverage)):
+        out.append(f"{_some(cut_off, 'tool')} wanted the network, which the container does not have. To leave it on (what they reach there is real): {again} --network")
     if unclear and again:
         some = unclear if len(unclear) <= 3 else unclear[:1]
         out.append(f"If {', '.join(some) if len(unclear) <= 3 else 'one of them'} only read{'s' if len(some) == 1 else ''}: {again} "
                    + " ".join(f"--allow-tool {shlex.quote(name)}" for name in some))
     if writes and again:
         own, n = sum(u.startswith("--sandbox") for u in writes), len(writes)
-        flags = "--sandbox account" if own else " ".join(dict.fromkeys(u.split()[0] for u in writes))
-        where = "With data you can throw away" if not own else "On a test account" + (f" vetto can try {own} of them" if own < n else "")
+        flags = " ".join(writes[0].split()[:2]) if own else " ".join(dict.fromkeys(u.split()[0] for u in writes))
+        where = "With data you can throw away" if not own else "In a throwaway container" if "docker" in flags else "On a test account" + (f" vetto can try {own} of them" if own < n else "")
         out.append(f"{n} tool{'s were' if n > 1 else ' was'} not tested, because {'they' if n > 1 else 'it'} may write. {where}: {again} {flags}")
     return out
 

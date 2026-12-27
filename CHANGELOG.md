@@ -19,7 +19,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `vetto demo` scans a small server that comes with vetto.
 - `vetto ci` writes a GitHub workflow for your server, without any secret in it.
 - `--quick` (one minute) and `--full`, `runs.max_seconds`. `--allow-tool NAME`, `--header "Name: value"`, and `--env NAME` to
-  pass on a variable of your shell. `--sandbox auto` only says that it is not available yet.
+  pass on a variable of your shell.
 - **Coverage table** in the terminal, `summary.md`, `run.json` and the GitHub job summary: one row for every tool,
   resource, resource template, prompt and list the server declares, marked TESTED, SKIPPED (with the reason and the
   flag or config line that changes it) or NOT SUPPORTED YET. Subscriptions, elicitation, sampling, multi round-trip
@@ -73,7 +73,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **An error that hides a crash.** From 2.1 on, the official Python SDK answers an unexpected exception with nothing but "Error
   executing tool NAME". That is a note now. **This can fail a server that was clean before**: when the server's own log shows that
   Python itself stopped the tool (`ZeroDivisionError`, `TypeError`, `AttributeError`, `NameError`), at a line of the server that
-  is no `raise`, and again in a new process. New oracle `hidden_error`. See `docs/oracles.md`.
+  is no `raise`, and again in a new process. Short of that proof the note still names the exception and the line that the log
+  shows, also for `KeyError` and `IndexError`. New oracle `hidden_error`. See `docs/oracles.md`.
 - **`vetto call` without a tool name lists the tools**, each with a line that calls it. After a call it also shows what the server
   logged meanwhile and a block for `expect:`, both on stderr. For that block a tool that only reads is called twice.
   Arguments that are no JSON object get one sentence instead of a traceback, and nothing is started.
@@ -102,6 +103,13 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     a crash, vetto deletes its items, looks whether they are gone, and names what is left.
   - `--sandbox ci-ephemeral`: every tool, but only inside a CI job. Anywhere else vetto stops.
   - `safety.reset`: a command that brings the test data back after each scenario. It is shown before anything runs.
+- **`--sandbox docker`** tests every tool, also those that delete, on a copy of the project in a throwaway container. The copy
+  has no `.env` and no other file that usually holds secrets, the variables of your shell stay out, and the network is taken
+  away before the test (`--network` leaves it on). The container is removed at the end and after Ctrl+C. `--sandbox auto` does the
+  same when Docker is there, and otherwise calls only tools that read. For your own server: it does not contain malware.
+  `vetto call` and `vetto replay` take both too.
+- In that container vetto also looks whether a tool with `readOnlyHint` changed something, and whether a second equal call of a tool
+  with `idempotentHint` did. New oracle `annotation`, **always a note**. Logs, caches, counters and dates are ordinary.
 - **`vetto plan`** shows which tools a scan would call, how often and why it may. It calls no tool. `--details` shows every argument.
 - **Scenarios** (`scenarios:`): what has to hold between create, get, update, delete and list. `vetto init` drafts them as
   comments. New oracle `relation`. **A fail only for a relation you accepted**, when it breaks again with new items in a fresh

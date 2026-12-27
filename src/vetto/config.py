@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shlex
+import socket
 from collections.abc import Iterable
 from datetime import date
 from pathlib import Path
@@ -42,6 +43,7 @@ class MCPTargetConfig(_M):
     _secrets: dict[str, str] = PrivateAttr(default_factory=dict)  # value -> name, for values filled in from ${NAME}
     _written: MCPTargetConfig | None = PrivateAttr(default=None)  # the same settings with ${NAME} left in, to show them
     _canary: dict[str, str] = PrivateAttr(default_factory=dict)  # variables a scan adds, see vetto.core.canary
+    _box: str = PrivateAttr(default="")  # it runs in a container of vetto.box, and these are the flags that ask for one
 
     @model_validator(mode="after")
     def _check(self) -> MCPTargetConfig:
@@ -60,10 +62,9 @@ class MCPTargetConfig(_M):
 
     def cli(self) -> str:
         """What to type after ``vetto call`` to reach this server again. Variables are named, their values left out."""
-        if self._ref:
-            return self._ref
-        extra = [f"--env {k}" for k in self.env] + [f"--header {shlex.quote(k + ': ...')}" for k in self.headers]
-        return " ".join([shlex.quote(self.label()), *extra])
+        extra = [] if self._ref else [f"--env {k}" for k in self.env] + [f"--header {shlex.quote(k + ': ...')}" for k in self.headers]
+        extra += [self._box] if self._box else []  # what was called in a container must not run outside of one when somebody pastes it
+        return " ".join([self._ref or shlex.quote(self.label()), *extra])
 
 
 class TargetConfig(_M):
@@ -86,12 +87,24 @@ def in_ci() -> bool:
     return any(os.environ.get(a) and os.environ.get(b) for a, b in _CI)
 
 
+BOX, _CONTAINER = "VETTO_BOX", ("/.dockerenv", "/run/.containerenv")
+
+
+def in_box() -> bool:
+    """In a container that vetto.box made. The variable has to be the name of this very container: a development container is one
+    too, with somebody's real project in it, and a variable alone can be left over in a shell."""
+    return os.environ.get(BOX, "").startswith("vetto-box-") and os.environ[BOX] == socket.gethostname() and any(map(os.path.exists, _CONTAINER))
+
+
 class SafetyConfig(_M):
     allow_side_effects: bool = False
     allow_destructive: bool = False
     # account: tools that write get valid input, and only on items vetto made itself in this run. It deletes those at the end.
     # ci-ephemeral: every tool may be called, but only in a CI job, whose data is thrown away
-    sandbox: Literal["account", "ci-ephemeral"] | None = None
+    # docker: every tool may be called, in a container that vetto makes, fills with a copy and throws away. auto: docker when it
+    # answers, else only tools that read
+    sandbox: Literal["account", "ci-ephemeral", "docker", "auto"] | None = None
+    network: bool = False  # docker: leave the network on while the server is tested
     reset: str | None = None  # a command that brings the test data back. vetto runs it after each scenario
     allow_security_payloads: bool = True  # only ever sent to tools that are otherwise allowed
     # give the server two variables with random values, VETTO_CANARY and VETTO_CANARY_SECRET, and see whether they come back
@@ -99,13 +112,14 @@ class SafetyConfig(_M):
     tool_allowlist: list[str] = Field(default_factory=list)
     tool_denylist: list[str] = Field(default_factory=list)
     _written: str = PrivateAttr(default="")  # reset with ${NAME} left in, to show it
+    _no_box: str = PrivateAttr(default="")  # why there is no container, although docker or auto asked for one
 
     def allows(self, key: Literal["allow_side_effects", "allow_destructive"]) -> str:
         """The setting that lets vetto call every tool of this kind. Empty: none does. On an account only vetto.core.ledger
         lets a call through, whatever the flags say."""
-        if self.sandbox == "ci-ephemeral" and in_ci():
-            return "safety.sandbox: ci-ephemeral"
-        return f"safety.{key}" if getattr(self, key) and self.sandbox != "account" else ""
+        if (self.sandbox == "ci-ephemeral" and in_ci()) or (self.sandbox == "docker" and in_box()):
+            return f"safety.sandbox: {self.sandbox}"
+        return f"safety.{key}" if getattr(self, key) and self.sandbox in (None, "ci-ephemeral") else ""
 
 
 class HarvestConfig(_M):
@@ -258,6 +272,11 @@ def sandbox_problem(cfg: Config) -> str:
     if s.sandbox == "account" and (s.allow_side_effects or s.allow_destructive):
         return ("sandbox: account lets vetto change only what it made itself, and allow_side_effects or allow_destructive lets it change "
                 "everything. Keep one of the two.")
+    if s.sandbox in ("docker", "auto") and (s.allow_side_effects or s.allow_destructive):
+        return (f"sandbox: {s.sandbox} already calls every tool, inside a container. allow_side_effects and allow_destructive would call them on this "
+                "computer when there is no container. Keep one of the two.")
+    if s.network and s.sandbox not in ("docker", "auto") and not s._no_box:
+        return "network: true (--network) is about the container of sandbox: docker, and these settings ask for none."
     if s.sandbox != "ci-ephemeral":
         return ""
     why = "works only in a CI job (GitHub Actions, GitLab and others)" if not in_ci() else \

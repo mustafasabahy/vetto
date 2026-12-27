@@ -35,6 +35,7 @@ DEFAULT_LEVEL: dict[str, Evidence] = {
     "result_shape": N,              # a content block a client cannot use, structured output without text
     "relation": F,                  # a relation between tools that the user accepted in vetto.yaml does not hold
     "expected": F,                  # an answer is not what the user wrote under expect:
+    "annotation": N,                # a tool that says readOnlyHint or idempotentHint changed something (in vetto's own container)
     "rejects_invalid": N,           # input its own schema forbids was accepted (a fail with --strict)
     "accepts_valid": N,             # valid input was rejected: the tool is not covered
 }

@@ -43,10 +43,14 @@ r.Runner._raw_messages = nothing
 runpy.run_module("vetto", run_name="__main__", alter_sys=True)"""
 
 
+NO_DOCKER = "import vetto.box; vetto.box.offered = lambda mcp: False\n"
+
+
 class Computer:
     """A clean computer: an empty home, an empty project folder, and only the programs a test puts on PATH."""
 
     raw = False
+    docker = False  # True: vetto looks for Docker on PATH, as it does for a user
 
     def __init__(self, tmp: Path) -> None:
         self.home, self.folder, self.bin = tmp / "home", tmp / "project", tmp / "bin"
@@ -72,7 +76,7 @@ class Computer:
         return file
 
     def _argv(self, args: tuple[str, ...]) -> list[str]:
-        return [sys.executable, *(["-m", "vetto"] if self.raw else ["-c", WITHOUT_RAW]), *args]
+        return [sys.executable, *(["-m", "vetto"] if self.raw else ["-c", ("" if self.docker else NO_DOCKER) + WITHOUT_RAW]), *args]
 
     def vetto(self, *args: str, **env: str) -> Done:
         """Without a terminal, as in CI."""

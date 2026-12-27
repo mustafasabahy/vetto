@@ -76,6 +76,15 @@ def typed(target: str) -> Server:
     return Server(target, config_for_command(target).target.mcp, asks=False)
 
 
+class OnlyDockerfile(ConfigError):
+    """A folder whose server has no command of its own."""
+
+
+def _nothing(folder: Path, why: str) -> ConfigError:
+    return OnlyDockerfile(f"{folder} has a Dockerfile and no other sign of a server, and vetto builds no image. Build it yourself, then: "
+                          'vetto scan "docker run -i --rm <image>"') if (folder / "Dockerfile").is_file() else ConfigError(why)
+
+
 def find(target: str | None, source: str | None = None) -> tuple[str, list[Server]]:
     """(what it was taken as, the servers it can mean). The note is empty for a command or a URL typed in full."""
     if source:
@@ -86,9 +95,9 @@ def find(target: str | None, source: str | None = None) -> tuple[str, list[Serve
     if target is None:
         here = [*own_servers(Path(".")), *_configs_in(Path("."))]
         if not here:
-            raise ConfigError(f"No target, and nothing in this folder that vetto knows ({', '.join(IN_FOLDER)}, package.json with "
-                              '"bin", pyproject.toml with [project.scripts], server.py). Try: vetto scan "<command, package, '
-                              'URL or folder>", or vetto demo to see one.')
+            raise _nothing(Path("."), f"No target, and nothing in this folder that vetto knows ({', '.join(IN_FOLDER)}, package.json with "
+                           '"bin", pyproject.toml with [project.scripts], server.py). Try: vetto scan "<command, package, '
+                           'URL or folder>", or vetto demo to see one.')
         same = {(s.name, s.shown()[0]): s for s in here}  # one server is often written down for several clients
         return "the servers this folder describes", list(same.values())
     if target == DEMO:
@@ -106,8 +115,8 @@ def find(target: str | None, source: str | None = None) -> tuple[str, list[Serve
     if path.is_dir():
         found = own_servers(path) or _configs_in(path)
         if not found:
-            raise ConfigError(f'vetto found no server in {target}: no package.json with "bin", no pyproject.toml with '
-                              '[project.scripts], no server.py, no .mcp.json. Give the command that starts it: vetto scan "..."')
+            raise _nothing(path, f'vetto found no server in {target}: no package.json with "bin", no pyproject.toml with '
+                           '[project.scripts], no server.py, no .mcp.json. Give the command that starts it: vetto scan "..."')
         return f"taken as the folder {target}", found
     if path.suffix == ".json" and path.is_file():
         return f"taken as the MCP client config {target}", client_config(path)

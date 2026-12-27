@@ -77,6 +77,9 @@ def test_a_hidden_crash_is_a_fail_and_a_deliberate_error_is_a_note(form: str) ->
         assert f"crashes with {kind} at hidden_crash.py:{line}, " in found[tool].actual  # as it stands in the server's own file
     assert {t for t, r in found.items() if r.evidence == Evidence.NOTE} == ON_PURPOSE
     assert all('raise ToolError("the reason")' in found[t].actual for t in ON_PURPOSE)
+    named = {t: re.search(r"log shows (\w+) at hidden_crash.py:(\d+) ", found[t].actual) for t in ON_PURPOSE}
+    assert {t: m[1] for t, m in named.items() if m} == {"get_note": "KeyError", "get_weather": "AttributeError", "get_turn": "ZeroDivisionError"}, "a crash is named, a raise is not"
+    assert "NOTES[f" in SOURCE[int((named["get_note"] or [""] * 3)[2]) - 1]
     assert "has no attribute" not in result.model_dump_json(), "the message of the exception stays in the log"
     assert "Traceback" not in result.model_dump_json()
 
@@ -134,7 +137,8 @@ def test_a_crash_is_read_from_the_log(log: str) -> None:
 
 @pytest.mark.parametrize("log", [
     "",
-    traced("ValueError: no"), traced("KeyError: 'n9'"), traced("IndexError: no"), traced("FileNotFoundError: no"), traced("RuntimeError"),
+    traced("ValueError: no"), traced("FileNotFoundError: no"), traced("RuntimeError"),
+    traced("IndexError: no", ("/srv/app.py", 'raise IndexError("no")')),
     traced("my.errors.TypeError: no"),
     traced("TypeError: no", ("/srv/app.py", 'raise TypeError("no")')),
     traced("TypeError: no", ("/srv/app.py", 'if n > 8: raise TypeError("no")')),
@@ -239,8 +243,22 @@ def test_a_hidden_crash_needs_every_proof(worked: bool, server: Replayed, level:
                        tools=[ToolSpec(name="get_a", input_schema=schema, risk=Risk.SAFE)])
     asyncio.run(r._silent(server, result))  # type: ignore[arg-type]
     assert [x.evidence for x in result.results] == [level]
-    assert ("app.py:7" in result.results[0].actual) == (level == Evidence.FAIL)
+    said = result.results[0].actual
+    assert ("crashes with TypeError at app.py:7" if level == Evidence.FAIL else "The server's log shows TypeError at app.py:7 for this input") in said
     assert """get_a '{"n": 9}'""" in result.results[0].reproduce
+
+
+@pytest.mark.parametrize("kind", ["KeyError", "IndexError"])
+def test_a_failed_lookup_is_named_and_never_a_fail(kind: str) -> None:
+    """d[name] and rows[n]: often a bug, and as often a server's way to say that there is no such thing."""
+    assert crash(traced(f"{kind}: 9", ("/srv/app.py", "rows[n]")), "get_a") == (kind, "app.py:7")
+    r, server = runner.Runner(config_for_command("python app.py")), Replayed(again=kind)
+    server.answers()["get_a"].crashes = {(kind, "app.py:7"): {"n": 9}}
+    r.octx.extra["baselines"] = {"get_a": (True, "")}
+    result = RunResult(vetto_version="0", target={}, target_kind=TargetKind.MCP_SERVER, seed=0,
+                       tools=[ToolSpec(name="get_a", input_schema={"type": "object"}, risk=Risk.SAFE)])
+    asyncio.run(r._silent(server, result))  # type: ignore[arg-type]
+    assert [x.evidence for x in result.results] == [Evidence.NOTE] and f"The server's log shows {kind} at app.py:7" in result.results[0].actual
 
 
 # ------------------------------------------------------------------------------------------- only a format

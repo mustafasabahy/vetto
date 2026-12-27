@@ -22,7 +22,7 @@ from mcp.client.stdio import get_default_environment
 from vetto import __version__
 from vetto.analysis import definitions, environment, poisoning, usability
 from vetto.config import Config, ConfigError, Redactor, Scenario, sandbox_problem
-from vetto.core import canary, coverage, scenario
+from vetto.core import canary, coverage, inside, scenario
 from vetto.core.conformance import (
     declined_cases,
     definition_cases,
@@ -34,7 +34,7 @@ from vetto.core.conformance import (
     silent_check,
     stability_checks,
 )
-from vetto.core.crashlog import HIDDEN_CRASH_FAILS
+from vetto.core.crashlog import HIDDEN_CRASH_FAILS, MISTAKES
 from vetto.core.evidence import case_level, level_of, stamp
 from vetto.core.frames import as_message
 from vetto.core.ledger import Ledger
@@ -306,15 +306,19 @@ class Runner:
                 self.say(line)
                 run.notes.append(line)
             run.notes += example_problems(cfg.examples, tools, surface)
+            planned, hints = cases is None, dict[str, CaseResult]()
+            await self._hints(0.1, target, tools, hints, planned)  # the very first calls: what they change is still there
             if cases is None:
                 await self._within(0.2, target, self._harvest(target, tools, run))
-            planned = cases is None
             if cases is None:
                 self.progress("planning", 0, 0)
                 cases = self._cases(run)
+            await self._hints(0.3, target, tools, hints, planned)  # now with ids that exist, and nothing has written yet
             self.progress("baseline calls", 0, 0)
             await self._within(0.5, target, self._baselines(target, tools, run))
             called = await self._writes(target, run) if planned else set()
+            await self._hints(0.7, target, tools, hints, planned, twice=True)
+            run.results += hints.values()
             run.results += skipped_tool_results(cfg, [t for t in tools if t.name not in called], cfg.target.kind, self.book)
             self._announce(cases)
             silent: Counter[str] = Counter()  # requests in a row that got no answer, by method
@@ -375,6 +379,12 @@ class Runner:
         apply(run, cfg.waivers, read_lock(cfg.report.baseline) if cfg.report.baseline else None)
         score_run(run)
         return self._redact(run)
+
+    async def _hints(self, share: float, target: Target, tools: list[ToolSpec], found: dict[str, CaseResult], planned: bool, twice: bool = False) -> None:
+        if inside.tops and planned and "protocol" in self.cfg.techniques:
+            allowed, cli = [t for t in tools if is_allowed(t, self.cfg.safety)[0]], self.cfg.target.mcp.cli() if self.cfg.target.mcp else ""
+            self.progress("what tools with readOnlyHint change", 0, 0)
+            await self._within(share, target, inside.honest(self.book.call, allowed, found, cli, twice))
 
     def _cases(self, run: RunResult) -> list[TestCase]:
         cfg, surface = self.cfg, run.surface
@@ -441,7 +451,7 @@ class Runner:
     def _scenarios(self, tools: list[ToolSpec]) -> list[Scenario]:
         """The accepted ones, and on a test account the drafts of the others. Those show whether the tools work, no more."""
         accepted, taken = self.cfg.scenarios, {s.create for s in self.cfg.scenarios}
-        drafts = scenario.draft(tools) if self.book.account else []
+        drafts = scenario.draft(tools) if self.book.account or inside.tops else []
         self.book.scenarios = [*accepted, *(s.model_copy(update={"holds": ()}) for s in drafts if s.create not in taken)]
         return self.book.scenarios
 
@@ -634,7 +644,7 @@ class Runner:
                  and (t.risk == Risk.SAFE or not self._no_writes)}
         for tool, seen in [(t, s) for t, s in target.answers().items() if s.silent is not None]:
             proven: tuple[str, str] | None = None
-            for found, args in list(seen.crashes.items())[:3] if HIDDEN_CRASH_FAILS and tool in works else ():
+            for found, args in [(f, a) for f, a in seen.crashes.items() if f[0] in MISTAKES][:3] if HIDDEN_CRASH_FAILS and tool in works else ():
                 self.progress(f"{tool}: the same call in a new process", 0, 0)
                 with contextlib.suppress(Exception):  # no time left, or no new process: it stays a note
                     async with asyncio.timeout(self._left()):
@@ -647,7 +657,8 @@ class Runner:
                             proven = found if target.crashed and target.crashed[0] == found[0] else None
                 if proven:
                     break
-            run.results.append(silent_check(tool, seen.crashes[proven] if proven else seen.silent or {}, proven, self.cfg.target.mcp.cli() if self.cfg.target.mcp else ""))
+            shown = proven or next(iter(seen.crashes), None)
+            run.results.append(silent_check(tool, seen.crashes[shown] if shown else seen.silent or {}, proven, self.cfg.target.mcp.cli() if self.cfg.target.mcp else "", shown))
 
     async def _stability(self, target: Target, surface: Surface) -> list[CaseResult]:
         """List everything on the connection the scan used, then at once on a new one."""
@@ -835,7 +846,10 @@ class Runner:
                 res.severity = ref.severity or case.severity
             out.append(res)
         stamp(case, out, self.cfg.report.strict)
-        return out
+        # an error that vetto's own container caused says nothing about the server. What a payload proved stays true
+        why = next((st.record.refused for st in obs.steps if st.record.refused), None)
+        return [OracleResult(oracle="container", passed=None, reason=why[0])] if why and not any(
+            r.passed is False and r.oracle == "security_not_executed" for r in out) else out
 
     def aggregate(self, case: TestCase, runs: list[CaseRun], reproduce: str) -> CaseResult:
         decided = [r for r in runs if r.passed is not None]

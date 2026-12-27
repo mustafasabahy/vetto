@@ -46,7 +46,7 @@ from vetto.config import (
     secrets_in,
 )
 from vetto.core.models import Risk, RunResult
-from vetto.start import DEMO, SOURCES, Server, find, printable
+from vetto.start import DEMO, SOURCES, OnlyDockerfile, Server, find, printable
 from vetto.targets.startup import StartFailure, TargetUnreachable
 
 app = typer.Typer(add_completion=False, no_args_is_help=True, rich_markup_mode="rich",
@@ -120,8 +120,8 @@ def _no_value(names: list[str]) -> str:
             f"{', '.join(map(secret_name, names))} (Settings > Secrets and variables > Actions), and to the step:\n      env:{lines}")
 
 
-def _confirm(server: Server) -> None:
-    what = "connect to this address" if server.mcp and server.mcp.url else "run this on your computer"
+def _confirm(server: Server, sandbox: str | None = None) -> None:
+    what = "connect to this address" if server.mcp and server.mcp.url else "run this in a container" if sandbox == "docker" else "run this on your computer"
     if not typer.confirm(f"vetto will {what}. Go on?", default=False, err=True):
         _nothing()
 
@@ -131,7 +131,7 @@ def _nothing() -> NoReturn:
     raise typer.Exit(EXIT_CONFIG)
 
 
-def _choose(servers: list[Server], name: str | None, yes: bool, given: dict[str, str], run: bool) -> MCPTargetConfig:
+def _choose(servers: list[Server], name: str | None, yes: bool, given: dict[str, str], run: bool, sandbox: str | None = None) -> MCPTargetConfig:
     """The one server to use. Nothing vetto worked out itself, or read from a file, runs without a yes."""
     if name:
         named = [s for s in servers if s.name == name]
@@ -156,7 +156,7 @@ def _choose(servers: list[Server], name: str | None, yes: bool, given: dict[str,
             _stop("vetto does not run a command you did not type without asking first, and there is no terminal to ask in. "
                   "Read the command above, then add --yes.")
         elif not yes:
-            _confirm(pick)
+            _confirm(pick, sandbox)
     if pick.fill and given:
         pick = pick.fill(given)
     if pick.missing and run:
@@ -167,6 +167,19 @@ def _choose(servers: list[Server], name: str | None, yes: bool, given: dict[str,
     if pick.mcp is None:
         _stop(f"{printable(pick.name)}: {pick.shown()[0]}")
     return pick.mcp
+
+
+def _untested(why: str, target: str, flags: dict[str, Any]) -> None:
+    from vetto.config import ReportConfig
+    from vetto.core.coverage import SANDBOX, SKIPPED
+    from vetto.core.models import CoverageRow, TargetKind
+    from vetto.core.scoring import score_run
+    from vetto.reporting import write_reports
+
+    run = RunResult(vetto_version=__version__, target={"kind": "mcp_server", "target": target}, target_kind=TargetKind.MCP_SERVER, seed=0,
+                    coverage=[CoverageRow(kind="feature", name=SANDBOX, status=SKIPPED, reason=why)])
+    score_run(run)
+    write_reports(run, None, ReportConfig(output_dir=str(flags.get("output") or "vetto-report")))
 
 
 def _resolve_config(target: str | None, config: Path | None, *, source: str | None = None, server: str | None = None,
@@ -193,8 +206,10 @@ def _resolve_config(target: str | None, config: Path | None, *, source: str | No
             note, servers = find(target, source)
             if note:
                 _say(f"{target}: {note}." if target else f"Found {note}.", "dim")
-            cfg = Config(target=TargetConfig(mcp=_choose(servers, server, yes, given, run)))
+            cfg = Config(target=TargetConfig(mcp=_choose(servers, server, yes, given, run, flags.get("sandbox"))))
     except ConfigError as e:
+        if isinstance(e, OnlyDockerfile) and flags.get("sandbox") in ("docker", "auto"):  # the report says it too
+            _untested(str(e), target or ".", flags)
         _stop(str(e))
     assert cfg.target.mcp
     cfg.target.mcp.env = {**cfg.target.mcp.env, **{k: v for k, v in given.items() if v or k in cfg.target.mcp.env}}
@@ -204,10 +219,7 @@ def _resolve_config(target: str | None, config: Path | None, *, source: str | No
     for key in ("allow_side_effects", "allow_destructive"):
         if flags.get(key):
             setattr(cfg.safety, key, True)
-    if flags.get("sandbox") == "auto":
-        _say("vetto cannot start servers in a sandbox yet, so tools that write are not tested. This scan stays read-only.", "yellow")
-    elif flags.get("sandbox"):
-        cfg.safety.sandbox = flags["sandbox"]
+    cfg.safety.sandbox, cfg.safety.network = flags.get("sandbox") or cfg.safety.sandbox, flags.get("network") or cfg.safety.network
     cfg.safety.tool_allowlist += flags.get("allow_tool") or []
     for text in flags.get("example") or []:
         name, equals, value = text.partition("=")
@@ -228,6 +240,14 @@ def _resolve_config(target: str | None, config: Path | None, *, source: str | No
         _stop(format_validation_error(e))
     if run and (problem := sandbox_problem(cfg)):
         _stop(problem)
+    if run and cfg.safety.sandbox in ("docker", "auto"):
+        from vetto import box
+
+        try:
+            for line in box.choose(cfg, given):
+                _say(line, "yellow")
+        except ConfigError as e:
+            _stop(str(e))
     return cfg
 
 
@@ -280,6 +300,7 @@ def _ask_and_retry(e: StartFailure, mcp: MCPTargetConfig, asked: set[str]) -> bo
 
 def _scan(cfg: Config, what: Literal["run", "diff", "plan"] = "run", lock: bool = False) -> Any:
     """Run a scan with live progress, or only compare or plan it. A server that does not start ends vetto here, with exit code 4."""
+    from vetto import box
     from vetto.core.runner import Runner
 
     assert cfg.target.mcp
@@ -293,10 +314,10 @@ def _scan(cfg: Config, what: Literal["run", "diff", "plan"] = "run", lock: bool 
                 prog.update(task, description=escape(printable(msg[:60])), completed=i or None, total=n or None)
 
             runner = Runner(cfg, progress)
-            runner.say = lambda text, prog=prog: prog.console.print(Text(text, style="dim"))  # type: ignore[misc]
+            runner.say = lambda text, prog=prog: prog.console.print(Text(printable(text), style="dim"), soft_wrap=True)  # type: ignore[misc]
             runner.locks = lock
             try:
-                return asyncio.run(getattr(runner, what)())
+                return box.scan(cfg, what, lock, progress, runner.say) if cfg.safety.sandbox == "docker" else asyncio.run(getattr(runner, what)())
             except ConfigError as e:
                 _stop(str(e))
             except TargetUnreachable as e:
@@ -375,7 +396,9 @@ BaselineOpt = Annotated[Path | None, typer.Option(
     "--baseline", help="vetto.lock.json from 'vetto lock': findings listed there do not fail the run")]
 SandboxOpt = Annotated[str | None, typer.Option(
     "--sandbox", help="account: also test tools that write, on a test account, and only with items vetto makes itself. "
-                      "ci-ephemeral: call every tool, only in a CI job whose data is thrown away")]
+                      "ci-ephemeral: call every tool, only in a CI job whose data is thrown away. "
+                      "docker: call every tool, in a container with a copy of your project. auto: docker when it is there, else only read")]
+NetworkOpt = Annotated[bool, typer.Option("--network", help="With --sandbox docker: leave the network on. What the server reaches there is real")]
 ChangeOpt = Annotated[bool, typer.Option(
     "--fail-on-change", help="A tool, resource or prompt that is not as it was in the lock file is a fail, not a note")]
 TechOpt = Annotated[str | None, typer.Option("--techniques", "-t", help=f"Comma list. Default: all ({','.join(ALL_TECHNIQUES)})")]
@@ -409,12 +432,13 @@ def scan(
     full: Annotated[bool, typer.Option("--full", help="Every check, however long it takes (the default in CI)")] = False,
     details: Annotated[bool, typer.Option("--details", help="Print every finding, not only the first screen")] = False,
     sandbox: SandboxOpt = None,
+    network: NetworkOpt = False,
 ) -> None:
     """Test a server: a command, a package, a URL, a folder or a client config. Read-only unless you say otherwise."""
     cfg = _resolve_config(target, config, source=source, server=server, yes=yes, env=env, header=header, techniques=techniques,
                           allow_side_effects=allow_side_effects, allow_destructive=allow_destructive, allow_tool=allow_tool,
                           timeout=timeout, seed=seed, output=output, formats=formats, fail_on=fail_on, strict=strict,
-                          baseline=baseline, fail_on_change=fail_on_change, example=example, sandbox=sandbox)
+                          baseline=baseline, fail_on_change=fail_on_change, example=example, sandbox=sandbox, network=network)
     if quick and full:
         _stop("--quick and --full exclude each other.")
     if quick or full:
@@ -436,6 +460,8 @@ def plan(target: Target = None, config: ConfigOpt = None, server: ServerOpt = No
     cfg = _resolve_config(target, config, source=source, server=server, yes=yes, env=env, header=header, techniques=techniques, sandbox=sandbox,
                           allow_side_effects=allow_side_effects, allow_destructive=allow_destructive, allow_tool=allow_tool, example=example)
     assert cfg.target.mcp
+    if cfg.safety.sandbox == "docker":
+        _stop("in a container vetto calls every tool, and nothing of yours is there. vetto plan is for the other ways: leave docker out.")
     for text, style in lines(_scan(cfg, "plan"), cfg, details, " ".join(["vetto plan", *map(shlex.quote, sys.argv[2:])])):
         _out(text, style)
 
@@ -497,13 +523,14 @@ def lock(
     allow_tool: AllowToolOpt = None,
     example: ExampleOpt = None,
     sandbox: SandboxOpt = None,
+    network: NetworkOpt = False,
 ) -> None:
     """Scan, then save today's findings and definitions. Later runs with --baseline fail only on new findings."""
     from vetto.analysis.definitions import counted
     from vetto.baseline import write_lock
 
     cfg = _resolve_config(target, config, source=source, server=server, yes=yes, env=env, header=header, allow_tool=allow_tool,
-                          allow_side_effects=allow_side_effects, allow_destructive=allow_destructive, example=example, sandbox=sandbox)
+                          allow_side_effects=allow_side_effects, allow_destructive=allow_destructive, example=example, sandbox=sandbox, network=network)
     _warn(cfg)
     # a lock records everything found now, whatever the old baseline said and however long it takes
     cfg.report.baseline = cfg.runs.max_seconds = None
@@ -566,10 +593,24 @@ def _out(text: str, style: str = "") -> None:
     console.print(Text(printable(text), style=style), soft_wrap=True)
 
 
-def _one_server(target: str, env: list[str] | None, header: list[str] | None, server: str | None, yes: bool) -> MCPTargetConfig:
+def _one_server(target: str, env: list[str] | None, header: list[str] | None, server: str | None, yes: bool, sandbox: str | None = None,
+                network: bool = False, again: list[str] | None = None) -> MCPTargetConfig:
+    """The server to call. In a container the whole command, ``again``, runs there, and vetto ends here."""
+    from vetto import box
     from vetto.targets.mcp_conn import resolve_interpreter
 
-    mcp = _resolve_config(target, None, server=server, yes=yes, env=env, header=header).target.mcp
+    cfg = _resolve_config(target, None, server=server, yes=yes, env=env, header=header, sandbox=sandbox, network=network)
+    if cfg.safety._no_box:  # a call that was meant for a container must not run here
+        _stop("So nothing was called. Without --sandbox the call runs on this computer.")
+    if cfg.safety.sandbox == "docker" and again:
+        try:
+            with box.opened(cfg, _say, lambda *step: None) as run:
+                code, said = run(["vetto", again[0], "/box/server.yaml", *again[1:]], lambda line: typer.echo(line, nl=False))
+        except TargetUnreachable as e:
+            _not_started(e, cfg.target.mcp or MCPTargetConfig())
+        _say(said.rstrip())
+        raise typer.Exit(code)
+    mcp = cfg.target.mcp
     assert mcp
     if mcp.command:
         mcp.command, _ = resolve_interpreter(mcp.command)
@@ -600,6 +641,8 @@ def call(
     header: HeaderOpt = None,
     server: ServerOpt = None,
     yes: YesOpt = False,
+    sandbox: SandboxOpt = None,
+    network: NetworkOpt = False,
 ) -> None:
     """Call one tool and show exactly what came back (used by 'Reproduce' lines). Without a tool, list them all.
 
@@ -613,7 +656,7 @@ def call(
         given = None
     if not isinstance(given, dict):
         _stop(f"the arguments have to be a JSON object in single quotes, such as '{{\"city\": \"Cairo\"}}'. vetto got: {arguments}")
-    mcp = _one_server(target, env, header, server, yes)
+    mcp = _one_server(target, env, header, server, yes, sandbox, network, ["call", *([tool, arguments] if tool else []), f"--timeout={timeout:g}"])
     hide = Redactor(secrets_in(mcp))
 
     async def go() -> None:
@@ -660,6 +703,8 @@ def replay(
     header: HeaderOpt = None,
     server: ServerOpt = None,
     yes: YesOpt = False,
+    sandbox: SandboxOpt = None,
+    network: NetworkOpt = False,
 ) -> None:
     """Run a sequence of requests in one session, as a finding's 'Reproduce' line prints it.
 
@@ -680,7 +725,8 @@ def replay(
         _stop(f"Invalid steps: {e}")
     if "<harvested:" in steps:
         err.print("[yellow]Some arguments are masked as <harvested:...>. Put the real ids back first.[/]")
-    mcp = _one_server(target, env, header, server, yes)
+    flags = [f for f, on in (("--raw", raw_steps), ("--no-handshake", no_handshake), ("--concurrent", concurrent), ("--offer-client-features", offer_client_features)) if on]
+    mcp = _one_server(target, env, header, server, yes, sandbox, network, ["replay", steps, *flags, f"--timeout={timeout:g}"])
     if raw_steps and mcp.transport != "stdio":
         _stop("--raw needs a server that is started with a command. It cannot send raw messages over HTTP yet.")
     case = TestCase(technique="replay", title="replay", rationale="", target_kind=TargetKind.MCP_SERVER,
@@ -724,6 +770,7 @@ DOCTOR_TOOLS = (
     ("uv", "only needed to run vetto from a source checkout", "https://docs.astral.sh/uv/"),
     ("node", "needed to scan MCP servers written in JavaScript", "https://nodejs.org/"),
     ("npx", "needed to scan servers launched with 'npx -y ...'", "comes with Node.js"),
+    ("docker", "needed for --sandbox docker, which tests tools that write in a throwaway container", "https://docs.docker.com/get-docker/"),
 )
 MIN_PYTHON = (3, 12)
 

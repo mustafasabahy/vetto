@@ -176,15 +176,16 @@ def result_checks(seen: dict[str, Seen], surface: Surface, server: str) -> list[
     return out
 
 
-def silent_check(tool: str, args: dict[str, Any], crash: tuple[str, str] | None, server: str) -> CaseResult:
-    """An error that is only the Python SDK's own sentence. ``crash``: (type, file:line), seen again in a new process."""
+def silent_check(tool: str, args: dict[str, Any], crash: tuple[str, str] | None, server: str, seen: tuple[str, str] | None = None) -> CaseResult:
+    """An error that is only the Python SDK's own sentence. ``crash``: (type, file:line), seen again in a new process. ``seen``: the
+    same from the log alone, which proves nothing but says where to look."""
     said = f"the model is only told \"Error executing tool {tool}\""
     return _result(
         f"{tool} · an error says what was wrong", "A model reads the error and tries again. It needs the reason for that.",
         "An error tells the model the reason.",
         f"'{tool}' crashes with {crash[0]} at {crash[1]}, and {said}. The same happened in a new process, right after a call that worked"
-        if crash else f"'{tool}' answers with an error, and {said}. The official Python SDK hides the text of an ordinary exception "
-        "from 2.1 on: raise ToolError(\"the reason\") for what the model should know",
+        if crash else f"'{tool}' answers with an error, and {said}. " + (f"The server's log shows {seen[0]} at {seen[1]} for this input. " if seen else "")
+        + "The official Python SDK hides the text of an ordinary exception from 2.1 on: raise ToolError(\"the reason\") for what the model should know",
         severity=Severity.HIGH if crash else Severity.LOW, level=Evidence.FAIL if crash else Evidence.NOTE, oracle="hidden_error",
         reproduce=f"vetto call {server} {shlex.quote(tool)} {shlex.quote(json.dumps(args, ensure_ascii=False))}", tool=tool)
 

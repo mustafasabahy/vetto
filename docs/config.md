@@ -26,8 +26,10 @@ values:                         # one real value for every parameter of this nam
   path: "/data/report.xlsx"
 
 safety:
-  sandbox: null                 # account: tools that write, only on items vetto made itself. ci-ephemeral: every tool, only in a CI job
-  reset: null                   # with a sandbox: a command that brings the test data back, after each scenario
+  sandbox: null                 # docker: every tool, on a copy in a throwaway container. auto: the same if Docker is there, else only tools that read.
+                                # account: tools that write, only on items vetto made itself. ci-ephemeral: every tool, only in a CI job
+  network: false                # with docker or auto: leave the network on during the test (--network)
+  reset: null                   # with account or ci-ephemeral: a command that brings the test data back, after each scenario
   allow_side_effects: false     # call every tool that may write (only with data you can lose)
   allow_destructive: false      # call every tool that may delete (only with data you can lose)
   allow_security_payloads: true

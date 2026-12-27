@@ -36,6 +36,14 @@
 
 **A command vetto did not get from the user needs a yes.** A package name runs code from a registry, and a config file is a text that anyone may have sent. So both are shown first, with control characters made visible. A word that may decide which code runs is never masked, even when it looks like a key: a package can be named like one. What is masked is counted, and a value from the user's shell is shown by its name. A command the user typed runs without a question.
 
+**vetto goes into the container with the server.** With `--sandbox docker` the part on your computer only makes the container, copies the report out and removes it. The scan runs inside, with the server as an ordinary child process, so the raw messages, the log, the confirmation of a fail and the random value for secrets work as they do outside. The price: a hostile server could change the report. So the docs say that this is for your own server and does not contain malware.
+
+**Two signs open the container mode.** Every tool may be called only when a variable that vetto sets names the container it runs in, and the container marks itself as one. A variable that somebody left in a shell opens nothing, and neither does a development container with a real project in it.
+
+**An error that the container caused is not the server's.** The kernel counts what the container refused: a connection without a network, a process over the limit, a program killed for memory. When such a count moved during a call, or the answer names a program or a file that only the container lacks, the call is not judged and the coverage table says why.
+
+**A broken `readOnlyHint` is a note.** That a file changed is a fact. That the change matters is not: caches, logs, counters and dates change while reading, and vetto recognises them by their shape only.
+
 **In doubt a value is a secret.** Everything in a server's `env`, headers, arguments and URLs is masked unless it is plainly a path, an address or one short word. A masked region name costs nothing, a leaked key does. The verdict never depends on the masking: it happens when the report is written.
 
 **A time limit never makes a finding.** A check that was cut off is SKIPPED, not a hang. Per-call timeouts stay the same, because a shorter one would call slow servers broken.
