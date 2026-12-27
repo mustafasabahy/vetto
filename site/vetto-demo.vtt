@@ -1,0 +1,50 @@
+WEBVTT
+
+00:00:00.400 --> 00:00:03.811
+AI apps use your product through your MCP server.
+
+00:00:03.811 --> 00:00:05.311
+So, what if it breaks?
+
+00:00:05.850 --> 00:00:07.416
+Show vetto your server.
+
+00:00:07.416 --> 00:00:10.286
+It's one line, and it asks before it starts.
+
+00:00:10.450 --> 00:00:13.839
+Then it sends right and wrong requests for you.
+
+00:00:13.839 --> 00:00:16.027
+No test code, and no AI tokens.
+
+00:00:16.350 --> 00:00:19.345
+And here is your list, with the worst problem first.
+
+00:00:19.650 --> 00:00:22.820
+Asking for zero nights shuts the whole server down.
+
+00:00:22.820 --> 00:00:25.381
+You see why it matters, and how to fix it.
+
+00:00:26.900 --> 00:00:29.890
+Fix it yourself, or hand the list to your AI.
+
+00:00:29.890 --> 00:00:32.164
+Here, it takes three small changes.
+
+00:00:32.800 --> 00:00:34.569
+Then, run the same line again.
+
+00:00:37.300 --> 00:00:40.665
+This time, vetto finds no problems in what it checked.
+
+00:00:42.200 --> 00:00:42.742
+vetto.
+
+00:00:42.742 --> 00:00:44.909
+It's free, and open source.
+
+00:00:44.909 --> 00:00:47.772
+Catch MCP bugs, before your users do.
+

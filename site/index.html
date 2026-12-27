@@ -3,121 +3,222 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>vetto · tests for MCP servers</title>
-<meta name="description" content="vetto calls the tools of your MCP server with good and bad input and shows what broke, with one command that shows it again. Open source, Apache-2.0.">
+<title>vetto: catch MCP bugs before your users do</title>
+<meta name="description" content="vetto tests your MCP server for you and gives you a clear list: what's broken, why it matters, and how to fix it. Free and open source.">
 <link rel="canonical" href="https://vetto.testbot.online/">
 <meta property="og:url" content="https://vetto.testbot.online/">
-<meta property="og:title" content="vetto · tests for MCP servers">
-<meta property="og:description" content="vetto calls the tools of your MCP server with good and bad input and shows what broke, with one command that shows it again.">
+<meta property="og:title" content="Catch MCP bugs before your users do">
+<meta property="og:description" content="vetto tests your MCP server for you and gives you a clear list: what's broken, why it matters, and how to fix it. Free and open source.">
+<meta property="og:image" content="https://vetto.testbot.online/vetto-demo.jpg">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="wrap top">
-  <a class="brand" href="./">vetto</a>
-  <nav><a href="#yours">Your server</a><a href="#not-yet">Not tested yet</a><a href="https://github.com/mustafasabahy/vetto">GitHub</a></nav>
+<div style="background: #ffffff; font-size: 17px; line-height: 1.5">
+<section style="background: #ffffff">
+<div style="max-width: 1160px; margin: 0 auto; padding: 0 24px">
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px clamp(12px, 2.4vw, 28px); padding: 20px 0; font-size: clamp(14.5px, 1.3vw + 10px, 16px)">
+<a href="#top" style="display: flex; align-items: center; gap: 10px; margin-right: auto; font-size: 23px; font-weight: 700; letter-spacing: -0.02em; text-decoration: none"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="8" fill="#2a4be0"></rect><path d="M7 13.6l4.3 4.2L19.2 9" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path></svg>vetto</a>
+<a href="#try" style="padding: 10px 0; text-decoration: none">How it works</a>
+<a href="#cost" style="padding: 10px 0; text-decoration: none">What you get</a>
+<a href="https://github.com/mustafasabahy/vetto" style="padding: 10px 0; text-decoration: none">GitHub</a>
 </header>
-
-<main>
-<section class="wrap hero">
-  <h1>Test your MCP server.</h1>
-  <p class="lead">vetto reads what each tool says it accepts, calls the tools with good and bad input, and shows you what broke, with one command that shows it again. You write no tests, and vetto never calls a model.</p>
-  <div class="install">
-    <code id="cmd">uvx vetto demo</code>
-    <button type="button" data-copy="cmd" aria-label="Copy the command">Copy</button>
-  </div>
-  <p class="hint">You need only <a href="https://docs.astral.sh/uv/getting-started/installation/">uv</a>. This tests a small server that comes with vetto and has three mistakes in it.</p>
+<div id="top" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr)); gap: 44px 64px; align-items: center; padding: 36px 0 84px">
+<div style="display: flex; flex-direction: column; align-items: flex-start; gap: 20px">
+<h1 style="margin: 0; font-size: clamp(36px, 4.4vw, 52px); line-height: 1.06; letter-spacing: -0.03em; font-weight: 700; text-wrap: balance">Catch MCP bugs before your users do.</h1>
+<p style="margin: 0; max-width: 42ch; font-size: 19px; color: #525c7c">Your MCP server is how AI apps use your product. vetto tests it for you and gives you a clear list: what's broken, why it matters, and how to fix it.</p>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 26px"><a href="#try" style="padding: 15px 26px; border-radius: 10px; background: #2a4be0; color: #ffffff; font-size: 18px; font-weight: 700; text-decoration: none">Test my server</a><a href="#watch" id="watch-link" style="padding: 10px 0; font-size: 17px; font-weight: 600; color: #2a4be0; text-underline-offset: 4px">Watch it work (49 seconds)</a></div>
+<p style="margin: 0; font-size: 16px; color: #525c7c"><a href="https://github.com/mustafasabahy/vetto" style="font-weight: 700; color: #111a3a">Free and open source</a>. No account, no test scripts, no AI tokens.</p>
+</div>
+<div>
+<div class="card" style="padding: clamp(18px, 2.2vw, 28px); border-radius: 26px; background: #2a4be0; color: #ffffff; box-shadow: 0 26px 44px -30px #2a4be0">
+<div style="display: flex; align-items: center; gap: 14px">
+<svg class="bell" width="46" height="46" viewBox="0 0 46 46" aria-hidden="true" style="flex: none"><circle cx="23" cy="23" r="23" fill="#ffffff" fill-opacity="0.16"></circle><path d="M12.5 28.5a10.5 10.5 0 0 1 21 0zM11 32.5h24M23 18v-3.2M20.4 13.6h5.2" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<div style="flex: 1; min-width: 0"><h2 style="margin: 0; font-size: clamp(18px, 1.6vw, 20px); line-height: 1.25; font-weight: 700">Hotel booking server</h2><p style="margin: 2px 0 0; font-size: 15px; line-height: 1.35; color: #e3e9ff" aria-live="polite" id="status">3 problems found in about 15 seconds</p></div>
+<strong style="flex: none; padding: 8px 15px; border-radius: 99px; background: #ffa66b; color: #3d1500; font-size: 16px; font-weight: 700; white-space: nowrap; transition: background .3s, color .3s" id="badge">Not ready</strong>
+</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 24px">
+<button type="button" data-bug="0" aria-pressed="true" style="position: relative; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 4px; min-height: 138px; padding: 34px 6px 16px; border: 0; border-radius: 16px; background: #ffffff; color: #111a3a; transition: background .3s, color .3s">
+<span style="font-size: clamp(29px, 3.6vw, 44px); line-height: 1.1; letter-spacing: -0.03em; font-weight: 700">0</span>
+<span style="font-size: 15px; line-height: 1.25; font-weight: 500">nights</span>
+<svg width="24" height="24" viewBox="0 0 26 26" aria-hidden="true" style="position: absolute; top: 9px; right: 9px"><circle cx="13" cy="13" r="13" fill="#ffa66b"></circle><path d="M13 7v7M13 18.6v.1" fill="none" stroke="#3d1500" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+</button>
+<button type="button" data-bug="1" aria-pressed="false" style="position: relative; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 4px; min-height: 138px; padding: 34px 6px 16px; border: 0; border-radius: 16px; background: rgba(255, 255, 255, 0.13); color: #ffffff; transition: background .3s, color .3s">
+<span style="font-size: clamp(29px, 3.6vw, 44px); line-height: 1.1; letter-spacing: -0.03em; font-weight: 700">€?</span>
+<span style="font-size: 15px; line-height: 1.25; font-weight: 500">no currency</span>
+<svg width="24" height="24" viewBox="0 0 26 26" aria-hidden="true" style="position: absolute; top: 9px; right: 9px"><circle cx="13" cy="13" r="13" fill="#ffa66b"></circle><path d="M13 7v7M13 18.6v.1" fill="none" stroke="#3d1500" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+</button>
+<button type="button" data-bug="2" aria-pressed="false" style="position: relative; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 4px; min-height: 138px; padding: 34px 6px 16px; border: 0; border-radius: 16px; background: rgba(255, 255, 255, 0.13); color: #ffffff; transition: background .3s, color .3s">
+<span style="font-size: clamp(29px, 3.6vw, 44px); line-height: 1.1; letter-spacing: -0.03em; font-weight: 700">"120"</span>
+<span style="font-size: 15px; line-height: 1.25; font-weight: 500">text, not a number</span>
+<svg width="24" height="24" viewBox="0 0 26 26" aria-hidden="true" style="position: absolute; top: 9px; right: 9px"><circle cx="13" cy="13" r="13" fill="#ffa66b"></circle><path d="M13 7v7M13 18.6v.1" fill="none" stroke="#3d1500" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+</button>
+</div>
+<div style="position: relative; margin-top: 16px; padding: 22px 24px; border-radius: 16px; background: #ffffff; color: #111a3a">
+<span id="arrow" aria-hidden="true" style="position: absolute; top: -7px; left: calc(16.2% - 8px); width: 16px; height: 16px; border-radius: 3px; background: #ffffff; transform: rotate(45deg); transition: left .35s ease"></span>
+<div style="position: relative; display: grid">
+<div data-panel="0" style="grid-area: 1 / 1; display: flex; flex-direction: column; visibility: visible; opacity: 1; transition: opacity .3s">
+<h3 style="margin: 0; font-size: 21px; line-height: 1.25; letter-spacing: -0.015em; font-weight: 700; text-wrap: balance">Asking for 0 nights shuts the server down</h3>
+<p style="margin: 6px 0 16px; font-size: 16px; color: #525c7c">Everyone using it is cut off, not only this person.</p>
+<p style="margin: auto 0 0; display: flex; align-items: flex-start; gap: 10px; font-size: 16px; line-height: 1.4; font-weight: 500"><span style="flex: none; padding: 1px 10px; border-radius: 6px; background: color-mix(in srgb, #2a4be0 7%, white); color: #2a4be0; font-weight: 700">Fix</span><span style="text-wrap: balance">Check the number first, and answer with a clear error.</span></p>
+</div>
+<div data-panel="1" style="grid-area: 1 / 1; display: flex; flex-direction: column; visibility: hidden; opacity: 0; transition: opacity .3s">
+<h3 style="margin: 0; font-size: 21px; line-height: 1.25; letter-spacing: -0.015em; font-weight: 700; text-wrap: balance">A price without a currency breaks the tool</h3>
+<p style="margin: 6px 0 16px; font-size: 16px; color: #525c7c">The AI can't see what went wrong, so it can't correct itself.</p>
+<p style="margin: auto 0 0; display: flex; align-items: flex-start; gap: 10px; font-size: 16px; line-height: 1.4; font-weight: 500"><span style="flex: none; padding: 1px 10px; border-radius: 6px; background: color-mix(in srgb, #2a4be0 7%, white); color: #2a4be0; font-weight: 700">Fix</span><span style="text-wrap: balance">Check the currency first, and answer with a clear error.</span></p>
+</div>
+<div data-panel="2" style="grid-area: 1 / 1; display: flex; flex-direction: column; visibility: hidden; opacity: 0; transition: opacity .3s">
+<h3 style="margin: 0; font-size: 21px; line-height: 1.25; letter-spacing: -0.015em; font-weight: 700; text-wrap: balance">Room prices come back in the wrong format</h3>
+<p style="margin: 6px 0 16px; font-size: 16px; color: #525c7c">AI apps may refuse the answer.</p>
+<p style="margin: auto 0 0; display: flex; align-items: flex-start; gap: 10px; font-size: 16px; line-height: 1.4; font-weight: 500"><span style="flex: none; padding: 1px 10px; border-radius: 6px; background: color-mix(in srgb, #2a4be0 7%, white); color: #2a4be0; font-weight: 700">Fix</span><span style="text-wrap: balance">Send the price as a number, not as text.</span></p>
+</div>
+</div>
+</div>
+<button type="button" id="next" style="display: block; width: 100%; min-height: 48px; margin-top: 14px; border: 1.5px solid rgba(255, 255, 255, 0.55); border-radius: 12px; background: transparent; color: #ffffff; font-size: 17px; font-weight: 600">What if we fix all three?</button>
+</div>
+<p style="margin: 24px 0 0; text-align: center; font-size: 15px; color: #525c7c; text-wrap: balance">What vetto finds in our demo server, in plain words. We broke it on purpose.</p>
+</div>
+</div>
+</div>
 </section>
-
-<section class="wrap">
-  <pre class="term" aria-label="What vetto demo prints"><span class="dim">$ uvx vetto demo</span>
-
-<b>vetto found 3 problems in this server.</b>
-
-<b>Fix these first</b>
-1. <b class="bad">check_room kills the server when nights is 0</b>
-   Why:  Everyone connected to the server loses it, not only this caller.
-   Try:  <span class="ok">vetto call vetto:demo check_room '{"nights": 0}'</span>
-   Fix:  check the input first, and answer with an error (isError: true).
-2. <b class="bad">convert_price breaks with an internal error when currency is missing</b>
-   Why:  The AI model cannot see what was wrong, so it cannot try again better.
-   Try:  <span class="ok">vetto call vetto:demo convert_price '{"amount": 0.5}'</span>
-   Fix:  check the input first, and answer with an error (isError: true).
-3. <b class="bad">list_rooms returns data that breaks its own outputSchema: '120' is not of type 'number'.</b>
-   Why:  Clients check the result against that schema, and may refuse it.
-   Try:  <span class="ok">vetto call vetto:demo list_rooms '{"guests": 4}'</span>
-   Fix:  correct the result or the outputSchema.
-
-<b>What was checked (MCP 2026-07-28)</b>
-  tools                4 of 5   <span class="dim">may delete data (1)</span>
-  resources            1 of 1
-  lists                3 of 3
-  not offered          prompts
-  tips for AI models   2, about names and descriptions: vetto show lists them
-  not possible yet     sampling, multi round-trip requests (MRTR), tasks, OAuth login</pre>
-  <p class="caption">This is the real output. A test compares it with the program on every change.</p>
+<section style="background: color-mix(in srgb, #2a4be0 7%, white)">
+<div style="max-width: 1064px; margin: 0 auto; padding: 84px 24px 88px">
+<h2 style="margin: 0 auto; max-width: 22ch; text-align: center; font-size: clamp(28px, 3.2vw, 38px); line-height: 1.15; letter-spacing: -0.025em; font-weight: 700; text-wrap: balance">When your MCP server fails, your product looks broken.</h2>
+<p style="margin: 14px auto 40px; max-width: 56ch; text-align: center; font-size: 18px; color: #525c7c; text-wrap: balance">MCP is the connection that lets AI apps use your product. Your customer never sees it. They only see a wrong answer, or none.</p>
+<div class="chain up">
+<div style="flex: 1; padding: 22px 24px; border: 1px solid #d5dcf2; border-radius: 14px; background: #ffffff"><h3 style="margin: 0; font-size: 19px; font-weight: 700">Your customer</h3><p style="margin: 4px 0 0; color: #525c7c">"Is there a room for 3 nights?"</p></div>
+<div class="link" aria-hidden="true"><span class="dot" style="background: #2a4be0"></span></div>
+<div style="flex: 1; padding: 22px 24px; border: 1px solid #d5dcf2; border-radius: 14px; background: #ffffff"><h3 style="margin: 0; font-size: 19px; font-weight: 700">The AI app</h3><p style="margin: 4px 0 0; color: #525c7c">Claude, ChatGPT or Cursor asks your server</p></div>
+<div class="link" aria-hidden="true"><span class="dot" style="background: #2a4be0"></span></div>
+<div style="flex: 1; padding: 22px 24px; border-radius: 14px; background: #2a4be0; color: #ffffff"><h3 style="margin: 0; font-size: 19px; font-weight: 700">Your MCP server</h3><p style="margin: 4px 0 0">Finds the room. vetto tests this part.</p></div>
+</div>
+</div>
 </section>
-
-<section class="wrap" id="not-yet">
-  <h2>What vetto does not test yet</h2>
-  <p>Whether an AI model picks the right tool, login pages (OAuth), sampling, tasks, and what a tool does with the answer when it asks the user something. Every report ends with a table that says what was tested and what was not. The <a href="https://github.com/mustafasabahy/vetto/blob/main/docs/limits.md">full list</a> is short.</p>
+<section id="found" style="background: #ffffff">
+<div style="max-width: 1064px; margin: 0 auto; padding: 76px 24px 80px">
+<h2 style="margin: 0; text-align: center; font-size: clamp(28px, 3.2vw, 38px); line-height: 1.15; letter-spacing: -0.025em; font-weight: 700; text-wrap: balance">It happens to big teams too.</h2>
+<p style="margin: 14px auto 36px; max-width: 54ch; text-align: center; font-size: 18px; color: #525c7c; text-wrap: balance">Bugs that vetto helped find in public MCP servers. Every report is open, so you can read it yourself.</p>
+<div class="up" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); gap: 14px">
+<a href="https://github.com/microsoft/mcp/issues/4461" style="display: flex; flex-direction: column; padding: 20px 22px; border: 1px solid #d5dcf2; border-radius: 16px; text-decoration: none"><span style="display: flex; align-items: center; gap: 10px; min-height: 28px"><svg height="20" width="20" viewBox="0 0 23 23" aria-hidden="true" style="flex: none"><path d="M1 1h10v10H1z" fill="#f25022"></path><path d="M12 1h10v10H12z" fill="#7fba00"></path><path d="M1 12h10v10H1z" fill="#00a4ef"></path><path d="M12 12h10v10H12z" fill="#ffb900"></path></svg><strong style="font-size: 19px; font-weight: 700">Microsoft</strong></span><span style="font-size: 15px; color: #525c7c">Azure MCP server</span><span style="margin: 12px 0 18px; line-height: 1.45">One app was drawn as two in the diagram, with no warning.</span><span style="margin-top: auto; font-size: 15px; font-weight: 600; color: #525c7c">Fix sent, waiting for review</span><span style="margin-top: 2px; font-size: 15px; font-weight: 600; color: #2a4be0; text-decoration: underline; text-underline-offset: 3px">Read the report</span></a>
+<a href="https://github.com/UI5/mcp-server/issues/489" style="display: flex; flex-direction: column; padding: 20px 22px; border: 1px solid #d5dcf2; border-radius: 16px; text-decoration: none"><span style="display: flex; align-items: center; gap: 10px; min-height: 28px"><svg height="19" width="38" viewBox="0 6 24 12" aria-hidden="true" style="flex: none"><path d="M0 6.064v11.872h12.13L24 6.064zm3.264 2.208h.005c.863.001 1.915.245 2.676.633l-.82 1.43c-.835-.404-1.255-.442-1.73-.467-.708-.038-1.064.215-1.069.488-.007.332.669.633 1.305.838.964.306 2.19.715 2.377 1.9L7.77 8.437h2.046l2.064 5.576-.007-5.575h2.37c2.257 0 3.318.764 3.318 2.519 0 1.575-1.09 2.514-2.936 2.514h-.763l-.01 2.094-3.588-.003-.25-.908c-.37.122-.787.189-1.23.189-.456 0-.885-.071-1.263-.2l-.358.919-2 .006.09-.462c-.029.025-.057.05-.087.074-.535.43-1.208.629-2.037.644l-.213.002a5.075 5.075 0 0 1-2.581-.675l.73-1.448c.79.467 1.286.572 1.956.558.347-.007.598-.07.761-.239a.557.557 0 0 0 .156-.369c.007-.376-.53-.553-1.185-.756-.531-.164-1.135-.389-1.606-.735-.559-.41-.825-.924-.812-1.65a1.99 1.99 0 0 1 .566-1.377c.519-.537 1.357-.863 2.363-.863zm10.597 1.67v1.904h.521c.694 0 1.247-.23 1.248-.964 0-.709-.554-.94-1.248-.94zm-5.087.767l-.748 2.362c.223.085.481.133.757.133.268 0 .52-.047.742-.126l-.736-2.37z" fill="#008fd3"></path></svg><strong style="font-size: 19px; font-weight: 700">SAP</strong></span><span style="font-size: 15px; color: #525c7c">UI5 MCP server</span><span style="margin: 12px 0 18px; line-height: 1.45">Valid files were called invalid, for 14 of 42 versions.</span><span style="margin-top: auto; font-size: 15px; font-weight: 600; color: #111a3a">Confirmed by the UI5 team</span><span style="margin-top: 2px; font-size: 15px; font-weight: 600; color: #2a4be0; text-decoration: underline; text-underline-offset: 3px">Read the report</span></a>
+<a href="https://github.com/SAP/mdk-mcp-server/issues/192" style="display: flex; flex-direction: column; padding: 20px 22px; border: 1px solid #d5dcf2; border-radius: 16px; text-decoration: none"><span style="display: flex; align-items: center; gap: 10px; min-height: 28px"><svg height="19" width="38" viewBox="0 6 24 12" aria-hidden="true" style="flex: none"><path d="M0 6.064v11.872h12.13L24 6.064zm3.264 2.208h.005c.863.001 1.915.245 2.676.633l-.82 1.43c-.835-.404-1.255-.442-1.73-.467-.708-.038-1.064.215-1.069.488-.007.332.669.633 1.305.838.964.306 2.19.715 2.377 1.9L7.77 8.437h2.046l2.064 5.576-.007-5.575h2.37c2.257 0 3.318.764 3.318 2.519 0 1.575-1.09 2.514-2.936 2.514h-.763l-.01 2.094-3.588-.003-.25-.908c-.37.122-.787.189-1.23.189-.456 0-.885-.071-1.263-.2l-.358.919-2 .006.09-.462c-.029.025-.057.05-.087.074-.535.43-1.208.629-2.037.644l-.213.002a5.075 5.075 0 0 1-2.581-.675l.73-1.448c.79.467 1.286.572 1.956.558.347-.007.598-.07.761-.239a.557.557 0 0 0 .156-.369c.007-.376-.53-.553-1.185-.756-.531-.164-1.135-.389-1.606-.735-.559-.41-.825-.924-.812-1.65a1.99 1.99 0 0 1 .566-1.377c.519-.537 1.357-.863 2.363-.863zm10.597 1.67v1.904h.521c.694 0 1.247-.23 1.248-.964 0-.709-.554-.94-1.248-.94zm-5.087.767l-.748 2.362c.223.085.481.133.757.133.268 0 .52-.047.742-.126l-.736-2.37z" fill="#008fd3"></path></svg><strong style="font-size: 19px; font-weight: 700">SAP</strong></span><span style="font-size: 15px; color: #525c7c">MDK MCP server</span><span style="margin: 12px 0 18px; line-height: 1.45">Errors came back looking like normal answers.</span><span style="margin-top: auto; font-size: 15px; font-weight: 600; color: #525c7c">Reported</span><span style="margin-top: 2px; font-size: 15px; font-weight: 600; color: #2a4be0; text-decoration: underline; text-underline-offset: 3px">Read the report</span></a>
+<a href="https://github.com/nrwl/nx-console/issues/3432" style="display: flex; flex-direction: column; padding: 20px 22px; border: 1px solid #d5dcf2; border-radius: 16px; text-decoration: none"><span style="display: flex; align-items: center; gap: 10px; min-height: 28px"><svg height="20" width="34" viewBox="0 5 24 14" aria-hidden="true" style="flex: none"><path d="M12.672 5.399h2.904c.229 0 .401.211.355.435l-2.104 10.321a3.057 3.057 0 0 1-5.788.629l-2.266-5.105a.362.362 0 0 0-.685.068l-1.468 6.57a.36.36 0 0 1-.354.284H.363a.364.364 0 0 1-.356-.435L2.104 7.85a3.061 3.061 0 0 1 5.797-.632l2.271 5.113c.142.32.61.273.685-.068l1.461-6.58a.36.36 0 0 1 .354-.284m6.297 6.597h-1.787a.363.363 0 0 1-.282-.591l1.982-2.459a.36.36 0 0 0 .002-.453l-1.992-2.505a.363.363 0 0 1 .284-.589h1.721c.11 0 .214.05.283.136l.941 1.173c.145.181.42.181.565.001l.947-1.175a.36.36 0 0 1 .282-.135h1.722c.303 0 .472.351.284.589l-1.992 2.505a.36.36 0 0 0 .001.453l1.982 2.459a.363.363 0 0 1-.282.591h-1.786a.36.36 0 0 1-.284-.137l-.87-1.094a.362.362 0 0 0-.568 0l-.869 1.094a.37.37 0 0 1-.284.137" fill="#143055"></path></svg><strong style="font-size: 19px; font-weight: 700">Nx</strong></span><span style="font-size: 15px; color: #525c7c">Nx MCP server</span><span style="margin: 12px 0 18px; line-height: 1.45">A search with no match came back as a server error.</span><span style="margin-top: auto; font-size: 15px; font-weight: 600; color: #525c7c">Reported</span><span style="margin-top: 2px; font-size: 15px; font-weight: 600; color: #2a4be0; text-decoration: underline; text-underline-offset: 3px">Read the report</span></a>
+</div>
+<p style="margin: 22px auto 0; max-width: 72ch; text-align: center; font-size: 15px; color: #525c7c; text-wrap: balance">Found in December 2026 with an early version of vetto. Three of these four checks are not in today's version, because on other servers they raised too many false alarms. The logos belong to their owners, who do not endorse vetto.</p>
+</div>
 </section>
-
-<section class="wrap" id="yours">
-  <h2>Your own server</h2>
-  <pre class="code">uvx vetto scan                              # in the folder that has your .mcp.json
-uvx vetto scan "python my_server.py"        # or the command that starts it
-uvx vetto scan pypi:mcp-server-time         # or a package, here an official one
-uvx vetto scan http://localhost:8000/mcp    # or its address</pre>
-  <p>vetto calls only tools that read, unless you allow more. It asks before it runs a package or a command from a file. The server gets only the variables you pass on, and secrets are masked in every report.</p>
+<section id="watch" style="background: #ffffff">
+<div style="max-width: 1064px; margin: 0 auto; padding: 0 24px 88px">
+<h2 style="margin: 0 0 10px; text-align: center; font-size: clamp(28px, 3.2vw, 38px); line-height: 1.15; letter-spacing: -0.025em; font-weight: 700">See it work in 49 seconds</h2>
+<p style="margin: 0 0 28px; text-align: center; font-size: 18px; color: #525c7c">A real run on our demo server: 3 bugs found, fixed, and tested again.<br>Turn the sound on.</p>
+<div style="position: relative">
+<video controls="" playsinline="" preload="none" poster="vetto-demo.jpg" src="vetto-demo.mp4" width="1920" height="1080" aria-label="vetto finds three bugs in a demo hotel server. They are fixed, and the second run finds no problems." style="display: block; width: 100%; height: auto; border-radius: 18px; border: 1px solid #d5dcf2"><track kind="captions" srclang="en" label="English" src="vetto-demo.vtt"></video>
+<button type="button" id="play" hidden style="position: absolute; left: 6%; bottom: 10%; display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 clamp(18px, 2.4vw, 32px); height: clamp(48px, 6vw, 68px); border: 0; border-radius: 99px; background: #ffffff; color: #2a4be0; font-size: clamp(16px, 2vw, 22px); font-weight: 700"><svg width="18" height="20" viewBox="0 0 18 20" aria-hidden="true"><path d="M2 2.2v15.6L16 10z" fill="#2a4be0" stroke="#2a4be0" stroke-width="2.4" stroke-linejoin="round"></path></svg><span>Play<span class="wide"> the demo</span></span></button>
+</div>
+</div>
 </section>
-
-<section class="wrap">
-  <h2>Fail or note</h2>
-  <div class="levels">
-    <div><span class="chip fail">fail</span><p>vetto saw it happen, and then again in a fresh start of the server: a crash, a hang, an internal error, broken output, a broken rule of the MCP specification, an injection that ran. Your CI job fails.</p></div>
-    <div><span class="chip">note</span><p>Worth knowing, for example a tool that accepts input its own schema forbids. Your CI job passes.</p></div>
-  </div>
+<section id="try" style="background: color-mix(in srgb, #2a4be0 7%, white)">
+<div style="max-width: 860px; margin: 0 auto; padding: 84px 24px 88px; display: flex; flex-direction: column; gap: 20px">
+<div style="text-align: center; padding-bottom: 16px"><h2 style="margin: 0; font-size: clamp(28px, 3.2vw, 38px); line-height: 1.15; letter-spacing: -0.025em; font-weight: 700">Test your server in 3 steps</h2><p style="margin: 12px 0 0; font-size: 18px; color: #525c7c">You copy two lines. vetto does the rest.</p></div>
+<div style="display: flex; flex-wrap: wrap; gap: 16px 22px; padding: 28px; border: 1px solid #d5dcf2; border-radius: 18px; background: #ffffff">
+<strong style="flex: none; width: 40px; height: 40px; border-radius: 50%; background: #2a4be0; color: #ffffff; font-size: 19px; line-height: 40px; text-align: center">1</strong>
+<div style="flex: 1 1 260px; min-width: 0">
+<h3 style="margin: 5px 0 0; font-size: 21px; line-height: 1.3; font-weight: 700">Get ready, once</h3>
+<p style="margin: 6px 0 14px; color: #525c7c">Open the Terminal app and paste this. It installs uv, the free program that starts vetto. Then open a new Terminal window.</p>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 8px 8px 8px 18px; border-radius: 10px; background: #111a3a; color: #ffffff"><code id="install" style="flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; font: 15px/1.5 ui-monospace, Menlo, Consolas, monospace">curl -LsSf https://astral.sh/uv/install.sh | sh</code><button type="button" data-copy="install" style="min-height: 44px; min-width: 92px; padding: 0 18px; border: 0; border-radius: 7px; background: #ffffff; color: #111a3a; font-size: 16px; font-weight: 600">Copy</button></div>
+<p style="margin: 10px 0 0; font-size: 15px; color: #525c7c">For Mac and Linux. We have not tested vetto on Windows yet.</p>
+</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 16px 22px; padding: 28px; border: 1px solid #d5dcf2; border-radius: 18px; background: #ffffff">
+<strong style="flex: none; width: 40px; height: 40px; border-radius: 50%; background: #2a4be0; color: #ffffff; font-size: 19px; line-height: 40px; text-align: center">2</strong>
+<div style="flex: 1 1 260px; min-width: 0">
+<h3 style="margin: 5px 0 0; font-size: 21px; line-height: 1.3; font-weight: 700">Where is your MCP server?</h3>
+<p style="margin: 6px 0 14px; color: #525c7c">Pick one. This page writes the line for you.</p>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<button type="button" data-kind="folder" aria-pressed="true" style="min-height: 44px; padding: 0 16px; border: 1.5px solid #2a4be0; border-radius: 10px; background: #2a4be0; color: #ffffff; font-size: 16px; font-weight: 600">On my computer</button><button type="button" data-kind="web" aria-pressed="false" style="min-height: 44px; padding: 0 16px; border: 1.5px solid #c9d2ee; border-radius: 10px; background: #ffffff; color: #111a3a; font-size: 16px; font-weight: 600">At a web address</button><button type="button" data-kind="app" aria-pressed="false" style="min-height: 44px; padding: 0 16px; border: 1.5px solid #c9d2ee; border-radius: 10px; background: #ffffff; color: #111a3a; font-size: 16px; font-weight: 600">In my AI app</button><button type="button" data-kind="pack" aria-pressed="false" style="min-height: 44px; padding: 0 16px; border: 1.5px solid #c9d2ee; border-radius: 10px; background: #ffffff; color: #111a3a; font-size: 16px; font-weight: 600">On npm or PyPI</button><button type="button" data-kind="other" aria-pressed="false" style="min-height: 44px; padding: 0 16px; border: 1.5px solid #c9d2ee; border-radius: 10px; background: #ffffff; color: #111a3a; font-size: 16px; font-weight: 600">I have a command or a config</button>
+</div>
+<label id="typed-box" style="display: block; margin-top: 18px; font-weight: 600"><span>Its folder. Leave this empty if you open the Terminal inside it</span><input id="typed" placeholder="./my-server" autocomplete="off" autocapitalize="off" spellcheck="false" style="display: block; box-sizing: border-box; width: 100%; height: 50px; margin-top: 6px; padding: 0 14px; border: 1.5px solid #c9d2ee; border-radius: 10px; background: #ffffff; color: #111a3a; font: 16px ui-monospace, Menlo, Consolas, monospace"></label>
+<label id="app-box" hidden style="display: block; margin-top: 18px; font-weight: 600">Which app?<select id="app" style="display: block; width: 100%; height: 50px; margin-top: 6px; padding: 0 14px; border: 1.5px solid #c9d2ee; border-radius: 10px; background: #ffffff; color: #111a3a; font: 500 17px system-ui, sans-serif"><option value="claude-desktop">Claude Desktop</option><option value="claude-code">Claude Code</option><option value="cursor">Cursor</option><option value="vscode">VS Code</option><option value="windsurf">Windsurf</option><option value="gemini">Gemini</option><option value="kiro">Kiro</option><option value="copilot">Copilot</option></select></label>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 14px; padding: 8px 8px 8px 18px; border-radius: 10px; background: #111a3a; color: #ffffff"><code id="line" aria-live="polite" style="flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; font: 15px/1.5 ui-monospace, Menlo, Consolas, monospace">uvx vetto scan</code><button type="button" data-copy="line" style="min-height: 44px; min-width: 92px; padding: 0 18px; border: 0; border-radius: 7px; background: #ffffff; color: #111a3a; font-size: 16px; font-weight: 600">Copy</button></div>
+<p id="note" style="margin: 10px 0 0; font-size: 15px; color: #525c7c">Copy it for step 3, and run it inside your server's folder.</p>
+</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 16px 22px; padding: 28px; border: 1px solid #d5dcf2; border-radius: 18px; background: #ffffff">
+<strong style="flex: none; width: 40px; height: 40px; border-radius: 50%; background: #2a4be0; color: #ffffff; font-size: 19px; line-height: 40px; text-align: center">3</strong>
+<div style="flex: 1 1 260px; min-width: 0">
+<h3 style="margin: 5px 0 0; font-size: 21px; line-height: 1.3; font-weight: 700">Paste the line, press Enter, read the answer</h3>
+<p style="margin: 6px 0 16px; color: #525c7c">vetto may ask before it starts your server. Say yes. Your answer is one of these two:</p>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px">
+<div style="padding: 16px 18px; border-radius: 12px; background: color-mix(in srgb, #2a4be0 7%, white)"><strong style="color: #2a4be0; font-size: 18px">vetto found no problems</strong><p style="margin: 2px 0 0; font-size: 16px">Nothing broke in what it checked.</p></div>
+<div style="padding: 16px 18px; border-radius: 12px; background: #fff0e5"><strong style="color: #a83c06; font-size: 18px">vetto found 3 problems</strong><p style="margin: 2px 0 0; font-size: 16px">The list, worst first. Each one says why it matters and how to fix it.</p></div>
+</div>
+</div>
+</div>
+<p style="margin: 8px 0 0; text-align: center; color: #525c7c">No server yet? Do step 1, then paste <code style="font: 600 16px ui-monospace, Menlo, Consolas, monospace; color: #111a3a">uvx vetto demo</code></p>
+</div>
 </section>
-
-<section class="wrap">
-  <h2>In CI</h2>
-  <p><code>vetto ci .mcp.json</code> writes this workflow for your server and names the secrets to add. <code>vetto lock</code> saves today's findings, so that only new ones fail the job.</p>
-  <pre class="code">- uses: mustafasabahy/vetto@v0
-  with:
-    target: python my_server.py
-    baseline: vetto.lock.json</pre>
+<section id="who" style="background: #ffffff">
+<div style="max-width: 1112px; margin: 0 auto; padding: 84px 24px 88px">
+<h2 style="margin: 0 0 40px; text-align: center; font-size: clamp(28px, 3.2vw, 38px); line-height: 1.15; letter-spacing: -0.025em; font-weight: 700">Which one is you?</h2>
+<div class="up" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 20px">
+<div style="padding: 30px 32px 32px; border: 1px solid #d5dcf2; border-radius: 18px; background: #ffffff">
+<p style="margin: 0; font-weight: 600; color: #2a4be0">QA engineer</p>
+<h3 style="margin: 4px 0 18px; font-size: 26px; line-height: 1.2; letter-spacing: -0.02em; font-weight: 700">"Did I miss a case?"</h3>
+<ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 11px"><li style="display: grid; grid-template-columns: 20px 1fr; gap: 12px"><svg width="20" height="25" viewBox="0 0 20 25" aria-hidden="true"><path d="M3 13.5l4.6 4.5L17 8.2" fill="none" stroke="#2a4be0" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"></path></svg><span>Limits, empty values and wrong types, made from your own tools</span></li><li style="display: grid; grid-template-columns: 20px 1fr; gap: 12px"><svg width="20" height="25" viewBox="0 0 20 25" aria-hidden="true"><path d="M3 13.5l4.6 4.5L17 8.2" fill="none" stroke="#2a4be0" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"></path></svg><span>Crashes, hangs, and many calls at the same time</span></li><li style="display: grid; grid-template-columns: 20px 1fr; gap: 12px"><svg width="20" height="25" viewBox="0 0 20 25" aria-hidden="true"><path d="M3 13.5l4.6 4.5L17 8.2" fill="none" stroke="#2a4be0" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"></path></svg><span>One line that shows the bug again, ready for the ticket</span></li></ul>
+</div>
+<div style="padding: 30px 32px 32px; border: 1px solid #d5dcf2; border-radius: 18px; background: #ffffff">
+<p style="margin: 0; font-weight: 600; color: #2a4be0">Product owner</p>
+<h3 style="margin: 4px 0 18px; font-size: 26px; line-height: 1.2; letter-spacing: -0.02em; font-weight: 700">"Can we launch it?"</h3>
+<ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 11px"><li style="display: grid; grid-template-columns: 20px 1fr; gap: 12px"><svg width="20" height="25" viewBox="0 0 20 25" aria-hidden="true"><path d="M3 13.5l4.6 4.5L17 8.2" fill="none" stroke="#2a4be0" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"></path></svg><span>One clear answer: ready or not ready</span></li><li style="display: grid; grid-template-columns: 20px 1fr; gap: 12px"><svg width="20" height="25" viewBox="0 0 20 25" aria-hidden="true"><path d="M3 13.5l4.6 4.5L17 8.2" fill="none" stroke="#2a4be0" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"></path></svg><span>Every problem says why it matters</span></li><li style="display: grid; grid-template-columns: 20px 1fr; gap: 12px"><svg width="20" height="25" viewBox="0 0 20 25" aria-hidden="true"><path d="M3 13.5l4.6 4.5L17 8.2" fill="none" stroke="#2a4be0" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"></path></svg><span>The worst problem comes first, so you know what to fix now</span></li></ul>
+</div>
+<div style="padding: 30px 32px 32px; border: 1px solid #d5dcf2; border-radius: 18px; background: #ffffff">
+<p style="margin: 0; font-weight: 600; color: #2a4be0">Developer</p>
+<h3 style="margin: 4px 0 18px; font-size: 26px; line-height: 1.2; letter-spacing: -0.02em; font-weight: 700">"What exactly broke it?"</h3>
+<ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 11px"><li style="display: grid; grid-template-columns: 20px 1fr; gap: 12px"><svg width="20" height="25" viewBox="0 0 20 25" aria-hidden="true"><path d="M3 13.5l4.6 4.5L17 8.2" fill="none" stroke="#2a4be0" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"></path></svg><span>The exact request that broke it, and what to change</span></li><li style="display: grid; grid-template-columns: 20px 1fr; gap: 12px"><svg width="20" height="25" viewBox="0 0 20 25" aria-hidden="true"><path d="M3 13.5l4.6 4.5L17 8.2" fill="none" stroke="#2a4be0" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"></path></svg><span>Runs in your CI on every change, with JUnit and GitHub reports</span></li><li style="display: grid; grid-template-columns: 20px 1fr; gap: 12px"><svg width="20" height="25" viewBox="0 0 20 25" aria-hidden="true"><path d="M3 13.5l4.6 4.5L17 8.2" fill="none" stroke="#2a4be0" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"></path></svg><span>Save the problems you know, and only new ones stop the job</span></li></ul>
+</div>
+<div style="padding: 30px 32px 32px; border: 1px solid #d5dcf2; border-radius: 18px; background: #ffffff">
+<p style="margin: 0; font-weight: 600; color: #2a4be0">Vibe coder</p>
+<h3 style="margin: 4px 0 18px; font-size: 26px; line-height: 1.2; letter-spacing: -0.02em; font-weight: 700">"AI wrote it. Does it work?"</h3>
+<ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 11px"><li style="display: grid; grid-template-columns: 20px 1fr; gap: 12px"><svg width="20" height="25" viewBox="0 0 20 25" aria-hidden="true"><path d="M3 13.5l4.6 4.5L17 8.2" fill="none" stroke="#2a4be0" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"></path></svg><span>No test code, and no testing knowledge needed</span></li><li style="display: grid; grid-template-columns: 20px 1fr; gap: 12px"><svg width="20" height="25" viewBox="0 0 20 25" aria-hidden="true"><path d="M3 13.5l4.6 4.5L17 8.2" fill="none" stroke="#2a4be0" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"></path></svg><span>Finds the servers already in your Claude, Cursor or VS Code</span></li><li style="display: grid; grid-template-columns: 20px 1fr; gap: 12px"><svg width="20" height="25" viewBox="0 0 20 25" aria-hidden="true"><path d="M3 13.5l4.6 4.5L17 8.2" fill="none" stroke="#2a4be0" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"></path></svg><span>Paste the problem and its fix back to your AI</span></li></ul>
+</div>
+</div>
+</div>
 </section>
-
-<section class="wrap">
-  <h2>Which tool for which job</h2>
-  <dl class="jobs">
-    <dt>Find crashes, broken output and protocol mistakes, on every commit</dt><dd><b>vetto</b></dd>
-    <dt>Click through a server by hand, log in, look at each message</dt><dd><a href="https://modelcontextprotocol.io/docs/tools/inspector">MCP Inspector</a></dd>
-    <dt>Known bad packages among your dependencies</dt><dd><a href="https://pypi.org/project/pip-audit/">pip-audit</a>, <a href="https://docs.npmjs.com/cli/commands/npm-audit">npm audit</a></dd>
-    <dt>Does an AI model pick the right tool?</dt><dd><a href="https://www.promptfoo.dev/docs/configuration/expected-outputs/deterministic/">promptfoo</a> or <a href="https://github.com/MCPJam/inspector">MCPJam</a>. vetto does not test this yet</dd>
-  </dl>
+<section id="cost" style="background: color-mix(in srgb, #2a4be0 7%, white)">
+<div style="max-width: 1112px; margin: 0 auto; padding: 84px 24px 88px">
+<h2 style="margin: 0 0 40px; text-align: center; font-size: clamp(28px, 3.2vw, 38px); line-height: 1.15; letter-spacing: -0.025em; font-weight: 700">Everything you get, for $0</h2>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(400px, 100%), 1fr)); gap: 40px 56px; align-items: center">
+<ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 20px">
+<li style="display: grid; grid-template-columns: 24px 1fr; gap: 14px"><svg width="24" height="26" viewBox="0 0 20 25" aria-hidden="true"><path d="M3 13.5l4.6 4.5L17 8.2" fill="none" stroke="#2a4be0" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"></path></svg><div><h3 style="margin: 0; font-size: 19px; line-height: 1.35; font-weight: 700">Tests made for your server</h3><p style="margin: 2px 0 0; color: #525c7c">Limits, empty values, wrong types, very long text. You write none of it.</p></div></li><li style="display: grid; grid-template-columns: 24px 1fr; gap: 14px"><svg width="24" height="26" viewBox="0 0 20 25" aria-hidden="true"><path d="M3 13.5l4.6 4.5L17 8.2" fill="none" stroke="#2a4be0" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"></path></svg><div><h3 style="margin: 0; font-size: 19px; line-height: 1.35; font-weight: 700">Crashes, hangs and broken answers</h3><p style="margin: 2px 0 0; color: #525c7c">Each one is tried again on a fresh start, so you do not chase a one-time glitch.</p></div></li><li style="display: grid; grid-template-columns: 24px 1fr; gap: 14px"><svg width="24" height="26" viewBox="0 0 20 25" aria-hidden="true"><path d="M3 13.5l4.6 4.5L17 8.2" fill="none" stroke="#2a4be0" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"></path></svg><div><h3 style="margin: 0; font-size: 19px; line-height: 1.35; font-weight: 700">Security checks</h3><p style="margin: 2px 0 0; color: #525c7c">Harmless attacks, leaked secrets, and hidden orders to the AI.</p></div></li><li style="display: grid; grid-template-columns: 24px 1fr; gap: 14px"><svg width="24" height="26" viewBox="0 0 20 25" aria-hidden="true"><path d="M3 13.5l4.6 4.5L17 8.2" fill="none" stroke="#2a4be0" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"></path></svg><div><h3 style="margin: 0; font-size: 19px; line-height: 1.35; font-weight: 700">The MCP rules</h3><p style="margin: 2px 0 0; color: #525c7c">Your server's messages, checked against the official specification.</p></div></li><li style="display: grid; grid-template-columns: 24px 1fr; gap: 14px"><svg width="24" height="26" viewBox="0 0 20 25" aria-hidden="true"><path d="M3 13.5l4.6 4.5L17 8.2" fill="none" stroke="#2a4be0" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"></path></svg><div><h3 style="margin: 0; font-size: 19px; line-height: 1.35; font-weight: 700">A way to fix each problem</h3><p style="margin: 2px 0 0; color: #525c7c">Why it matters, what to change, and one line that shows it again.</p></div></li><li style="display: grid; grid-template-columns: 24px 1fr; gap: 14px"><svg width="24" height="26" viewBox="0 0 20 25" aria-hidden="true"><path d="M3 13.5l4.6 4.5L17 8.2" fill="none" stroke="#2a4be0" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"></path></svg><div><h3 style="margin: 0; font-size: 19px; line-height: 1.35; font-weight: 700">A guard on GitHub</h3><p style="margin: 2px 0 0; color: #525c7c">Runs on every change. If you like, only new problems stop it.</p></div></li>
+</ul>
+<div class="card" style="padding: clamp(24px, 3vw, 36px); border-radius: 26px; background: #2a4be0; color: #ffffff; box-shadow: 0 26px 44px -30px #2a4be0">
+<div style="display: flex; align-items: center; gap: 14px; padding-bottom: 20px; border-bottom: 2px dashed rgba(255, 255, 255, 0.4)"><svg class="bell" width="46" height="46" viewBox="0 0 46 46" aria-hidden="true" style="flex: none"><circle cx="23" cy="23" r="23" fill="#ffffff" fill-opacity="0.16"></circle><path d="M12.5 28.5a10.5 10.5 0 0 1 21 0zM11 32.5h24M23 18v-3.2M20.4 13.6h5.2" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></path></svg><h3 style="margin: 0; font-size: 24px; line-height: 1.25; letter-spacing: -0.015em; font-weight: 700">Your bill</h3></div>
+<div style="display: flex; flex-direction: column; gap: 13px; padding: 20px 0">
+<div style="display: flex; align-items: baseline; gap: 10px; font-size: 17px"><span>vetto</span><span aria-hidden="true" style="flex: 1; min-width: 12px; border-bottom: 2px dotted rgba(255, 255, 255, 0.4)"></span><strong style="font-weight: 700; white-space: nowrap">$0</strong></div><div style="display: flex; align-items: baseline; gap: 10px; font-size: 17px"><span>AI tokens</span><span aria-hidden="true" style="flex: 1; min-width: 12px; border-bottom: 2px dotted rgba(255, 255, 255, 0.4)"></span><strong style="font-weight: 700; white-space: nowrap">0</strong></div><div style="display: flex; align-items: baseline; gap: 10px; font-size: 17px"><span>Test code to write</span><span aria-hidden="true" style="flex: 1; min-width: 12px; border-bottom: 2px dotted rgba(255, 255, 255, 0.4)"></span><strong style="font-weight: 700; white-space: nowrap">0 lines</strong></div><div style="display: flex; align-items: baseline; gap: 10px; font-size: 17px"><span>Account</span><span aria-hidden="true" style="flex: 1; min-width: 12px; border-bottom: 2px dotted rgba(255, 255, 255, 0.4)"></span><strong style="font-weight: 700; white-space: nowrap">not needed</strong></div><div style="display: flex; align-items: baseline; gap: 10px; font-size: 17px"><span>Time for our demo server</span><span aria-hidden="true" style="flex: 1; min-width: 12px; border-bottom: 2px dotted rgba(255, 255, 255, 0.4)"></span><strong style="font-weight: 700; white-space: nowrap">about 15 seconds</strong></div>
+</div>
+<div style="display: flex; align-items: baseline; justify-content: space-between; padding-top: 18px; border-top: 2px dashed rgba(255, 255, 255, 0.4)"><strong style="font-size: 22px; font-weight: 700">Total</strong><strong style="font-size: 46px; line-height: 1; letter-spacing: -0.03em; font-weight: 700">$0</strong></div>
+</div>
+</div>
+<p style="margin: 32px auto 0; max-width: 70ch; text-align: center; font-size: 15px; color: #525c7c; text-wrap: balance">A scan never asks an AI model anything, so it uses no tokens, however often you run it. If your own server calls a paid service, the test calls count there. In a private GitHub repository, the runs use your GitHub minutes.</p>
+</div>
 </section>
-
-<section class="wrap">
-  <h2>How vetto checks itself</h2>
-  <p>On every change it has to find the bugs planted in its own test servers, and has to report no fail on six official servers. <a href="https://github.com/mustafasabahy/vetto/blob/main/docs/precision.md">The numbers, and what they do not show</a>.</p>
+<section style="background: #ffffff">
+<div style="max-width: 1064px; margin: 0 auto; padding: 76px 24px 20px">
+<h2 style="margin: 0 0 32px; font-size: clamp(26px, 2.8vw, 34px); line-height: 1.15; letter-spacing: -0.025em; font-weight: 700">Before you try it</h2>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(400px, 100%), 1fr)); gap: 28px 64px">
+<div><h3 style="margin: 0; font-size: 18px; font-weight: 700">Does vetto use AI?</h3><p style="margin: 4px 0 0; color: #525c7c">No. It reads what your tools say they accept, and tests them with fixed rules. You can read every line of its code <a href="https://github.com/mustafasabahy/vetto">on GitHub</a>.</p></div>
+<div><h3 style="margin: 0; font-size: 18px; font-weight: 700">What if my server needs a key?</h3><p style="margin: 4px 0 0; color: #525c7c">You add the key when you run vetto. It goes to your server, and to nobody else.</p></div>
+<div><h3 style="margin: 0; font-size: 18px; font-weight: 700">Will it touch my real data?</h3><p style="margin: 4px 0 0; color: #525c7c">By default it only uses tools that read, going by what your server says about them. Tools that write or delete are skipped until you allow them. If you have a test copy, use that.</p></div>
+<div><h3 style="margin: 0; font-size: 18px; font-weight: 700">Where does my data go?</h3><p style="margin: 4px 0 0; color: #525c7c">Not to us. vetto runs on your computer and talks to your server. No account, no tracking.</p></div>
+<div><h3 style="margin: 0; font-size: 18px; font-weight: 700">Is every problem real?</h3><p style="margin: 4px 0 0; color: #525c7c">vetto tries a problem a second time before it calls it a fail, and gives you the line to see it yourself.</p></div>
+<div><h3 style="margin: 0; font-size: 18px; font-weight: 700">If it finds nothing, is my server perfect?</h3><p style="margin: 4px 0 0; color: #525c7c">No tool can promise that. The report lists what was checked and what was not. <a href="https://github.com/mustafasabahy/vetto/blob/main/docs/limits.md">See what vetto does not test</a>.</p></div>
+</div>
+</div>
 </section>
-</main>
-
-<footer class="wrap foot">
-  <span>vetto · Apache-2.0</span>
-  <a href="https://github.com/mustafasabahy/vetto">Source</a>
-  <a href="https://github.com/mustafasabahy/vetto/blob/main/docs/first-steps.md">First steps</a>
-  <a href="https://github.com/mustafasabahy/vetto/blob/main/CHANGELOG.md">What changed</a>
-  <a href="https://github.com/mustafasabahy/vetto/blob/main/docs/responsible-disclosure.md">Responsible disclosure</a>
-</footer>
-<script>
-document.querySelectorAll("[data-copy]").forEach(function (b) {
-  b.addEventListener("click", function () {
-    var t = document.getElementById(b.dataset.copy).textContent;
-    navigator.clipboard.writeText(t).then(function () { b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 1500); });
-  });
-});
-</script>
+<section style="padding: 72px 24px 0">
+<div style="box-sizing: border-box; max-width: 1112px; margin: 0 auto; padding: 56px clamp(24px, 4vw, 52px); border-radius: 26px; background: #2a4be0; color: #ffffff; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px"><h2 style="margin: 0; font-size: clamp(28px, 3.2vw, 38px); line-height: 1.15; letter-spacing: -0.025em; font-weight: 700; text-wrap: balance">See what breaks in yours.<span style="display: block; margin-top: 8px; font-size: 18px; line-height: 1.4; letter-spacing: 0; font-weight: 500">vetto is free and open source.</span></h2><a href="#try" style="padding: 15px 26px; border-radius: 10px; background: #ffffff; color: #2a4be0; font-size: 18px; font-weight: 700; text-decoration: none">Test my server</a></div>
+</section>
+<footer style="max-width: 1064px; margin: 0 auto; padding: 26px 24px 32px; display: flex; flex-wrap: wrap; gap: 8px 28px; font-size: 16px; color: #525c7c"><span style="margin-right: auto">Open source under the Apache 2.0 license</span><span style="display: flex; gap: 24px"><a href="https://github.com/mustafasabahy/vetto/blob/main/docs/first-steps.md">First steps</a><a href="https://github.com/mustafasabahy/vetto">GitHub</a></span></footer>
+</div>
+<script src="page.js"></script>
 </body>
 </html>
