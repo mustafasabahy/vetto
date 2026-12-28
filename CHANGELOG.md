@@ -6,6 +6,11 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-28
+
+What a hundred servers of other people taught vetto about itself. No check was added, so a server that passed still passes, but its verdict
+can now be NO DATA. What you have keeps working: `vetto.yaml`, `vetto.lock.json`, `uses: mustafasabahy/vetto@v0`.
+
 ### Changed
 - **vetto no longer calls a tool that sends or accepts something only because it says `readOnlyHint: true`.** That is a tool with a name like
   `send_feedback`, `submit_form` or `accept_terms`. Before, only names that delete were doubted. To test such a tool, name it:
@@ -451,7 +456,8 @@ First version.
 - A GitHub Action with `fail-on` and SARIF upload.
 - A bug zoo of servers and agents with planted bugs, documented in BUGS.md, and clean controls.
 
-[Unreleased]: https://github.com/mustafasabahy/vetto/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/mustafasabahy/vetto/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/mustafasabahy/vetto/releases/tag/v0.5.0
 [0.4.1]: https://github.com/mustafasabahy/vetto/releases/tag/v0.4.1
 [0.4.0]: https://github.com/mustafasabahy/vetto/releases/tag/v0.4.0
 [0.3.0]: https://github.com/mustafasabahy/vetto/releases/tag/v0.3.0

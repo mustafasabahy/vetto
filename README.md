@@ -102,11 +102,18 @@ Bugs that vetto helped find in public MCP servers. Every report is open:
 | Server | What went wrong | The report |
 |---|---|---|
 | Microsoft, Azure MCP | One app was drawn as two in the diagram, with no warning | [Fix sent, waiting for review](https://github.com/microsoft/mcp/issues/4461) |
+| Google, Firebase MCP | It offered three screens, and none of them opened | [Reported](https://github.com/firebase/firebase-tools/issues/11870) |
 | SAP, UI5 MCP | Valid files were called invalid, for 14 of 42 versions | [Confirmed by the UI5 team](https://github.com/UI5/mcp-server/issues/489) |
+| Google, Angular CLI MCP | With no project, an answer broke the format it had promised | [Reported](https://github.com/angular/angular-cli/issues/34983) |
+| SAP, CAP MCP | Download messages got mixed into the answers | [Reported](https://github.com/cap-js/mcp-server/issues/250) |
 | SAP, MDK MCP | Errors came back looking like normal answers | [Reported](https://github.com/SAP/mdk-mcp-server/issues/192) |
 | Nx, Nx MCP | A search with no match came back as a server error | [Reported](https://github.com/nrwl/nx-console/issues/3432) |
+| Ant Design MCP | A forgotten name got an error that did not say what was missing | [Reported](https://github.com/ant-design/ant-design-cli/issues/302) |
+| AG Grid MCP | Suggestions failed for four of its own fields | [Reported](https://github.com/ag-grid/ag-mcp/issues/6) |
+| Vuetify MCP | On a new computer, its list of files failed | [Reported](https://github.com/vuetifyjs/mcp/issues/55) |
+| Flightradar24 MCP | Without a key it stopped, and did not say why | [Reported](https://github.com/Flightradar24/fr24api-mcp/issues/8) |
 
-<sub>Found in December 2026 with an early version. Two of these four checks are not in today's version, because on other servers they raised too many false alarms. A third is back in a narrower form. These companies do not endorse vetto.</sub>
+<sub>Found in December 2026. The Microsoft, Nx, SAP UI5 and SAP MDK bugs came from an early version. Two of those four checks are not in today's version, because on other servers they raised too many false alarms. A third is back in a narrower form. These companies do not endorse vetto.</sub>
 
 ## On every change, in GitHub
 
