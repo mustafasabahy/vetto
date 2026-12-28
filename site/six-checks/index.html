@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Six things to check in your MCP server</title>
+<meta name="description" content="Your MCP server works on your computer. Six ways it can still fail for others, each from a public report, and how to check them by hand.">
+<link rel="canonical" href="https://vetto.testbot.online/six-checks/">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://vetto.testbot.online/six-checks/">
+<meta property="og:title" content="Six things to check in your MCP server">
+<meta property="og:description" content="Your MCP server works on your computer. Six ways it can still fail for others, each from a public report, and how to check them by hand.">
+<meta property="og:image" content="https://vetto.testbot.online/vetto-demo.jpg">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<div style="background: #ffffff; font-size: 17px; line-height: 1.5">
+<div style="max-width: 1160px; margin: 0 auto; padding: 0 24px">
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px clamp(12px, 2.4vw, 28px); padding: 20px 0; font-size: clamp(14.5px, 1.3vw + 10px, 16px)">
+<a href="../" style="display: flex; align-items: center; gap: 10px; margin-right: auto; font-size: 23px; font-weight: 700; letter-spacing: -0.02em; text-decoration: none"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="8" fill="#2a4be0"></rect><path d="M7 13.6l4.3 4.2L19.2 9" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path></svg>vetto</a>
+<a href="../#try" style="padding: 10px 0; text-decoration: none">How it works</a>
+<a href="../#cost" style="padding: 10px 0; text-decoration: none">What you get</a>
+<a href="https://github.com/mustafasabahy/vetto" style="padding: 10px 0; text-decoration: none">GitHub</a>
+</header>
+</div>
+<main class="article">
+<h1>Six things to check in your MCP server</h1>
+<p class="lead">It works on your computer. Here are six ways it can still fail for others. Each one comes from a public report about a real server, and you can check each one by hand.</p>
+<ol>
+<li><h2>Install the package that you published</h2><p>Your own folder has files that the package may lack, and your computer has folders that a new one does not. So run it once in an empty container, and not in your project.</p><p class="seen">One server offered three screens, and <a href="https://github.com/firebase/firebase-tools/issues/11870">their files were not in the package</a>. Another one needed <a href="https://github.com/vuetifyjs/mcp/issues/55">a cache folder that nobody had made yet</a>.</p></li>
+<li><h2>Leave out each required field</h2><p>Call each tool once without each field that it needs. The answer should name the field, so that the AI model can correct its call.</p><p class="seen"><a href="https://github.com/ant-design/ant-design-cli/issues/302">“Cannot read properties of undefined”</a> tells it nothing.</p></li>
+<li><h2>Print only MCP messages on stdout</h2><p>When a server runs over stdio, stdout is the connection. Send one request, and look at the raw output: each line has to be a JSON message. Logs belong on stderr, also those of your libraries.</p><p class="seen">In one server, <a href="https://github.com/cap-js/mcp-server/issues/250">a library wrote its download messages</a> between the answers.</p></li>
+<li><h2>Say so when a call failed</h2><p>Make a call that has to fail, and look for <code>isError: true</code> in the answer. Without it, the AI model takes the error for a result, and may tell your customer that all went well.</p><p class="seen">This is easy to miss, because the text looks right: <a href="https://github.com/SAP/mdk-mcp-server/issues/192">one example</a>.</p></li>
+<li><h2>Try it with nothing there</h2><p>No project, no rows, no match. If your tool has an <code>outputSchema</code>, the empty answer has to fit it too. Some clients refuse an answer that does not.</p><p class="seen">One tool <a href="https://github.com/angular/angular-cli/issues/34983">left out two fields that it had promised</a>, but only when there was no project.</p></li>
+<li><h2>When you cannot start, say why</h2><p>Start your server without its key. Is the reason on the screen? Without a reason there, people can only guess.</p><p class="seen">One server <a href="https://github.com/Flightradar24/fr24api-mcp/issues/8">stops without a word</a>.</p></li>
+</ol>
+<p>I build <a href="../">vetto</a>, a free tool that looks for problems like these. In the folder with your <code>.mcp.json</code>:</p>
+<pre>uvx vetto scan</pre>
+<p>It does not find everything. For the first check, the empty container is up to you.</p>
+<p class="seen">December 2026. Written with the help of AI. The reports are real, and linked. The companies in them do not endorse vetto.</p>
+</main>
+<section style="padding: 72px 24px 0">
+<div style="box-sizing: border-box; max-width: 1112px; margin: 0 auto; padding: 56px clamp(24px, 4vw, 52px); border-radius: 26px; background: #2a4be0; color: #ffffff; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px"><h2 style="margin: 0; font-size: clamp(28px, 3.2vw, 38px); line-height: 1.15; letter-spacing: -0.025em; font-weight: 700; text-wrap: balance">See what breaks in yours.<span style="display: block; margin-top: 8px; font-size: 18px; line-height: 1.4; letter-spacing: 0; font-weight: 500">vetto is free and open source.</span></h2><a href="../#try" style="padding: 15px 26px; border-radius: 10px; background: #ffffff; color: #2a4be0; font-size: 18px; font-weight: 700; text-decoration: none">Test my server</a></div>
+</section>
+<footer style="max-width: 1064px; margin: 0 auto; padding: 26px 24px 32px; display: flex; flex-wrap: wrap; gap: 8px 28px; font-size: 16px; color: #525c7c"><span style="margin-right: auto">Open source under the Apache 2.0 license</span><span style="display: flex; gap: 24px"><a href="https://github.com/mustafasabahy/vetto/blob/main/docs/first-steps.md">First steps</a><a href="https://github.com/mustafasabahy/vetto">GitHub</a></span></footer>
+</div>
+</body>
+</html>

@@ -2,7 +2,7 @@
 
 **Nobody has measured it.** There is no number here that says "vetto is right in so many cases out of 100". That would need many servers chosen at random, and people who do not know vetto to judge every finding. What follows is smaller: what ran, what came out, and what it does not show.
 
-All numbers about servers are for vetto 0.3.0, from 27 December 2026. 0.4.0 has the same checks and rules, and 0.4.1 only words one finding differently. 0.5.0 adds no check, judges some answers more mildly, and calls fewer tools. With 0.5.0 the first two rows were run again, on 28 December 2026: the same numbers. The first two rows below can be run again from the repository.
+Where a part names no other version, its numbers about servers are for vetto 0.3.0, from 27 December 2026. 0.4.0 has the same checks and rules, and 0.4.1 only words one finding differently. 0.5.0 adds no check, judges some answers more mildly, and calls fewer tools. With 0.5.0 the first two rows were run again, on 28 December 2026: the same numbers. The first two rows below can be run again from the repository.
 
 ## Servers that are right: does vetto leave them alone?
 
@@ -40,6 +40,30 @@ What this does not show:
 - We judged the findings ourselves. The authors of the servers did not.
 - **Two checks had nothing to find there.** None of the 20 gave the bare answer "Error executing tool", and none broke a `format`. So the check for a [hidden crash](oracles.md#an-error-that-hides-a-crash) and the check for a [broken format](oracles.md#output-that-breaks-only-a-format) were seen at work only on servers made for the purpose.
 - No server at an address was among them. See the next part.
+
+## A hundred servers of companies
+
+On 28 December 2026, vetto scanned 100 MCP servers that companies publish: two lists of 50 that we put together. Each one ran in a throwaway container, without a key, and with the code between 0.4.1 and 0.5.0 (commit `7427737`). Totals only here, and no names.
+
+| | |
+|---|---|
+| scanned | 100 |
+| started | 83, one of them only with an older library. The other 17 want a key or a login |
+| tools that vetto called | 809 of 1,406 |
+| tools that gave a good answer at least once | 457 |
+| servers with a fail | 12. At 9 we found the cause in their code. At 2 we saw it happen and did not find the cause. At 1 it was a detail that is not worth a report |
+| servers with a real problem, with its cause in the code | 13: these 9, 2 where vetto only had a note, and 2 that did not start |
+| looked at, and not a fault of the server | 2: once our own setup was wrong, and once the server was right to refuse |
+| mistakes of vetto that came out | 7 kinds, all corrected in 0.5.0. The worst two: it believed a tool that said it only reads and that sends something, and it said READY to 8 servers where fewer than one in four of the called tools did their work |
+
+Of the 13, somebody else had reported one before, and the authors of another had already corrected it in code that was not published yet. We reported 7 in public on the same day, so no author has answered yet.
+
+What this does not show:
+
+- We chose the servers. They are no random sample, so "13 of 100" says nothing about MCP servers in general.
+- Without a key, most of what these servers do was not tested. A server without a finding is fine only in what was tried.
+- We judged the findings ourselves, with the help of an AI model. The authors have not.
+- We did not read every note. How many of them are wrong is not known.
 
 ## Servers at an address
 
