@@ -14,6 +14,7 @@ from typing import Any
 
 from vetto.config import MCPTargetConfig, SafetyConfig
 from vetto.core.models import Risk, ToolCallRecord
+from vetto.core.toolspec import says_failed
 from vetto.safety import is_allowed
 from vetto.schema.analysis import tool_probes
 from vetto.targets.mcp_conn import MCPConnection
@@ -41,7 +42,8 @@ class Result:
 
 
 def _bad(rec: ToolCallRecord) -> str:
-    return f"{rec.tool}: {rec.protocol_error or rec.result_text or 'an error without a text'}" if rec.protocol_error or rec.is_error else ""
+    return f"{rec.tool}: {rec.protocol_error or rec.result_text or 'an error without a text'}" \
+        if rec.protocol_error or rec.is_error or says_failed(rec.result_text or "") else ""
 
 
 async def run(mcp: MCPTargetConfig, given: dict[str, dict[str, Any]], only: str | None, safety: SafetyConfig, at_once: int, seconds: float,

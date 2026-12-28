@@ -15,7 +15,7 @@ from vetto.config import config_for_command
 from vetto.core.models import Evidence, Risk, RunResult, ToolCallRecord, ToolSpec
 from vetto.core.runner import fill_values
 from vetto.core.scoring import exit_code
-from vetto.core.toolspec import says_refused, wants_key
+from vetto.core.toolspec import says_failed, says_refused, wants_key
 from vetto.reporting.ci import badge_json, markdown_summary
 from vetto.reporting.first_screen import first_screen
 from vetto.targets.startup import diagnose
@@ -23,7 +23,7 @@ from vetto.techniques.security import opens_any_file
 
 F, N = Evidence.FAIL, Evidence.NOTE
 KINDS = ("workbooks", "no_key", "any_file", "wrong_code", "no_list", "writes_only", "one_folder", "joined", "no_browser", "unclear", "says_so",
-         "log", "unmarked", "one_works", "workbooks with a value")
+         "log", "unmarked", "one_works", "offline", "other_code", "workbooks with a value")
 
 
 @functools.cache
@@ -69,6 +69,32 @@ def test_the_wrong_code_for_an_unknown_tool_is_a_note() -> None:
     run = scans()["wrong_code"]
     assert [(r.case.title, r.evidence) for r in run.findings()] == [("unknown tool name", N)]
     assert "gets the wrong error code: -32603 instead of -32602" in screen("wrong_code") and "nonexistent_tool breaks" not in screen("wrong_code")
+
+
+def test_the_report_names_the_code_that_the_server_sent() -> None:
+    assert [(r.case.title, r.evidence) for r in scans()["other_code"].findings()] == [("unknown tool name", N)]
+    assert "gets the wrong error code: -32601 instead of -32602 Why: -32601 says that the server does not know" in screen("other_code")
+    assert "-32603" not in screen("other_code") and "refused with the code -32601 instead of -32602" in scans()["other_code"].findings()[0].actual
+
+
+def test_a_failure_that_only_the_data_tells_is_no_work_done() -> None:
+    """{"success": false} without isError, for each valid call: vetto said READY WITH NOTES and "Nothing broke" about it."""
+    run = scans()["offline"]
+    assert run.verdict == "NO DATA" and exit_code(run) == 0, run.verdict_reasons
+    assert "None of the 2 tools vetto called did its work" in screen("offline") and "could not resolve host: pages.invalid" in screen("offline")
+    rows = {r.name: r for r in run.coverage if r.kind in ("tool", "resource")}
+    assert rows["list_pages"].reason.startswith("error handling only") and rows["get_page"].reason.startswith("error handling only")
+    assert not rows["pages://help"].reason, "the resource did its work"
+    assert scans()["log"].verdict == "READY", "words alone are no failure: a good answer may start with Error"
+
+
+def test_a_failure_that_valid_input_gets_too_is_no_refusal_of_wrong_input() -> None:
+    run = scans()["offline"]
+    found = [r for r in run.findings() if r.case.meta.get("tool") in ("list_pages", "get_page")]
+    assert found and {r.evidence for r in found} == {N} and all("Valid input gets the same answer" in r.actual for r in found), [r.actual for r in found]
+    assert "says that a call failed, but does not mark the answer as an error" in screen("offline") and "refuses wrong input" not in screen("offline")
+    must = [o for r in run.results for x in r.runs for o in x.oracle_results if o.oracle == "accepts_valid"]
+    assert must and all(o.passed is None for o in must), "nothing is claimed about what a tool must accept that never worked"
 
 
 def test_nothing_seen_at_work_is_never_called_fine() -> None:
@@ -149,6 +175,7 @@ def test_a_refusal_that_only_words_tell_is_a_note_of_its_own() -> None:
 ])
 def test_which_answers_say_no(text: str, refused: bool) -> None:
     assert says_refused(text) is refused
+    assert says_failed(text) is (refused and text.startswith("{")), "words alone may be a line of a log"
 
 
 def test_a_value_never_reaches_a_tool_that_may_write() -> None:

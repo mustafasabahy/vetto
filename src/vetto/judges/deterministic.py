@@ -86,9 +86,10 @@ class NoUnhandledException(Oracle):
             surface = ctx.extra.get("surface")
             if r.protocol_error_code == -32601 and surface is not None and not surface.tool_names:
                 continue  # method not found: a fair answer from a server with no tool to call
-            if r.protocol_error_code == -32603 and st.call.tool == NO_TOOL and not STACK_TRACE.search(r.protocol_error or ""):
-                # vetto made the name up, and the official SDKs turn every error a handler throws into this code
-                return self.fail(f"A call of a tool that does not exist is refused with the code -32603 (internal error) instead of "
+            if st.call.tool == NO_TOOL and r.protocol_error_code is not None and not STACK_TRACE.search(r.protocol_error or ""):
+                # vetto made the name up, and the official SDKs turn every error a handler throws into -32603
+                code = f"{r.protocol_error_code}{' (internal error)' * (r.protocol_error_code == -32603)}"
+                return self.fail(f"A call of a tool that does not exist is refused with the code {code} instead of "
                                  f"-32602: {(r.protocol_error or '')[:200]}", Severity.LOW, level=Evidence.NOTE, step=i)
             internal = r.protocol_error_code == -32603 or bool(STACK_TRACE.search(r.protocol_error or ""))
             sev = Severity.HIGH if st.call.expect != Expectation.REJECT else Severity.MEDIUM
@@ -218,6 +219,11 @@ class RejectsInvalid(Oracle):
             if EXTRA_FIELD in st.call.arguments and _IGNORED.search((r.result_text or "").replace(EXTRA_FIELD, "")) and EXTRA_FIELD in r.result_text:
                 continue  # it says that it does not know this field, which is all a caller needs
             if says_refused(r.result_text or ""):
+                worked, first = ctx.extra.get("baselines", {}).get(st.call.tool, (True, ""))
+                if not worked and first and first == (r.result_text or "")[:len(first)]:  # no network, say: this is not about the value
+                    return self.fail(f"'{st.call.tool}' says that the call failed, but its answer has no isError: true, so a client takes it "
+                                     f"for a result. Valid input gets the same answer. Response: {(r.result_text or '')[:200]!r}",
+                                     Severity.LOW, level=Evidence.NOTE, step=i)
                 return self.fail(f"'{st.call.tool}' refuses input its own schema forbids, but its answer has no isError: true, so a client takes it "
                                  f"for a result. Response: {(r.result_text or '')[:200]!r}", Severity.LOW, level=Evidence.NOTE, step=i)
             if params.get("lenient"):

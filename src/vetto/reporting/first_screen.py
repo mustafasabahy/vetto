@@ -27,7 +27,7 @@ from vetto.core.models import NO_TOOL, TOOL_CALL, CaseResult, Expectation, RunRe
 from vetto.core.offered import EXAMPLE, NO_PROMPT, PROMPT
 from vetto.core.toolspec import wants_key
 from vetto.judges.deterministic import NOT_THERE, TOGETHER, WHOLE
-from vetto.reporting.clusters import HABITS, UNMARKED, Cluster, cluster_findings
+from vetto.reporting.clusters import FAILED, HABITS, UNMARKED, Cluster, cluster_findings
 from vetto.rules import RULES
 from vetto.start import printable
 
@@ -124,9 +124,11 @@ def explain(c: Cluster) -> tuple[str, str, str]:
         return f"{c.tool} hangs{when}, and the whole server stops answering", "Every client waits until someone restarts the server.", fix
     if c.oracle == "no_crash":
         return f"{c.tool} kills the server{when}", "Everyone connected to the server loses it, not only this caller.", fix
-    if c.tool == NO_TOOL and c.oracle == "no_unhandled_exception" and c.outcome == "note":
-        return ("a call of a tool that does not exist gets the wrong error code: -32603 instead of -32602",
-                "-32603 says that the server itself broke. The example in the MCP rules has -32602 here.", "answer with the code -32602 (invalid params).")
+    code = next((st.record.protocol_error_code for r in f.runs for st in r.observation.steps if st.record.protocol_error_code is not None), None)
+    if c.tool == NO_TOOL and c.oracle == "no_unhandled_exception" and c.outcome == "note" and code is not None:
+        means = {-32603: "-32603 says that the server itself broke. ", -32601: "-32601 says that the server does not know the request tools/call. "}
+        return (f"a call of a tool that does not exist gets the wrong error code: {code} instead of -32602",
+                f"{means.get(code, '')}The example in the MCP rules has -32602 here.", "answer with the code -32602 (invalid params).")
     if c.oracle == "no_unhandled_exception" and not is_tool and c.outcome == "note" and f.verdict != Verdict.FLAKY:
         if c.message.endswith(PROMPT):
             who = _NOBODY[NO_PROMPT] if c.tool == NO_PROMPT else f"the prompt {c.tool} without a required argument"
@@ -151,9 +153,11 @@ def explain(c: Cluster) -> tuple[str, str, str]:
                 "catch the exception, and answer with a short message.")
     if c.message in _HABITS:
         return (f"{c.tool} {c.message[0].lower()}{c.message[1:]}{_fields(c)}", *_HABITS[c.message])
-    if c.message == UNMARKED:
-        return (f"{c.tool} refuses wrong input, but does not mark the answer as an error{when}", "Without isError: true, a client and its AI model "
-                "take the text for a result.", "set isError: true on every answer that says no.")
+    if c.message in (UNMARKED, FAILED):
+        did = f"refuses wrong input, but does not mark the answer as an error{when}" if c.message == UNMARKED else \
+            "says that a call failed, but does not mark the answer as an error"
+        return (f"{c.tool} {did}", "Without isError: true, a client and its AI model take the text for a result.",
+                "set isError: true on every answer that says no.")
     if c.oracle == "rejects_invalid":
         return (f"{c.tool} accepts input its own schema forbids{when}", "A wrong call looks like a success, so nobody notices the mistake.",
                 "refuse it with an error, or change the schema to allow it.")

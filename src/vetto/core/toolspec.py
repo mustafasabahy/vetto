@@ -217,9 +217,13 @@ _REFUSED = re.compile(r"(?i)[\W_]*(((input )?validation |type|value )?error|exce
 
 def says_refused(text: str) -> bool:
     """An answer that is in words a refusal. Asked only about input that the schema forbids: a log reader may say "Error: ..." too."""
+    return bool(_REFUSED.match(text.split("[server stderr]")[0].strip())) or says_failed(text)
+
+
+def says_failed(text: str) -> bool:
+    """A JSON object that says that the call failed, such as {"success": false}. A server that sends this without isError did no
+    work, so vetto never counts it as a good answer. Only the words "Error: ..." are not enough for that."""
     body = text.split("[server stderr]")[0].strip()
-    if _REFUSED.match(body):
-        return True
     try:
         data = json.loads(body) if body.startswith("{") else None
     except (ValueError, RecursionError):
@@ -232,8 +236,8 @@ class Seen:
     """What the answers of one tool looked like over the whole scan, generated and baseline calls together."""
 
     answers: int = 0  # any result, isError included
-    accepted: int = 0  # results without isError
-    structured: int = 0  # accepted results with structuredContent
+    accepted: int = 0  # results that do not say that the call failed, with isError or in the data
+    structured: int = 0  # results without isError that have structuredContent
     content: tuple[str, dict[str, Any], str] | None = None  # first problem: (problem, arguments, response text)
     mirror: tuple[str, dict[str, Any], str] | None = None
     silent: dict[str, Any] | None = None  # the arguments of the first error that says nothing, see crashlog.py
@@ -250,8 +254,9 @@ class Seen:
             self.content = (p, args, rec.result_text[:200])
         if rec.is_error or wants_key(rec):
             return
-        self.accepted += 1
-        self.good = args if self.good is None else self.good
+        if not says_failed(rec.result_text or ""):
+            self.accepted += 1
+            self.good = args if self.good is None else self.good
         if answer.raw.get("structuredContent") is not None:
             self.structured += 1
             if self.mirror is None and (p := mirror_problem(answer.raw)):

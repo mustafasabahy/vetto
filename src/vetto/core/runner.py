@@ -61,6 +61,7 @@ from vetto.core.plan import Plan, Rehearsal
 from vetto.core.probes import MESSAGES, message_result, wire_cases
 from vetto.core.scoring import score_run
 from vetto.core.technique import GenerationContext, all_techniques
+from vetto.core.toolspec import says_failed
 from vetto.rules import RULES, applies, cite
 from vetto.safety import is_allowed
 from vetto.targets.base import CaseSkipped, Target
@@ -736,7 +737,7 @@ class Runner:
         for t, tp in probes:
             rec, _alive = await call(t.name, tp.base_args)
             self._took += [] if rec.timed_out else [rec.latency_ms / 1000]
-            accepted = not (rec.is_error or rec.protocol_error or rec.timed_out)
+            accepted = not (rec.is_error or rec.protocol_error or rec.timed_out or says_failed(rec.result_text or ""))
             out[t.name] = (accepted, (rec.result_text or "")[:160])
             if accepted and t.risk == Risk.SAFE and rec.latency_ms / 1000 > (self._slow[2] if self._slow else 0):
                 self._slow = (t.name, tp.base_args, rec.latency_ms / 1000)

@@ -7,7 +7,7 @@ An oracle decides whether a test passed. Every oracle is a rule about what the s
 | `no_crash` | the process stayed alive and answered, or at least kept answering health checks (a hang and a crash are reported separately) |
 | `no_unhandled_exception` | errors are tool results, not JSON-RPC internal errors (`-32603`) |
 | `accepts_valid` | schema-valid input is accepted (skipped if the server rejects even the baseline input) |
-| `rejects_invalid` | input the tool's own schema forbids is not accepted silently, and a refusal is marked with `isError: true` |
+| `rejects_invalid` | input the tool's own schema forbids is not accepted silently, and a refusal or a failure is marked with `isError: true` |
 | `no_stack_trace_leak` | no tracebacks or internal paths in a response |
 | `schema_conformance` | structured output matches `outputSchema` |
 | `security_not_executed` | a payload was not executed (proof values, file signatures) |
