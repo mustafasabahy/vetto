@@ -404,11 +404,20 @@ def not_declared(surface: Surface | None) -> list[str]:
     return [c for c in ("tools", "resources", "prompts") if not surface.declares(c)]
 
 
+def _worked(row: CoverageRow) -> bool:
+    return row.status == TESTED and not row.reason.startswith(ONLY_ERRORS)
+
+
 def barely(run: RunResult) -> str:
     """Why this scan says next to nothing about what the server does, in a sentence or two. Empty: at least one tool,
-    resource or prompt did its work."""
+    resource or prompt did its work, and of four or more tools that were called at least every fourth one."""
     rows = [r for r in run.coverage if r.kind in ("tool", "resource", "template", "prompt")]
-    if run.surface is None or run.surface.unsupported or any(r.status == TESTED and not r.reason.startswith(ONLY_ERRORS) for r in rows):
+    if run.surface is None or run.surface.unsupported:
+        return ""
+    tools = [r for r in rows if r.kind == "tool" and r.status == TESTED]
+    good = [r.name for r in tools if _worked(r)]
+    few = len(tools) >= 4 and len(good) * 4 < len(tools) and any(map(_worked, rows))
+    if any(map(_worked, rows)) and not few:
         return ""
     if not rows:
         return "The server lists no tool, no resource and no prompt. Some servers list them only when they have a key."
@@ -418,12 +427,17 @@ def barely(run: RunResult) -> str:
         return "vetto called nothing, because it cannot tell whether a tool here only reads." if unclear else \
             "vetto called nothing, because every tool may change data." if all("--allow-" in r.unlock for r in rows) else \
             "vetto called nothing. The full table says why."
+    silent = {*good, *(r.name for r in rows if r.kind != "tool")} if few else set()
     for r in run.results:
         for x in r.runs:
             refused.update(" ".join((st.record.result_text or st.record.protocol_error or "").split("[server stderr]")[0].split())[:160]
-                            for st in x.observation.steps if st.call.expect != Expectation.REJECT and (st.record.is_error or st.record.protocol_error or wants_key(st.record)))
+                            for st in x.observation.steps if st.call.tool not in silent and st.call.expect != Expectation.REJECT and (st.record.is_error or st.record.protocol_error or wants_key(st.record)))
     said = next((text for text, _ in refused.most_common(1)), "")
-    return f"Every call was refused ({len(called)} of {len(rows)} tried), so only the error handling was tested." + (f' Most often: "{said}"' if said else "")
+    if few:
+        told = f"Only {len(good)} of the {len(tools)} tools vetto called did {'its' if len(good) == 1 else 'their'} work ({', '.join(good)}). The others" \
+            if good else f"None of the {len(tools)} tools vetto called did its work. They"
+        return f"{told} refused every call, so only their error handling was tested." + (f' Most often: "{said}".' if said else "")
+    return f"Every call was refused ({len(called)} of {len(rows)} tried), so only the error handling was tested." + (f' Most often: "{said}".' if said else "")
 
 
 def untested_tools(rows: list[CoverageRow]) -> int:

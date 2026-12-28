@@ -47,8 +47,8 @@ def score_run(run: RunResult) -> None:
         run.verdict = "READY"
         run.verdict_reasons = [f"All {len(decided)} decided tests passed."]
     if decided and (nothing := barely(run)):  # a green word would claim something about a server nobody has seen at work
-        run.verdict = "NO DATA" if run.verdict == "READY" else run.verdict
-        run.verdict_reasons = [nothing] if run.verdict == "NO DATA" else [*run.verdict_reasons, nothing]
+        run.verdict = "NO DATA" if run.verdict != "NOT READY" else run.verdict
+        run.verdict_reasons = [nothing, *(run.verdict_reasons if findings else [])] if run.verdict == "NO DATA" else [*run.verdict_reasons, nothing]
     if decided and (left := untested_tools(run.coverage)):
         run.verdict_reasons.append(f"{left} tool(s) were not tested. The coverage table says why.")
 

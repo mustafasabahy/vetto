@@ -10,7 +10,7 @@ A report that only lists findings hides what was never tried. So every report en
 
 The first screen of a scan shows it in a few lines: how many of each kind were tested, and why the others were not. The full table is in the terminal with `--details` or `vetto show`, in `summary.md` (so also in the GitHub job summary) and in `run.json` under `coverage`, where each item has its own row. The terminal and `summary.md` put items with the same status and reason on one line. There is no percentage and no grade: "80% covered" would hide which 20% was not. What vetto has no check for at all is on [one page](limits.md).
 
-When no tool, resource or prompt was seen at work, vetto does not call the server fine. The first screen says that it could not really test it, with the reason and the next step (a real value, or a key), and without a finding the verdict is NO DATA. The exit code stays 0, because nothing was found.
+When no tool, resource or prompt was seen at work, vetto does not call the server fine. The first screen says that it could not really test it, with the reason and the next step (a real value, or a key), and without a fail the verdict is NO DATA. The same holds when vetto called four tools or more and fewer than one in four did its work: one good answer says little about the others. What vetto noted is still listed, and the exit code stays 0, because nothing broke.
 
 ## What gets a row
 

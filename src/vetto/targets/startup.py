@@ -6,8 +6,10 @@ status, what the server printed. When that does not say why, neither does vetto.
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import shlex
 import shutil
 import sys
 from pathlib import Path
@@ -37,12 +39,18 @@ _KEY_ERROR = re.compile(rf"KeyError: ['\"]({_VARIABLE})['\"]")
 _UNSET = re.compile(r"(?i)\b(not (been )?(set|found|provided|defined|configured|specified)|required|requires|missing|undefined|"
                     r"must (be|set|provide)|please (set|provide|export|define|specify)|no [\w ]{1,40} (set|provided|given|specified|configured)|"
                     r"unset|is empty)\b")
+# a name of one word is a variable only where the text calls it one: "The environment variable SERVER is not set"
+_ONE_WORD = re.compile(r"environment variables? ['\"`]?([A-Z][A-Z0-9]{2,})\b(?!_)|(?<![A-Z] )(?<![\w-])['\"`]?([A-Z][A-Z0-9]{2,})['\"`]? environment variable")
+_NO_VALUE = re.compile(r"\"path\": \[\s*\"([A-Z][A-Z0-9_]+)\"\s*\],\s*\"message\": \"(?:[^\"]*undefined|Required)\"")  # zod, the checker of many Node.js servers
 _OPTIONAL = re.compile(r"(?i)\b(default|optional|falling back|using)\b")
 _KEY_WANTED = re.compile(r"(?i)\b(missing|no|requires?( an?)?|provide( an?)?|set( an?)?|need(s|ed)?( an?)?) (valid )?(api[ _-]?key|"
                          r"access token|api[ _-]?token|credentials)\b|\b(api[ _-]?key|access token|api[ _-]?token|credentials)\b"
                          r".{0,30}\b(required|missing|not (set|found|provided|configured))\b")
 _LOGIN = re.compile(r"(?i)\b(not (logged|signed) in|(please|must|need to) (log|sign) ?in|log ?in required|not authenticated|"
-                    r"authentication required|unauthori[sz]ed)\b")
+                    r"authentication required|unauthori[sz]ed|no (valid )?(authori[sz]ation|auth|session|login) token)\b")
+_BAD_WORD = re.compile(r"(?im)^[^\w\n]{0,12}(?:[\w.-]{1,60}: )?(?:error: ?)?((?:unknown|unrecogni[sz]ed|unexpected|no such) (?:flag|option|argument|command)s?\b.{0,80})$"
+                       r"(?=\s*(?:\Z|(?:usage|options|commands|flags|try|run|see|for|did you)\b))")
+_MISFIT = re.compile(r"cannot import name '\w+' from '(\w+)[\w.]*' \([^)\n]*[/\\]site-packages[/\\]")
 _COLOR = re.compile(r"\x1b\[[\d;]*m")
 _MODULE = re.compile(r"(?m)(?:^|: )No module named '?([\w.]+)'?")
 _NODE_MODULE = re.compile(r"Cannot find (?:module|package) '([^'\n]+)'")
@@ -53,10 +61,33 @@ _TRACEBACK = re.compile(r"^[ |+]*Traceback \(most recent call last\):\n((?:[ \t|
 
 
 # what may stand below the error that ended a server: the rest of its message, stack frames, advice, a farewell
-_BELOW = re.compile(r"(?i)\s|at |- |[)}\]]|require stack|node\.js v|npm (error|err!|notice|warn)|\W*(please|see|set|get|visit|for|run|"
-                    r"export|usage|use|try|add|create|hint|example)\b(?!.*\b(error|failed|refused|denied|timed out)\b)|.*\b(exiting|shutting down|stopping|stopped|goodbye)\b")
+_BELOW = re.compile(r"(?i)\s|at |- |\d+[.)] |[\w ]{3,40}:$|invalid (configuration|config|options)\W*$|[)}\]]|require stack|node\.js v|npm (error|err!|notice|warn)|\W*(please|see|set|get|visit|for|run|"
+                    r"read|export|usage|use|try|add|create|hint|example)\b(?!.*\b(error|failed|refused|denied|timed out)\b)|.*\b(exiting|shutting down|stopping|stopped|goodbye)\b")
 _NOT_THE_END = re.compile(r"\b(INFO|DEBUG|TRACE|NOTICE|WARN(ING)?)\b|(?i:^\W*(info|debug|trace|notice|warn(ing)?)\b|\"level\": ?\"(info|debug|"
                           r"warn)|fall(ing|s)? ?back|continuing|skipp(ed|ing)|ignor(ed|ing)|disabled)")
+
+
+def _plain(stderr: str) -> str:
+    """The same lines without what a logger puts around them: a line of JSON becomes its level and its message. When the program
+    ended itself (SystemExit), the stack trace of that says nothing, and what it wrote before does."""
+    out = []
+    for line in stderr.splitlines():
+        if line.startswith("{") and line.endswith("}"):
+            try:
+                d = json.loads(line)
+            except (ValueError, RecursionError):
+                d = {}
+            more = d.get("data") if isinstance(d.get("data"), dict) else {}
+            said = next((x for x in (more.get("message"), d.get("message"), d.get("msg"), d.get("text")) if isinstance(x, str)), "")
+            level = d.get("level")
+            if isinstance(level, int):  # pino: 30 is info, 50 an error
+                level = "error" if level >= 50 else "info"
+            line = f"{level.upper()} {said.strip()}" if said and isinstance(level, str) else said.strip() or line
+        out.append(re.sub(r"^\[(ERROR|WARN(?:ING)?|INFO|DEBUG)[:\]][\w-]*\]? ", r"\1 ", line))
+    if re.search(r"^[ |+]*SystemExit\b.*\n?[ |+-]*\Z", "\n".join(out), re.M):
+        at = next((i for i, x in enumerate(out) if re.match(r"[ |+]*(Exception Group )?Traceback \(most recent call last\)", x)), 0)
+        out = out[:at] or out
+    return "\n".join(out)
 
 
 def last_error(stderr: str) -> str:
@@ -65,7 +96,7 @@ def last_error(stderr: str) -> str:
     block: list[str] = []
     for line in reversed(stderr.splitlines()):
         line = re.sub(r"^[ |+-]*[|+][ |+-]*", "", line).rstrip()  # the frame around the errors of a task group
-        below = _BELOW.match(line)
+        below = _BELOW.match(re.sub(r"^ERROR ", "", line))
         if line and not below and _NOT_THE_END.search(line):
             return ""
         block += [line] if line else []
@@ -94,10 +125,13 @@ def _named(stderr: str) -> str:
 
 def missing_variables(text: str, given: dict[str, str] | None = None) -> list[str]:
     """Environment variables a program says it lacks: only names it wrote itself, next to words that say so."""
-    names = _KEY_ERROR.findall(text)
+    names = _KEY_ERROR.findall(text) + _NO_VALUE.findall(text)
     for line in text.splitlines():
-        if _UNSET.search(re.sub(_VARIABLE, "", line)) and not _OPTIONAL.search(line):
+        rest = re.sub(_VARIABLE, "", line)
+        if (_UNSET.search(rest) or _KEY_WANTED.search(rest)) and not _OPTIONAL.search(line):
+            names += [a or b for a, b in _ONE_WORD.findall(line)]
             names += re.findall(rf"(?<![\w./-]){_VARIABLE}(?![\w/-])", line)
+    names = [n for n in names if not (n.endswith("_FILE") and n.removesuffix("_FILE") in names)]  # another way to give the same value
     return [n for n in dict.fromkeys(names) if not (given or {}).get(n) and not n.startswith(("ERR_", "NODE_", "MODULE_"))][:5]
 
 
@@ -131,9 +165,10 @@ def diagnose(e: BaseException, cfg: MCPTargetConfig, *, stderr: str = "", printe
     if cfg.transport == "http":
         return _http(e, cfg, status, web_page, moved, waited)
     stderr = _COLOR.sub("", stderr)
-    argv, said = cfg.argv(), last_error(stderr)
+    argv, plain = cfg.argv(), _plain(stderr)
+    said = last_error(plain)
     if code and not said:
-        said = _named(stderr)
+        said = _named(plain)
     if len(said.splitlines()) > 5 and (start := _start(stderr.splitlines())):
         stderr = start
     program = Path(argv[0]).name.removesuffix(".exe").removesuffix(".cmd")
@@ -147,6 +182,8 @@ def diagnose(e: BaseException, cfg: MCPTargetConfig, *, stderr: str = "", printe
                             "start it with its interpreter, for example: python server.py, or node server.js.")
     if m := _NO_FILE.search(said):
         return StartFailure(f"Python did not find the file {m.group(1)}.", "check the path of the script.", stderr)
+    if program == "uvx" and (failure := _uvx(argv, said, stderr)):
+        return failure
     if m := _MODULE.search(said):
         exe = os.path.abspath(shutil.which(argv[0]) or argv[0])
         whose = "vetto's own Python" if exe.startswith(os.path.abspath(sys.prefix) + os.sep) else "the Python that started it"
@@ -162,6 +199,9 @@ def diagnose(e: BaseException, cfg: MCPTargetConfig, *, stderr: str = "", printe
         where = "npm" if program == "npx" else "PyPI"
         return StartFailure(f"{where} has no package that can be run as '{next(a for a in [*argv[1:], '?'] if not a.startswith('-'))}'.",
                             f"check the name on {'https://www.npmjs.com' if program == 'npx' else 'https://pypi.org'}.", stderr)
+    if code and (m := _BAD_WORD.search(stderr)):
+        return StartFailure(f"The server does not know a part of the command: {m.group(1).strip()}",
+                            "correct the command. The same command with --help lists what it takes.", stderr)
     if missing := missing_variables(said, cfg.env):
         return StartFailure(f"The server says that {' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} not set.",
                             "give it a value: " + " ".join(f"--env {n}=<value>" for n in missing), stderr, missing=missing)
@@ -187,6 +227,26 @@ def diagnose(e: BaseException, cfg: MCPTargetConfig, *, stderr: str = "", printe
     how = "It ended" + ("" if code in (None, -15, -9) else f" with exit code {code}")
     return StartFailure(f"{how} before it answered, and vetto cannot tell why.",
                         "read its last lines below." if stderr.strip() else f"run it yourself and look at what it does: {cfg.label()}", stderr)
+
+
+def _uvx(argv: list[str], said: str, stderr: str) -> StartFailure | None:
+    """uvx installs what the package asks for, so another Python is no help: the package asks for too little or for the wrong version."""
+    module, misfit = _MODULE.search(said), _MISFIT.search(said)
+    top, _, inner = (module.group(1) if module else "").partition(".")
+    own = {re.sub(r"[-.]", "_", re.split(r"[@=<>\[]", a)[0]).lower() for a in argv[1:] if not a.startswith("-")}
+    if misfit and misfit.group(1).lower() in own:
+        return None  # a mistake of its own
+    if misfit or (inner and top.lower() not in own):
+        name = misfit.group(1) if misfit else top
+        older = f"{name}<2" if name == "mcp" else f"{name}<VERSION"
+        return StartFailure(f"This package does not work with the version of '{name}' that uvx installed with it.",
+                            f"try an older one: {shlex.join(['uvx', '--with', older, *argv[1:]])}  The author can limit the version in the package.", stderr)
+    if module and not inner:
+        return StartFailure(f"This package needs the Python package '{top}', and does not bring it along.",
+                            f"add the package that has it: uvx --with <package> {shlex.join(argv[1:])}", stderr)
+    if module:
+        return StartFailure(f"This package is not complete: its own module '{module.group(1)}' is missing.", "try another version, and tell its author.", stderr)
+    return None
 
 
 def _right_python(argv: list[str], program: str) -> str:
