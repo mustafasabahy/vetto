@@ -46,8 +46,8 @@ PLANTED: list[tuple[str, str, dict[str, Evidence]]] = [
     ("result_and_error", NEW, {"RPC-RESP-002": F}),
     ("no_message", NEW, {"RPC-ERR-001": F, "VER-002": N}),
     ("code_text", NEW, {"RPC-ERR-002": F}),
-    ("own_code", NEW, {"RPC-CODE-001": F, "instead of a tool result with isError": N}),
-    ("own_code", MID, {"instead of a tool result with isError": N}),  # the codes are reserved from 2026-07-28 on
+    ("own_code", NEW, {"RPC-CODE-001": F, "with the code -32050 instead of -32602": N}),
+    ("own_code", MID, {"with the code -32050 instead of -32602": N}),  # the codes are reserved from 2026-07-28 on
     ("null_id", MID, {"RPC-ID-001": F}),
     ("no_result_type", NEW, {"RPC-RT-001": F, "does not match the MCP schema": N}),
     ("anonymous", NEW, {"META-003": N}),

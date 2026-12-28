@@ -87,6 +87,7 @@ HEADLINES = {
 
 
 UNMARKED = "Refuses wrong input, but does not mark the answer as an error"
+FAILED = "Says that a call failed, but does not mark the answer as an error"
 
 
 def headline(oracle: str, actual: str) -> str:
@@ -96,7 +97,7 @@ def headline(oracle: str, actual: str) -> str:
             return "Too slow: no answer within the timeout"
         return "Hangs and stops answering" if "hang" in low else "Server process crashes"
     if oracle == "rejects_invalid" and "no isError: true" in actual:
-        return UNMARKED
+        return FAILED if "says that the call failed" in actual else UNMARKED
     if oracle == "rejects_invalid":
         label = actual.partition("(lenient: ")[2]
         if label:

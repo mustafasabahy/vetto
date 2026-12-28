@@ -38,6 +38,8 @@ def call(i, name):
         text = "the answer of somebody else"
     if crowd > 1 and habit == "refuses":
         return say(i, result={"content": [{"type": "text", "text": "database is locked"}], "isError": True})
+    if habit == "offline" and name == "get_weather":
+        return say(i, result={"content": [{"type": "text", "text": json.dumps({"success": False, "error": "no network"})}]})
     if crowd > 1 and habit == "dies":
         os._exit(3)
     say(i, result={"content": [{"type": "text", "text": text}]})
@@ -91,6 +93,11 @@ def test_what_goes_wrong_only_in_a_crowd(pc: Computer, habit: str, says: str) ->
 def test_a_server_that_dies_is_not_started_again(pc: Computer) -> None:
     code, out, log = loaded(pc, "dies")
     assert code == 1 and "The server died." in out and log == ["started"], out
+
+
+def test_a_tool_that_fails_alone_is_left_out_also_when_only_the_data_says_so(pc: Computer) -> None:
+    _, out, _ = loaded(pc, "offline")
+    assert "Called: clock\n" in out and "Left out: get_weather. alone it answers with an error already" in out and "no network" in out, out
 
 
 @pytest.mark.parametrize(("tool", "says"), [("delete_city", "it may change something"), ("nothing", "this server has no tool nothing")])

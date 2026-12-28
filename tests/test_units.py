@@ -436,6 +436,21 @@ def test_internal_error_is_a_fail_a_readable_protocol_error_is_a_note() -> None:
     assert fail.passed is False and fail.level is None and fail.severity == Severity.HIGH  # default level: fail
 
 
+def test_an_unknown_tool_that_gets_no_code_is_not_given_one() -> None:
+    from vetto.config import config_for_command
+    from vetto.core.models import NO_TOOL, Observation, StepOutcome, ToolCall
+    from vetto.core.oracle import OracleContext
+    from vetto.judges.deterministic import NoUnhandledException
+
+    _, case = _accept_case()
+    for code, says in ((-32601, "the code -32601 instead of -32602"), (-32603, "the code -32603 (internal error) instead of -32602"), (None, "")):
+        rec = ToolCallRecord(tool=NO_TOOL, protocol_error="gone", protocol_error_code=code)
+        obs = Observation(steps=[StepOutcome(call=ToolCall(tool=NO_TOOL, expect=Expectation.REJECT), record=rec, server_alive_after=True)])
+        reason = asyncio.run(NoUnhandledException().evaluate(case, obs, {}, OracleContext(config=config_for_command("x")))).reason
+        assert says in reason and ("instead of -32602" in reason) is bool(says), reason
+
+
+
 def test_field_description_reads_nested_fields() -> None:
     from vetto.techniques._common import field_description
 

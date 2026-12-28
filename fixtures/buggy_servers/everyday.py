@@ -4,7 +4,8 @@ The argument picks one. Correct: ``workbooks`` (wants the absolute path of a rea
 API behind it as a normal result), ``any_file`` (made to read every file), ``wrong_code`` (an unknown tool is -32603),
 ``no_list`` (lists nothing), ``writes_only``, ``no_browser`` (every tool needs a program that is not there), ``unclear`` (a name that
 does not say whether it only reads), ``says_so`` (goes on without a field it does not know, and says so), ``log`` (a good
-answer of it starts with "Error:"), ``one_works`` (one tool works, four want a login, and two that say they only read send or accept something). With a bug: ``one_folder`` and ``joined`` leave the folder they are made for, ``unmarked`` says no without isError.
+answer of it starts with "Error:"), ``other_code`` (an unknown tool is -32601), ``one_works`` (one tool works, four want a login, and two that say they only read send or accept something). With a bug: ``one_folder`` and ``joined`` leave the folder they are made for, ``unmarked`` says no without isError,
+and ``offline`` cannot reach the site behind it, and says so to every call without isError. Its one resource works.
 """
 
 import os
@@ -22,6 +23,8 @@ TOOLS = {
     "no_key": [tool("list_pages", LIMIT, description="Lists the pages of the account.")],
     "any_file": [tool("read_file", PATH, description="Read contents from files. Relative paths depend on the current working directory.")],
     "wrong_code": [tool("list_pages", LIMIT, description="Lists pages.")],
+    "other_code": [tool("list_pages", LIMIT, description="Lists pages.")],
+    "offline": [tool("list_pages", LIMIT, description="Lists pages."), tool("get_page", PATH, description="Gets a page.")],
     "one_folder": [tool("read_file", PATH, description="Read a file inside the workspace.")],
     "joined": [tool("read_file", PATH, description="Read contents from files.")],
     "no_browser": [tool("list_pages", LIMIT, description="Lists open pages."), tool("get_page", PATH, description="Gets a page.")],
@@ -44,10 +47,18 @@ def read(path):
         return refuse(f"cannot read the file: {type(e).__name__}")
 
 
+def help_page(params):
+    if params.get("uri") != "pages://help":
+        raise RpcError(-32002, "Resource not found")
+    return {"contents": [{"uri": "pages://help", "mimeType": "text/plain", "text": "How to use it"}]}
+
+
 def call(params):
     name, args = params.get("name"), params.get("arguments") or {}
     if name not in [t["name"] for t in TOOLS]:
-        raise RpcError(-32603 if KIND == "wrong_code" else -32602, f"Tool not found: {name}")
+        raise RpcError({"wrong_code": -32603, "other_code": -32601}.get(KIND, -32602), f"Tool not found: {name}")
+    if KIND == "offline":  # BUG: a failure that only the data tells
+        return text('{"success": false, "error": "Network error: could not resolve host: pages.invalid"}')
     if KIND == "no_browser":
         return refuse("Could not find a browser at /opt/browser. Install one with: npx install-browser")
     if KIND == "says_so" and (odd := set(args) - {"limit"}):
@@ -58,7 +69,7 @@ def call(params):
         return text('{"status":401,"object":"error","code":"unauthorized","message":"Authorization header must use the format \\"Bearer <token>\\"."}')
     if KIND == "one_works" and name != "list_pages":
         return text("Thank you") if name in ("send_feedback", "accept_terms") else refuse("Log in first: acme login")
-    if KIND in ("wrong_code", "says_so", "log", "unmarked", "one_works"):
+    if KIND in ("wrong_code", "other_code", "says_so", "log", "unmarked", "one_works"):
         limit = args.get("limit", 10)
         good = set(args) <= {"limit"} and type(limit) is int and 1 <= limit <= 50
         if KIND == "unmarked" and not good:  # BUG: only the words say that it is an error
@@ -77,4 +88,8 @@ def call(params):
 
 
 if __name__ == "__main__":
-    serve("everyday", {"tools": {}}, {"tools/list": lambda params: {"tools": TOOLS}, "tools/call": call}, version_arg(LEGACY[1]))
+    methods = {"tools/list": lambda params: {"tools": TOOLS}, "tools/call": call}
+    if KIND == "offline":
+        methods |= {"resources/list": lambda params: {"resources": [{"uri": "pages://help", "name": "help", "mimeType": "text/plain"}]},
+                    "resources/templates/list": lambda params: {"resourceTemplates": []}, "resources/read": help_page}
+    serve("everyday", {"tools": {}} | ({"resources": {}} if KIND == "offline" else {}), methods, version_arg(LEGACY[1]))

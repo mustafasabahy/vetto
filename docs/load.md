@@ -28,7 +28,7 @@ Any of these ends with exit code 1. Slow is only a number, unless you set a limi
 ## What it calls
 
 - Only tools that only read. A tool that may change something is left out and named.
-- With the values under `examples:` in vetto.yaml, else with values that vetto makes from the schema. A tool that answers those with an error already when alone is left out and named: give it a real value.
+- With the values under `examples:` in vetto.yaml, else with values that vetto makes from the schema. A tool that answers those with an error already when alone, or with data that says so (`{"success": false}`), is left out and named: give it a real value.
 - Only a server on this computer. vetto cannot know whose server is at another address, and many calls can hurt it or cost its owner money. If your tools call a paid or limited service, that service gets all these calls too.
 
 ## Reading the numbers

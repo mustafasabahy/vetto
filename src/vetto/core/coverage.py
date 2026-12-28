@@ -33,7 +33,7 @@ from vetto.core.models import (
 from vetto.core.offered import COMPLETE, PROMPT, READ
 from vetto.core.scenario import draft
 from vetto.core.surface import LISTS, MODERN
-from vetto.core.toolspec import wants_key
+from vetto.core.toolspec import says_failed, wants_key
 from vetto.safety import is_allowed, reads_first, slow_by_design
 from vetto.targets.http import is_local
 
@@ -251,7 +251,7 @@ def _calls(results: list[CaseResult], method: str = TOOL_CALL) -> tuple[set[str]
             for st in (st for st in x.observation.steps if st.call.method == method):
                 decided.add(st.call.tool)
                 keyless[st.call.tool] += 1 if (keyed := wants_key(st.record)) else -1
-                if not (st.record.is_error or st.record.protocol_error or st.record.timed_out or keyed):
+                if not (st.record.is_error or st.record.protocol_error or st.record.timed_out or keyed or says_failed(st.record.result_text or "")):
                     accepted.add(st.call.tool)
     return decided, {x for x in decided if x not in accepted or keyless[x] > 0}
 
@@ -409,14 +409,14 @@ def _worked(row: CoverageRow) -> bool:
 
 
 def barely(run: RunResult) -> str:
-    """Why this scan says next to nothing about what the server does, in a sentence or two. Empty: at least one tool,
-    resource or prompt did its work, and of four or more tools that were called at least every fourth one."""
+    """Why this scan says next to nothing about what the server does, in a sentence or two. Empty: at least every fourth
+    tool that was called did its work or, when no tool was called, a resource or a prompt did."""
     rows = [r for r in run.coverage if r.kind in ("tool", "resource", "template", "prompt")]
     if run.surface is None or run.surface.unsupported:
         return ""
     tools = [r for r in rows if r.kind == "tool" and r.status == TESTED]
     good = [r.name for r in tools if _worked(r)]
-    few = len(tools) >= 4 and len(good) * 4 < len(tools) and any(map(_worked, rows))
+    few = len(good) * 4 < len(tools) and any(map(_worked, rows))
     if any(map(_worked, rows)) and not few:
         return ""
     if not rows:
@@ -431,7 +431,8 @@ def barely(run: RunResult) -> str:
     for r in run.results:
         for x in r.runs:
             refused.update(" ".join((st.record.result_text or st.record.protocol_error or "").split("[server stderr]")[0].split())[:160]
-                            for st in x.observation.steps if st.call.tool not in silent and st.call.expect != Expectation.REJECT and (st.record.is_error or st.record.protocol_error or wants_key(st.record)))
+                            for st in x.observation.steps if st.call.tool not in silent and st.call.expect != Expectation.REJECT and (
+                                st.record.is_error or st.record.protocol_error or wants_key(st.record) or says_failed(st.record.result_text or "")))
     said = next((text for text, _ in refused.most_common(1)), "")
     if few:
         told = f"Only {len(good)} of the {len(tools)} tools vetto called did {'its' if len(good) == 1 else 'their'} work ({', '.join(good)}). The others" \
