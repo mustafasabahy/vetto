@@ -6,6 +6,7 @@ call, so a fail is confirmed by listing everything again in a fresh server proce
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from vetto.analysis.environment import judge
@@ -20,7 +21,7 @@ from vetto.core.models import (
     TestCase,
     ToolCall,
 )
-from vetto.core.offered import COMPLETE, READ, answer_problem, completion_values, scheme_problem
+from vetto.core.offered import COMPLETE, EXAMPLE, READ, answer_problem, completion_values, scheme_problem
 from vetto.core.oracle import Oracle, OracleContext, register
 from vetto.core.probes import END, PROBES, no_judge
 from vetto.core.surface import LISTS
@@ -187,7 +188,7 @@ class Refuses(Oracle):
 
 @register
 class OfferedAnswer(Oracle):
-    """params: mime and listed for a resource, first for the first case of a technique."""
+    """params: mime and listed for a resource, first for the first case of a technique, example when the values are the user's."""
 
     name = "offered_answer"
     description = "What the server lists can be used, and the answer is one a client can read."
@@ -204,7 +205,10 @@ class OfferedAnswer(Oracle):
                                      Severity.MEDIUM, level=Evidence.NOTE, step=i)
                 # completion may be offered for some arguments only
                 if st.call.expect == Expectation.ACCEPT and method != COMPLETE and code not in (-32601, -32603):
-                    return self.fail(f"The server offers '{name}', but {method} refuses it ({code}): {r.protocol_error[:200]}",
+                    # one --example goes to all that take a value of that name, and need not fit each of them
+                    return self.fail((f"The server refuses '{name}'{EXAMPLE}{json.dumps(st.call.arguments, ensure_ascii=False)} ({code})"
+                                      if params.get("example") else f"The server offers '{name}', but {method} refuses it ({code})")
+                                     + f": {r.protocol_error[:200]}",
                                      Severity.MEDIUM, level=Evidence.NOTE, step=i)
                 continue
             if found := answer_problem(method, name, r.raw or {}, params.get("mime"), bool(params.get("listed"))):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import shlex
+from random import Random
 
 import pytest
 from typer.testing import CliRunner
@@ -11,12 +12,27 @@ from typer.testing import CliRunner
 from tests.conftest import run as run_cfg
 from tests.conftest import scan_server, server_config
 from vetto.cli import app
-from vetto.config import Config
+from vetto.config import Config, config_for_command
 from vetto.core.coverage import SKIPPED, TESTED
-from vetto.core.models import CoverageRow, Evidence, RunResult, TargetKind, TestCase, ToolCall, Verdict
+from vetto.core.models import (
+    CoverageRow,
+    Evidence,
+    Expectation,
+    RunResult,
+    Surface,
+    SurfaceItem,
+    TargetKind,
+    TestCase,
+    ToolCall,
+    Verdict,
+)
 from vetto.core.offered import READ, answer_problem, scheme_problem
+from vetto.core.technique import GenerationContext
 from vetto.reporting.ci import md
+from vetto.reporting.first_screen import first_screen
 from vetto.rules import applies
+from vetto.schema.analysis import set_examples
+from vetto.techniques.offered import Prompts, Resources
 
 F, N = Evidence.FAIL, Evidence.NOTE
 OLD = "2025-11-25"
@@ -192,6 +208,44 @@ def test_examples_reach_prompts_and_templates() -> None:
     assert run.findings() == [] and not any("example" in n for n in run.notes), run.notes
     assert {"who": "7"} in [c.arguments for c in steps(run, "prompts/get")]
     assert {"id": "2"} in [c.arguments for c in steps(run, "resources/read")]
+
+
+def test_a_refused_example_is_not_blamed_on_the_server() -> None:
+    """--example path=notes/a.md goes to every tool, prompt and template with a `path`, and may fit only some of them."""
+    for given in ("values", "examples"):
+        cfg = server_config("clean_surface")
+        setattr(cfg, given, {"id": "99"} if given == "values" else {"note://{id}": {"id": "99"}})
+        run = run_cfg(cfg)
+        assert len(run.findings()) == 1, [f.actual for f in run.findings()]
+        f = run.findings()[0]
+        assert f.evidence == N and f.actual.startswith("""The server refuses 'note://{id}' with your example {"id": "99"} (-32602)"""), f.actual
+        text = " ".join(" ".join(line for line, _ in first_screen(run)).split())
+        assert "check the example first" in text and "A client may refuse this content" not in text, text
+        assert row(run, "template", "note://{id}").reason.startswith("error handling only")
+
+
+def test_only_values_that_all_come_from_the_user_must_be_accepted() -> None:
+    """With one value from the user and one that vetto made up, a refusal says nothing."""
+    surface = Surface(templates=[SurfaceItem(id="db://{table}/{row}", arguments=[{"name": n, "required": True} for n in ("table", "row")])],
+                      prompts=[SurfaceItem(id="greet", arguments=[{"name": "who", "required": True}, {"name": "tone"}]),
+                               SurfaceItem(id="bye", arguments=[{"name": "tone"}])])
+
+    def first(technique: str, prompt: str = "greet", **examples: str) -> tuple[Expectation, bool]:
+        cfg = config_for_command("x")
+        cfg.examples = {"db://{table}/{row}": examples} if technique == "resources" else {prompt: examples}
+        set_examples(cfg.examples)
+        ctx = GenerationContext(tools=[], config=cfg, rng=Random(1), target_kind=TargetKind.MCP_SERVER, surface=surface)
+        cases = (Resources() if technique == "resources" else Prompts()).generate(ctx)
+        case = next(c for c in cases if c.calls[0].tool == (prompt if technique == "prompts" else c.calls[0].tool))
+        set_examples({})
+        return case.calls[0].expect, bool(next(o.params for o in case.oracles if o.name == "offered_answer").get("example"))
+
+    assert first("resources", table="users") == (Expectation.ANY, False)
+    assert first("resources", table="users", row="7") == (Expectation.ACCEPT, True)
+    assert first("prompts", tone="kind") == (Expectation.ANY, False)
+    assert first("prompts", who="Ada") == (Expectation.ACCEPT, True)
+    assert first("prompts", "bye", tone="kind") == (Expectation.ACCEPT, True)
+    assert first("prompts", "bye", wrong="x") == (Expectation.ACCEPT, False)  # nothing of the user's was sent
 
 
 def test_an_example_with_a_wrong_name_is_said() -> None:

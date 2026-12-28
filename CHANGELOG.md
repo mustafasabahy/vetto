@@ -6,6 +6,11 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- When a server refuses a value from `--example` or `examples:` for a prompt or a resource template, the note now says that it was your
+  example and that you should check it first. Before, it told you to correct the server. When vetto made up one of the values, a refusal
+  is no finding any more.
+
 ## [0.4.1] - 2026-12-27
 
 ### Changed

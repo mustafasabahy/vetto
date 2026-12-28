@@ -24,7 +24,7 @@ from vetto.core.coverage import (
     not_declared,
 )
 from vetto.core.models import NO_TOOL, TOOL_CALL, CaseResult, Expectation, RunResult, Verdict
-from vetto.core.offered import NO_PROMPT, PROMPT
+from vetto.core.offered import EXAMPLE, NO_PROMPT, PROMPT
 from vetto.core.toolspec import wants_key
 from vetto.reporting.clusters import HABITS, UNMARKED, Cluster, cluster_findings
 from vetto.rules import RULES
@@ -53,6 +53,8 @@ _SAID = {"(XXE)": ("Anyone who can hand it a file can read files on this compute
          "XML entities": ("A tiny file can use up all the memory.", "turn off entity expansion in the XML parser."),
          "zip slip": ("Anyone who can hand it a file can write files on this computer.", "refuse zip members whose path leaves the folder."),
          "dropped text": ("The model works with half of the text and does not know it.", "answer with an error when something is left out."),
+         EXAMPLE: ("The example may not fit here, or the server refuses a value it should take.",
+                   "check the example first. To give only this one another value, use examples: in vetto.yaml."),
          "declares the capability but": ("A client that believes it gets an error.", "add the method, or stop declaring the capability.")}
 _PLAIN = {
     "stdout_clean": ("On this connection stdout carries the messages. Extra text can break a client.",

@@ -72,11 +72,13 @@ class Resources(Technique):
         items = {t.id: t for t in s.templates}
         for spec in ctx.offered(READ):
             base = tool_probes(spec.input_schema, spec.name).base_args
-            real = items[spec.name].confirmed or spec.name in ctx.config.examples
+            yours = ctx.config.examples.get(spec.name)
+            # with a value that vetto made up among them, a refusal says nothing
+            real = items[spec.name].confirmed or (yours is not None and set(base) <= set(yours))
             out.append(_case("resources", f"{spec.label} · read with usable values", "A client fills in the variables.",
                              [ToolCall(tool=spec.name, method=READ, arguments=base, expect=ACCEPT if real else ANY)],
                              refs(*HANDLED, "offered_answer", offered_answer={
-                                 "mime": items[spec.name].mime_type, "first": not out})))
+                                 "mime": items[spec.name].mime_type, "first": not out, "example": bool(yours and real)})))
             out += _odd_values("resources", spec, base)
         # a server that lists nothing may have no resources at all, and a template that takes any uri has this one too
         if (s.resources or s.templates) and all(not t.unusable and matched(t.id, NO_RESOURCE) is None for t in s.templates):
@@ -108,7 +110,7 @@ class Prompts(Technique):
             real = set(required) <= set(ctx.config.examples.get(spec.name, {}))
             steps = [get(base, ACCEPT if real else ANY)] + ([get(full, label="with every optional argument")] if full != base else [])
             out.append(_case("prompts", f"{spec.label} · get with usable arguments", "A client shows what comes back to a model.",
-                             steps, refs(*HANDLED, "offered_answer", offered_answer={"first": not out})))
+                             steps, refs(*HANDLED, "offered_answer", offered_answer={"first": not out, "example": bool(real and base)})))
             if required:
                 out.append(_case("prompts", f"{spec.label} · missing required argument",
                                  "The list says it is required, so a call without it is the caller's mistake to be told about.",

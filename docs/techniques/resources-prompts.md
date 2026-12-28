@@ -56,6 +56,8 @@ examples:
 
 Until then the coverage table may say "error handling only: the server refused every request".
 
+`--example id=42` goes to every tool, prompt and template that takes an `id`, and one value need not fit them all: a tool may take the path `notes/a.md`, while the template `file://{+path}` needs a whole one. When the server refuses your example, the note says so and shows the value. Check that first. When only some of the values come from you and vetto made up the others, a refusal is no finding.
+
 ## Limits
 
 - One scan tests at most 50 resources, 50 templates and 50 prompts. The rest are SKIPPED in the [coverage table](../coverage.md). `runs.max_listed_items` changes the number.
