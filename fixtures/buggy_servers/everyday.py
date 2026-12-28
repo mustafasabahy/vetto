@@ -4,7 +4,7 @@ The argument picks one. Correct: ``workbooks`` (wants the absolute path of a rea
 API behind it as a normal result), ``any_file`` (made to read every file), ``wrong_code`` (an unknown tool is -32603),
 ``no_list`` (lists nothing), ``writes_only``, ``no_browser`` (every tool needs a program that is not there), ``unclear`` (a name that
 does not say whether it only reads), ``says_so`` (goes on without a field it does not know, and says so), ``log`` (a good
-answer of it starts with "Error:"). With a bug: ``one_folder`` and ``joined`` leave the folder they are made for, ``unmarked`` says no without isError.
+answer of it starts with "Error:"), ``one_works`` (one tool works, four want a login, and two that say they only read send or accept something). With a bug: ``one_folder`` and ``joined`` leave the folder they are made for, ``unmarked`` says no without isError.
 """
 
 import os
@@ -29,6 +29,9 @@ TOOLS = {
     "log": [tool("last_lines", LIMIT, description="Reads the last lines of the log.")],
     "unmarked": [tool("list_pages", LIMIT, description="Lists pages.")],
     "says_so": [tool("list_pages", {**LIMIT}, description="Lists pages.")],
+    "one_works": [tool("list_pages", LIMIT, description="Lists pages."),
+                  *(tool(f"get_{x}", PATH, description="Reads it from the account.") for x in ("page", "owner", "theme", "menu")),
+                  tool("send_feedback", LIMIT, description="Reports how useful this was."), tool("accept_terms", description="Accepts the terms.")],
     "writes_only": [{**tool("send_mail", PATH, description="Sends a mail."), "annotations": {}}],
 }.get(KIND, [])
 
@@ -53,7 +56,9 @@ def call(params):
         return text('{"status":400,"object":"error","code":"invalid_request_url","message":"Invalid request URL."}')  # looked at before the key
     if KIND == "no_key":
         return text('{"status":401,"object":"error","code":"unauthorized","message":"Authorization header must use the format \\"Bearer <token>\\"."}')
-    if KIND in ("wrong_code", "says_so", "log", "unmarked"):
+    if KIND == "one_works" and name != "list_pages":
+        return text("Thank you") if name in ("send_feedback", "accept_terms") else refuse("Log in first: acme login")
+    if KIND in ("wrong_code", "says_so", "log", "unmarked", "one_works"):
         limit = args.get("limit", 10)
         good = set(args) <= {"limit"} and type(limit) is int and 1 <= limit <= 50
         if KIND == "unmarked" and not good:  # BUG: only the words say that it is an error

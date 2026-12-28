@@ -32,6 +32,8 @@ Three more things are different at an address:
 
 vetto calls only tools that read. It goes by what the server says about the tool (`readOnlyHint`) and then by the name. Some names can be read in two ways: in `get_order` the word "order" is a thing, but "order" is also something you do. When in doubt, vetto does not call the tool. `find_order`, `order_status`, `get_post` and `show_book` are skipped for the same reason.
 
+`readOnlyHint: true` is believed, except where the name says the opposite: a name that deletes (`delete_note`), and a name that sends something or agrees to something (`send_feedback`, `submit_form`, `accept_terms`). Such a call may change nothing on the server and still reach somebody.
+
 The coverage table lists every such tool. If it only reads, say so:
 
 ```bash

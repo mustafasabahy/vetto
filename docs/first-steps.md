@@ -94,7 +94,7 @@ The last lines it printed:
   Error: WEATHER_API_KEY is not set
 ```
 
-It knows these causes: command not found, missing file, missing Python or Node.js package, unknown npm or PyPI package, missing variable, missing key, login needed, text on stdout where messages belong, no answer in time, and for an address: login needed (401, 403), nothing at this path (404), a server error, a web page, nothing answers, an unknown host. The cause comes only from the last error the server printed. If that says none of these, vetto says that it cannot tell why.
+It knows these causes: command not found, missing file, missing Python or Node.js package, unknown npm or PyPI package, a package that does not fit a library `uvx` installed with it, an unknown flag, missing variable, missing key, login needed, text on stdout where messages belong, no answer in time, and for an address: login needed (401, 403), nothing at this path (404), a server error, a web page, nothing answers, an unknown host. The cause comes only from the last error the server printed. If that says none of these, vetto says that it cannot tell why.
 
 ## How long it takes
 

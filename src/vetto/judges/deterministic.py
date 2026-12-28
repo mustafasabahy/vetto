@@ -33,6 +33,12 @@ STACK_TRACE = re.compile(
     r"Exception in thread \"|^\s+at [\w$.]+\([\w$]+\.java:\d+\)|^panic: |^goroutine \d+ \[",
     re.MULTILINE,
 )
+_ABSENT = re.compile(r"(?i)(?<![a-z])not[ _]found\b|\b(does not exist|doesn't exist|no such (file|container|item|record|object|entry))\b|\bENOENT\b")
+_NOT_HERE = re.compile(r"(?i)\b(unrecogni[sz]ed|unexpected|unknown|additional) (key|field|propert(y|ies)|argument|parameter)s?\b")
+# why a refusal of valid input may be fine all the same
+WHOLE = "a number with a fraction"
+TOGETHER = "it may belong to another choice than the one in this call"
+NOT_THERE = "something is not there, so this may be about the data and not about the input"
 _STATE_CONFLICT = re.compile(r"(?i)\balready exists?\b|\bexists already\b|\bEEXIST\b|\bduplicate (key|entry|name)\b")
 
 
@@ -169,6 +175,16 @@ class AcceptsValid(Oracle):
                     return self.fail(f"'{st.call.tool}' rejected a value that its declared format allows "
                                      f"({st.call.label}). The server's own check is stricter than the schema: {msg}",
                                      Severity.MEDIUM, step=i)
+                field = str(case.meta.get("field") or "")
+                value = st.call.arguments.get(field)
+                if isinstance(value, float) and not value.is_integer():
+                    return self.fail(f"Valid input was rejected by '{st.call.tool}': {WHOLE} ({field}={value}), which its schema allows with type number: {msg}",
+                                     Severity.LOW, step=i)
+                if field and re.search(rf"\b{re.escape(field)}\b", msg) and _NOT_HERE.search(msg):
+                    return self.fail(f"Valid input was rejected by '{st.call.tool}'. It has the field '{field}' in its schema and does not take it here, "
+                                     f"so {TOGETHER}: {msg}", Severity.LOW, step=i)
+                if _ABSENT.search(msg):
+                    return self.fail(f"Valid input was rejected by '{st.call.tool}'. The answer says that {NOT_THERE}: {msg}", Severity.LOW, step=i)
                 return self.fail(f"Valid input was rejected by '{st.call.tool}': {msg}", Severity.HIGH, step=i)
         if not checked:
             if unknown:

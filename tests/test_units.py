@@ -148,8 +148,27 @@ def test_read_only_hint_does_not_cover_a_deletion_name() -> None:
     ("user_delete", Risk.DESTRUCTIVE),
     ("chroma_get_documents", Risk.SAFE),
     ("dropbox_list_files", Risk.SAFE),
+    # what sends or agrees to something is asked about first, whatever the server says about it
+    ("acme_send_feedback", Risk.SIDE_EFFECT),
+    ("sendReport", Risk.SIDE_EFFECT),
+    ("accept_license", Risk.SIDE_EFFECT),
+    ("slack_post_message", Risk.SIDE_EFFECT),
+    ("get_draft_and_submit", Risk.SIDE_EFFECT),
+    # and these say only what they read, run or show
+    ("blog_post_search", Risk.SAFE),
+    ("list_sent_items", Risk.SAFE),
+    ("get_send_status", Risk.SAFE),
+    ("payment_history", Risk.SAFE),
+    ("purchase_history", Risk.SAFE),
+    ("upload_status", Risk.SAFE),
+    ("upload_file", Risk.SIDE_EFFECT),
+    ("run_query", Risk.SAFE),
+    ("execute_query", Risk.SAFE),
+    ("deploy_status", Risk.SAFE),
+    ("create_chart", Risk.SAFE),
+    ("pg_locks", Risk.SAFE),
 ])
-def test_read_only_hint_is_believed_unless_the_name_leads_with_or_joins_a_deletion(name: str, risk: Risk) -> None:
+def test_read_only_hint_is_believed_unless_the_name_deletes_or_sends(name: str, risk: Risk) -> None:
     assert classify(ToolSpec(name=name, read_only_hint=True))[0] == risk
 
 
@@ -888,6 +907,7 @@ async def test_stack_trace_needs_an_exact_signature_in_an_error(text: str, is_er
     ("crash", False, Verdict.FAIL, Evidence.FAIL, False),        # a dead process stays a fail, with a remark
     ("hang", True, Verdict.FAIL, Evidence.FAIL, True),
     ("hang", False, Verdict.FLAKY, Evidence.NOTE, False),        # a busy computer looks the same: a note
+    ("silent", False, Verdict.FLAKY, Evidence.NOTE, False),      # no answer again, but this time the health check got one
     ("internal", True, Verdict.FAIL, Evidence.FAIL, True),
     ("internal", False, Verdict.FLAKY, Evidence.NOTE, False),    # -32603 only after earlier cases: a note
 ])
@@ -914,20 +934,98 @@ async def test_a_fail_must_happen_again_in_a_fresh_process(kind: str, again: boo
 
         async def execute(self, case: TestCase) -> Observation:
             bad = not self.restarted or again
-            if kind in ("crash", "hang"):
-                rec = ToolCallRecord(tool="t", protocol_error="closed", timed_out=bad and kind == "hang")
+            if kind in ("crash", "hang", "silent"):
+                rec = ToolCallRecord(tool="t", protocol_error="closed", timed_out=(bad and kind == "hang") or kind == "silent")
                 return Observation(steps=[StepOutcome(call=call, record=rec, server_alive_after=not bad)])
             rec = ToolCallRecord(tool="t", protocol_error="boom" if bad else None,
                                  protocol_error_code=-32603 if bad else None)
             return Observation(steps=[StepOutcome(call=call, record=rec)])
 
     oracle = "no_crash" if kind != "internal" else "no_unhandled_exception"
-    case = TestCase(technique="negative", title="t", rationale="r", target_kind=TargetKind.MCP_SERVER, calls=[call],
+    case = TestCase(technique="negative", title="t · x", rationale="r", target_kind=TargetKind.MCP_SERVER, calls=[call],
                     oracles=[OracleRef(name=oracle)])
     fake = Fake()
     res = await Runner(config_for_command("x")).run_case(fake, case)
     assert fake.restarted
     assert (res.verdict, res.evidence, res.confirmed) == (verdict, level, confirmed)
+    from vetto.reporting.clusters import cluster_findings
+    from vetto.reporting.first_screen import explain
+
+    what = explain(cluster_findings([res])[0])[0]
+    if kind == "silent":
+        assert "1 of 1 calls got no answer in a fresh server process either" in res.actual and "Did not happen again" not in res.actual
+        assert what == "t leaves calls without an answer (x), and once the whole server stopped answering"
+    if (kind, again) == ("hang", False):
+        assert res.actual.startswith("Did not happen again") and what == "t hung once (x), and the whole server stopped answering"
+
+
+def test_one_tool_at_work_does_not_make_a_server_fine() -> None:
+    from vetto.core.coverage import ONLY_ERRORS, CoverageRow
+    from vetto.core.models import Surface
+    from vetto.reporting.first_screen import verdict
+
+    def scored(good: int, bad: int, *found: CaseResult, kind: str = "tool") -> RunResult:
+        run = RunResult(vetto_version="t", target={}, target_kind=TargetKind.MCP_SERVER, seed=1, surface=Surface(),
+                        results=[_result(Severity.HIGH, Verdict.PASS), *found])
+        run.coverage = [CoverageRow(kind=kind, name=f"t{i}", status="TESTED", reason="" if i < good else f"{ONLY_ERRORS}: the tool refused every call")
+                        for i in range(good + bad)]
+        score_run(run)
+        return run
+
+    note = _result(Severity.LOW, evidence=Evidence.NOTE)
+    assert [scored(*n).verdict for n in ((1, 4), (1, 3), (1, 2), (3, 0), (4, 13), (4, 12))] == ["NO DATA", "READY", "READY", "READY", "NO DATA", "READY"]
+    assert "Only 1 of the 5 tools vetto called did its work (t0). The others refused every call" in verdict(scored(1, 4))
+    assert scored(1, 9, kind="resource").verdict == "READY", "one resource read is a server at work"
+    assert scored(1, 4, note).verdict == "NO DATA" and "It noted 1 thing all the same." in verdict(scored(1, 4, note))
+    assert scored(0, 2, note).verdict == "NO DATA", "a note does not make an unseen server ready"
+    assert scored(1, 4, _result(Severity.LOW)).verdict == "NOT READY", "what broke, broke"
+
+
+@pytest.mark.parametrize(("value", "answer", "severity", "advice"), [
+    (1.01, "422 Unprocessable Content", Severity.LOW, "declare the field as integer"),
+    (2.0, "422 Unprocessable Content", Severity.HIGH, "write the limit into the schema"),
+    ([1], '{"issues":[{"message":"Unrecognized key: \\"limit\\""}]}', Severity.LOW, "which fields go together"),
+    ([1], 'Unrecognized key: "other"', Severity.HIGH, "write the limit into the schema"),
+    (True, 'previous terminated container "web" not found', Severity.LOW, "nothing, if that is about your data"),
+    ("a", "error ACME_INPUT_NOT_FOUND: Cannot read the file", Severity.LOW, "nothing, if that is about your data"),
+    ("a", "HTTP 400 Bad Request", Severity.HIGH, "write the limit into the schema"),
+])
+async def test_a_refusal_that_may_be_fine_is_a_small_note(value: object, answer: str, severity: Severity, advice: str) -> None:
+    from vetto.config import config_for_command
+    from vetto.core.models import CaseRun, OracleRef, StepOutcome, ToolCall
+    from vetto.core.runner import Runner
+    from vetto.reporting.clusters import cluster_findings
+    from vetto.reporting.first_screen import explain
+
+    call = ToolCall(tool="t", arguments={"limit": value}, expect=Expectation.ACCEPT)
+    case = TestCase(technique="boundary", title="t · limit", rationale="r", target_kind=TargetKind.MCP_SERVER, calls=[call],
+                    oracles=[OracleRef(name="accepts_valid")], meta={"tool": "t", "field": "limit"})
+    obs = Observation(steps=[StepOutcome(call=call, record=ToolCallRecord(tool="t", result_text=answer, is_error=True))])
+    runner = Runner(config_for_command("x"))
+    res = runner.aggregate(case, [CaseRun(passed=False, oracle_results=await runner.evaluate(case, obs), observation=obs)], "")
+    assert (res.severity, res.evidence) == (severity, Evidence.NOTE), res.actual
+    assert advice in explain(cluster_findings([res])[0])[2]
+
+
+def test_one_cause_in_many_tools_is_counted_once() -> None:
+    from vetto.core.models import CaseRun, OracleResult
+    from vetto.reporting.first_screen import verdict
+
+    def broken(tool: str, oracle: str) -> CaseResult:
+        res = _result(Severity.HIGH, title=f"{tool} · x")
+        res.case.meta["tool"] = tool
+        res.runs = [CaseRun(passed=False, oracle_results=[OracleResult(oracle=oracle, passed=False, level=Evidence.FAIL, reason="r")], observation=Observation())]
+        return res
+
+    def said(*found: CaseResult) -> str:
+        run = RunResult(vetto_version="t", target={}, target_kind=TargetKind.MCP_SERVER, seed=1, results=list(found))
+        score_run(run)
+        return verdict(run)
+
+    internal = [broken(f"tool_{i}", "no_unhandled_exception") for i in range(3)]
+    assert said(*internal) == "vetto found 1 kind of problem in this server, in 3 places."
+    assert said(*internal, broken("tool_1", "no_crash")) == "vetto found 2 kinds of problem in this server, in 4 places."
+    assert said(internal[0], broken("tool_1", "no_crash")) == "vetto found 2 problems in this server."
 
 
 def test_a_fail_decides_over_a_more_severe_note() -> None:

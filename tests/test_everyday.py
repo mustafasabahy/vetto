@@ -23,7 +23,7 @@ from vetto.techniques.security import opens_any_file
 
 F, N = Evidence.FAIL, Evidence.NOTE
 KINDS = ("workbooks", "no_key", "any_file", "wrong_code", "no_list", "writes_only", "one_folder", "joined", "no_browser", "unclear", "says_so",
-         "log", "unmarked", "workbooks with a value")
+         "log", "unmarked", "one_works", "workbooks with a value")
 
 
 @functools.cache
@@ -82,6 +82,22 @@ def test_nothing_seen_at_work_is_never_called_fine() -> None:
         assert "could not really test this server. " in markdown_summary(run).splitlines()[2]
     assert "must be absolute" in screen("workbooks"), "in the server's own words"
     assert scans()["wrong_code"].verdict == "READY WITH NOTES"
+
+
+def test_one_tool_of_five_at_work_is_not_called_fine() -> None:
+    run = scans()["one_works"]
+    assert run.verdict == "NO DATA" and exit_code(run) == 0, run.verdict_reasons
+    assert "Only 1 of the 5 tools vetto called did its work (list_pages). The others refused every call" in screen("one_works")
+    assert 'Most often: "Log in first: acme login".' in screen("one_works")
+
+
+def test_a_tool_that_sends_or_accepts_is_not_called_because_it_says_that_it_only_reads() -> None:
+    run = scans()["one_works"]
+    called = {st.call.tool for r in run.results for x in r.runs for st in x.observation.steps}
+    assert "list_pages" in called and not called & {"send_feedback", "accept_terms"}, called
+    rows = {r.name: r for r in run.coverage}
+    assert rows["send_feedback"].status == rows["accept_terms"].status == "SKIPPED"
+    assert "although it declares readOnlyHint=true" in rows["send_feedback"].detail + rows["send_feedback"].reason
 
 
 def test_the_next_step_is_one_real_value_or_a_key() -> None:
@@ -173,10 +189,45 @@ def test_which_answers_want_a_key(text: str, wants: bool) -> None:
     ("ERROR: A connection string is required.\n\n1. As a flag\n5. In a file\n\nExample formats:\n" + "\n".join(f"  - kind{i}: x://{i}" for i in range(20)),
      "vetto cannot tell why", "ERROR: A connection string is required."),
     ("ERROR ACME_KEY not set, using the default\nINFO server stopped\n", "vetto cannot tell why", "INFO server stopped"),
+    # the last words of real servers, with other names
+    ("Error: No API key. Set ACME_API_KEY or use --key=<your-key>\n", "ACME_API_KEY is not set", "No API key"),
+    ("Error: An Acme API key is required via --api-key, ACME_API_KEY, --api-key-file, or ACME_API_KEY_FILE.\nInvalid configuration\n",
+     "says that ACME_API_KEY is not set", "Invalid configuration"),
+    ('{"message":"Fatal error when starting","level":"error","data":{"message":"The environment variable SERVER is not set","stack":"Error: x\\n at y"}}\n',
+     "says that SERVER is not set", "Fatal error when starting"),
+    ('{"message":"The environment variable SERVER is not set","level":"info"}\n', "vetto cannot tell why", "SERVER"),
+    ('{"level":30,"msg":"CACHE_DIR is not set"}\n', "vetto cannot tell why", "CACHE_DIR"),
+    ('{"level":60,"msg":"ACME_URL is not set"}\n', "says that ACME_URL is not set", "ACME_URL"),
+    ('ZodError: [\n  {\n    "code": "invalid_type",\n    "path": [\n      "ACME_URL"\n    ],\n    "message": "Invalid input: expected string, received undefined"\n  }\n]\n'
+     "    at f (x:1)\n\nNode.js v24.1.0\n", "says that ACME_URL is not set", "ACME_URL"),
+    ("[ERROR:acme] Authorization Error: No valid authorization token found\n[ERROR:acme] Recommended actions:\n[ERROR:acme] 1. Run acme init\n"
+     "[ERROR:acme] 2. Use acme session\n", "wants you to log in first", "1. Run acme init"),
+    ('{"text": "ERROR ACME_ORG and ACME_ID must be set in environment variables\\n", "record": {}}\n  + Exception Group Traceback (most recent call last):\n'
+     '  |   File "/x.py", line 12, in <module>\n  +-+---------------- 1 ----------------\n    | Traceback (most recent call last):\n'
+     '    |   File "/y.py", line 63, in f\n    |     sys.exit(1)\n    | SystemExit: 1\n    +------------------------------------\n',
+     "says that ACME_ORG and ACME_ID are not set", "ACME_ORG and ACME_ID must be set"),
+    ("Error: unknown flag: --read-only\nUsage:\n  acme [flags]\n", "a part of the command: unknown flag: --read-only", "Usage:"),
+    ("usage: acme [-h]\nacme: error: unrecognized arguments: --stdio\n", "unrecognized arguments: --stdio", "usage: acme"),
+    ("Warning: unknown option 'x' in acme.toml\nDatabase is locked\n", "vetto cannot tell why", "Database is locked"),
+    ("Unknown command 'a' was ignored\nError: port 80 is taken\n", "vetto cannot tell why", "port 80"),
 ])
 def test_why_a_server_did_not_start(printed: str, cause: str, shown: str) -> None:
     failure = diagnose(RuntimeError("closed"), config_for_command("npx -y acme").target.mcp, stderr=printed, code=1)  # type: ignore[arg-type]
     assert cause in failure.cause and shown in failure.stderr and "\x1b" not in failure.stderr, (failure.cause, failure.stderr)
+
+
+@pytest.mark.parametrize(("printed", "cause", "fix"), [
+    ("ModuleNotFoundError: No module named 'mcp.server.fastmcp'. This is mcp 2.x\n", "does not work with the version of 'mcp'", "uvx --with 'mcp<2' acme-mcp@1.0 --stdio"),
+    ("ImportError: cannot import name 'x' from 'pydantic._internal._y' (/a/lib/python3.12/site-packages/pydantic/_internal/_y.py)\n",
+     "does not work with the version of 'pydantic'", "uvx --with 'pydantic<VERSION' acme-mcp@1.0"),
+    ("ModuleNotFoundError: No module named 'yaml'\n", "needs the Python package 'yaml', and does not bring it along", "uvx --with <package> acme-mcp@1.0"),
+    ("ImportError: cannot import name 'x' from 'acme_mcp.y' (/a/lib/python3.12/site-packages/acme_mcp/y.py)\n", "vetto cannot tell why", ""),
+    ("ModuleNotFoundError: No module named 'acme_mcp.tools'\n", "its own module 'acme_mcp.tools' is missing", "try another version"),
+])
+def test_a_package_that_uvx_cannot_start(printed: str, cause: str, fix: str) -> None:
+    trace = 'Traceback (most recent call last):\n  File "/a/bin/acme-mcp", line 6, in <module>\n'
+    failure = diagnose(RuntimeError("closed"), config_for_command("uvx acme-mcp@1.0 --stdio").target.mcp, stderr=trace + printed, code=1)  # type: ignore[arg-type]
+    assert cause in failure.cause and fix in failure.fix, (failure.cause, failure.fix)
 
 
 def test_the_flag(tmp_path: Path) -> None:

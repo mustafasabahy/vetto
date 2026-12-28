@@ -127,7 +127,7 @@ Bugs that vetto helped find in public MCP servers. Every report is open:
 
 | Exit code | Meaning |
 |---|---|
-| 0 | no fail that counts. Also when nothing could be tested (verdict NO DATA) |
+| 0 | no fail that counts. Also when little or nothing could be tested (verdict NO DATA) |
 | 1 | a fail at or above `--fail-on` (default `low`) |
 | 2 | an error in vetto itself |
 | 3 | a wrong option or config, or a question that nobody was there to answer |

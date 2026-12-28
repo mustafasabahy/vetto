@@ -6,7 +6,23 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- **vetto no longer calls a tool that sends or accepts something only because it says `readOnlyHint: true`.** That is a tool with a name like
+  `send_feedback`, `submit_form` or `accept_terms`. Before, only names that delete were doubted. To test such a tool, name it:
+  `--allow-tool send_feedback`. Names such as `run_query` or `deploy_status` are believed as before.
+- The verdict is NO DATA when vetto called four tools or more and fewer than one in four did its work, and also when nothing did and there
+  are only notes. Before, one good answer was enough for READY. The exit code is still 0, and the notes are still listed.
+- One cause in many tools is counted once on the first screen: "1 kind of problem in this server, in 12 places", and not "12 problems".
+- A refusal of valid input is a small note when the answer gives a reason for doubt: a number with a fraction, a field that belongs to
+  another choice, or something that is not there. Each has advice of its own.
+
 ### Fixed
+- More reasons why a server did not start: a variable named in a line of JSON, in a list from the checker zod or before an exit without a
+  message, a name of one word (`SERVER`), an unknown flag, and a missing login token.
+- A package that `uvx` cannot start because a library is too new gets the line that helps (`uvx --with 'mcp<2' ...`). Before, vetto advised
+  another Python, which changes nothing there.
+- When calls got no answer in the second look either, and only the health check went well this time, vetto says so. Before, it said that the
+  problem did not happen again.
 - When a server refuses a value from `--example` or `examples:` for a prompt or a resource template, the note now says that it was your
   example and that you should check it first. Before, it told you to correct the server. When vetto made up one of the values, a refusal
   is no finding any more.

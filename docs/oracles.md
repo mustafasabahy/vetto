@@ -42,7 +42,7 @@ What was not tested at all is in the [coverage table](coverage.md), and what vet
 
 What follows:
 
-- **Verdict.** Any fail makes a run NOT READY. Notes alone make it READY WITH NOTES.
+- **Verdict.** Any fail makes a run NOT READY. Notes alone make it READY WITH NOTES. When vetto saw little or nothing of what the server does, it is NO DATA, with or without notes ([when](coverage.md)).
 - **Exit code.** A fail at or above `--fail-on` (default `low`) fails the run. Notes never do.
 - **SARIF.** A fail gets the level of its severity. A note is a `note`.
 - **Confirmation.** Each fail runs again, alone, in a fresh server process (up to `runs.max_confirmations`, default 40 per scan; past that, a fail is reported without it; raw messages do not count towards it). If it happens again, the report says "Happened again in a fresh server process". If it does not, it becomes a note, except a crash during a call: the process really died, so it stays a fail and the report says it may depend on earlier calls. A hang that does not happen again is a note, because a busy computer looks the same. Over HTTP, vetto cannot restart the server, so the second run goes to the same server.

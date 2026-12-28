@@ -28,6 +28,9 @@ _SIDE_EFFECT = ("create", "add", "insert", "update", "set", "write", "save", "se
 _IRREGULAR = {"send": ("sent",), "run": ("ran",), "write": ("wrote", "written"), "pay": ("paid",)}
 # two words that together are an action: "check_out", "logIn", "sign-up"
 _PHRASE = re.compile(r"\b(check|log|sign|opt) (out|in|up|on|off)\b")
+# What reaches somebody else, or agrees to something in the user's name. "post" is a thing as often as an action ("blog_post_search")
+_OUT = ("send", "submit", "publish", "upload", "accept", "approve", "decline", "reject", "pay", "purchase", "buy", "refund", "unsubscribe")
+_THING = frozenset({"status", "history", "policy", "details", "info", "limits"})  # "upload_status", "purchase_history": what these read
 _READ = ("get", "list", "read", "search", "find", "fetch", "query", "describe", "show", "count", "lookup", "check",
          "view", "stat", "peek", "inspect")
 _JOIN = frozenset({"and", "or", "then"})
@@ -113,9 +116,13 @@ def classify(tool: ToolSpec) -> tuple[Risk, str]:
         return Risk.DESTRUCTIVE, "annotation destructiveHint=true"
     if tool.read_only_hint is True:
         # Annotations are hints from the server under test, not a guarantee. A tool that says it is
-        # read-only but is named like a deletion is not trusted.
+        # read-only but is named like a deletion is not trusted, and neither is one that sends something: a call
+        # may change nothing on the server and still reach somebody. "run_query" and "deploy_status" are believed.
         if _is(_DESTRUCTIVE, _DESTRUCTIVE_FORMS, _action_words(ws, trust_reads=True)):
             return Risk.DESTRUCTIVE, f"name '{name}' suggests deletion, although it declares readOnlyHint=true"
+        if any((w in _OUT and not (w in ("upload", "purchase", "refund") and ws[-1] in _THING))
+               or (w == "post" and not any(x.startswith(_READ) for x in ws)) for w, _ in _action_words(ws, trust_reads=True)):
+            return Risk.SIDE_EFFECT, f"name '{name}' suggests that it sends or accepts something, although it declares readOnlyHint=true"
         return Risk.SAFE, "annotation readOnlyHint=true"
     candidates = _action_words(ws)
     if _is(_DESTRUCTIVE, _DESTRUCTIVE_FORMS, candidates):

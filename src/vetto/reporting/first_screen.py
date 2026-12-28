@@ -26,6 +26,7 @@ from vetto.core.coverage import (
 from vetto.core.models import NO_TOOL, TOOL_CALL, CaseResult, Expectation, RunResult, Verdict
 from vetto.core.offered import EXAMPLE, NO_PROMPT, PROMPT
 from vetto.core.toolspec import wants_key
+from vetto.judges.deterministic import NOT_THERE, TOGETHER, WHOLE
 from vetto.reporting.clusters import HABITS, UNMARKED, Cluster, cluster_findings
 from vetto.rules import RULES
 from vetto.start import printable
@@ -102,6 +103,11 @@ def _input(f: CaseResult) -> tuple[str, bool]:
     return (f" ({label})" if dot else ""), allowed
 
 
+_MAYBE_FINE = {WHOLE: "declare the field as integer, if only whole numbers make sense.",
+               TOGETHER: "say in the schema which fields go together (oneOf), or in the description.",
+               NOT_THERE: "nothing, if that is about your data. Otherwise say in the description what has to exist first."}
+
+
 def explain(c: Cluster) -> tuple[str, str, str]:
     """(what happened, why it matters, a fix) for one root cause, from its shortest example."""
     f = shortest(c)
@@ -110,6 +116,10 @@ def explain(c: Cluster) -> tuple[str, str, str]:
     fix = "check the value first, and answer with an error that says what is wrong." if not is_tool else \
         "check the input first, and answer with an error (isError: true)." if not allowed else \
         "handle this value: the tool's own schema allows it." if when else "run the line above and read what the server prints."
+    if c.oracle == "no_crash" and "hang" in f.actual and f.verdict == Verdict.FLAKY:
+        again = "leaves calls without an answer" if "got no answer" in f.actual else "hung once"
+        return f"{c.tool} {again}{when}, and {'once ' * (again != 'hung once')}the whole server stopped answering", \
+            "Every client waits until someone restarts the server.", "run the line above a few times, and look for a lock or a connection that is never given back."
     if c.oracle == "no_crash" and "hang" in f.actual:
         return f"{c.tool} hangs{when}, and the whole server stops answering", "Every client waits until someone restarts the server.", fix
     if c.oracle == "no_crash":
@@ -150,7 +160,8 @@ def explain(c: Cluster) -> tuple[str, str, str]:
     if c.oracle == "accepts_valid":
         answer = next((x for r in f.runs for st in r.observation.steps if (x := st.record.result_text or st.record.protocol_error)), "")
         return (f"{c.tool} refuses input its own schema allows{when}", "A model that follows the schema gets an error"
-                + (f': "{textwrap.shorten(answer, 90, placeholder=" …")}"' if answer else "."), "accept it, or write the limit into the schema.")
+                + (f': "{textwrap.shorten(answer, 90, placeholder=" …")}"' if answer else "."),
+                next((fix for said, fix in _MAYBE_FINE.items() if said in f.actual), "accept it, or write the limit into the schema."))
     said, quote = _QUOTE.sub("", f.actual).strip(), _QUOTE.search(f.actual)
     said = re.sub(r"(vetto made this value up\.).*", r"\1", said, flags=re.S)  # the advice after it is the fix below
     if c.oracle == "schema_conformance":
@@ -198,18 +209,22 @@ def _some(n: int, thing: str) -> str:
 
 def verdict(run: RunResult) -> str:
     clusters = cluster_findings(run.findings())
-    fails = sum(c.outcome == "fail" for c in clusters)
+    places = sum(c.outcome == "fail" for c in clusters)
+    fails = sum(group[0].outcome == "fail" for group in by_kind(clusters))
     notes = sum(group[0].outcome != "fail" for group in by_kind(clusters))
     if run.verdict == "NO DATA":
         text = "vetto could not really test this server. " + " ".join(run.verdict_reasons[:1])
+        if notes:
+            text += f" It noted {_some(notes, 'thing')} all the same."
     elif fails:
-        text = f"vetto found {_some(fails, 'problem')} in this server" + (f", and {_some(notes, 'smaller thing')} to look at" if notes else "") + "."
+        text = f"vetto found {_some(fails, 'problem') if places == fails else _some(fails, 'kind') + ' of problem'} in this server" + (
+            f", in {places} places" if places > fails else "") + (f", and {_some(notes, 'smaller thing')} to look at" if notes else "") + "."
     elif notes:
         text = f"Nothing broke. vetto noted {_some(notes, 'thing')} you may want to look at."
     else:
         text = "vetto found no problems in what it checked. The table says what that was."
-    if clusters and (nothing := barely(run)):
-        text += f" But no tool was seen at work. {nothing}"
+    if fails and (nothing := barely(run)):
+        text += f" But that is about its errors: vetto saw little or nothing of what it does. {nothing}"
     if left := len(cut(run)):
         text += f" The time limit left out {left} of {len(run.results)} checks: --full runs them all."
     if known := len(run.suppressed_findings()):

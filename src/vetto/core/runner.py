@@ -847,6 +847,11 @@ class Runner:
             return
         res.verdict = Verdict.FLAKY
         res.evidence = Evidence.NOTE
+        silent = sum(st.record.timed_out for st in obs.steps)
+        if slow and silent:  # the same calls, and again no answer: only the health check went another way
+            res.actual = (f"{silent} of {len(obs.steps)} calls got no answer {self.anew} either, but there the server still answered a "
+                          f"health check. First run: {res.actual}")
+            return
         res.actual = f"Did not happen again {self.anew}. First run: {res.actual}"
 
     async def evaluate(self, case: TestCase, obs: Observation) -> list[OracleResult]:
