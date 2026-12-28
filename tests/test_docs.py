@@ -33,7 +33,7 @@ def commands() -> list[tuple[str, str]]:
     root = get_command(app)
     names = "|".join(root.commands)  # type: ignore[attr-defined]
     found = set()
-    for path in [*DOCS, SITE, ROOT / "demo" / "demo.tape"]:
+    for path in [*DOCS, *SITE.parent.rglob("*.html"), ROOT / "demo" / "demo.tape"]:
         text = re.sub(r'^Type "(.*)"$', r"\1", text_of(path), flags=re.M)
         spans = re.findall(rf"`((?:uvx )?vetto (?:{names})\b[^`\n]*)`", text)
         blocks = "\n".join(re.findall(r"```\w*\n(.*?)```", text, re.S)) if path.suffix != ".tape" else text
@@ -98,7 +98,7 @@ def anchors(path: Path) -> set[str]:
 
 def test_links_inside_the_repository_work() -> None:
     wrong, here = [], "https://github.com/mustafasabahy/vetto/blob/main/"
-    for path in [*DOCS, ROOT / "CHANGELOG.md", SITE]:
+    for path in [*DOCS, ROOT / "CHANGELOG.md", *SITE.parent.rglob("*.html")]:
         text = path.read_text(encoding="utf-8")
         for link in re.findall(r"\]\(([^)\s]+)\)|href=\"([^\"]+)\"", text):
             url = "".join(link)
