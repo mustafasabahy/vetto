@@ -2,7 +2,7 @@
 
 **Nobody has measured it.** There is no number here that says "vetto is right in so many cases out of 100". That would need many servers chosen at random, and people who do not know vetto to judge every finding. What follows is smaller: what ran, what came out, and what it does not show.
 
-Where a part names no other version, its numbers about servers are for vetto 0.3.0, from 27 December 2026. 0.4.0 has the same checks and rules, and 0.4.1 only words one finding differently. 0.5.0 adds no check, judges some answers more mildly, and calls fewer tools. With 0.5.0 the first two rows were run again, on 28 December 2026: the same numbers. The first two rows below can be run again from the repository.
+Where a part names no other version, its numbers about servers are for vetto 0.3.0, from 27 December 2026. 0.4.0 has the same checks and rules, and 0.4.1 only words one finding differently. 0.5.0 adds no check, judges some answers more mildly, and calls fewer tools. 0.6.0 adds no check either, and judges some more answers mildly. With 0.6.0 the first two rows were run again, on 29 December 2026: the same numbers. The first two rows below can be run again from the repository.
 
 ## Servers that are right: does vetto leave them alone?
 
@@ -18,7 +18,7 @@ A fail on one of the first two rows stops the release. It counts as a mistake of
 
 ## Servers with mistakes: does vetto find them?
 
-[BUGS.md](../BUGS.md) lists 181 mistakes that were built into small test servers, one in each row. The tests assert that each one is found. 13 more rows are servers without a mistake that must get no finding at all, and some of these were built to lead vetto astray. All 1,849 tests of the repository pass (`uv run pytest`). 23 of them need Docker or a TypeScript package and run in the workflows, the other 1,826 on any computer.
+[BUGS.md](../BUGS.md) lists 181 mistakes that were built into small test servers, one in each row. The tests assert that each one is found. 13 more rows are servers without a mistake that must get no finding at all, and some of these were built to lead vetto astray. All 1,939 tests of the repository pass (`uv run pytest`). 23 of them need Docker or a TypeScript package and run in the workflows, the other 1,916 on any computer.
 
 These servers were written by the author of vetto, for the rules of vetto. So this shows that the rules do what they were made for, not that they find the mistakes of others.
 
@@ -56,7 +56,7 @@ On 28 December 2026, vetto scanned 100 MCP servers that companies publish: two l
 | looked at, and not a fault of the server | 2: once our own setup was wrong, and once the server was right to refuse |
 | mistakes of vetto that came out | 7 kinds, all corrected in 0.5.0. The worst two: it believed a tool that said it only reads and that sends something, and it said READY to 8 servers where fewer than one in four of the called tools did their work |
 
-Of the 13, somebody else had reported one before, and the authors of another had already corrected it in code that was not published yet. We reported 7 in public on the same day, so no author has answered yet.
+Of the 13, somebody else had reported one before, and the authors of another had already corrected it in code that was not published yet. We reported 7 in public on the same day. One day later, the team of one server had a fix in review, a volunteer had sent one for another, and none was out yet.
 
 What this does not show:
 

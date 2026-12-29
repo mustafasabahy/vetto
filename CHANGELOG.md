@@ -6,7 +6,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-What scans of other people's servers taught vetto about itself. No check was added.
+## [0.6.0] - 2026-12-29
+
+What scans of other people's servers taught vetto about itself. No check was added. What you have keeps working: `vetto.yaml`,
+`vetto.lock.json`, `uses: mustafasabahy/vetto@v0`.
 
 ### Changed
 - **New flag `--allow-described`.** Many servers give no `readOnlyHint`, and a name such as `form_check` says nothing. When the description of such
@@ -484,7 +487,8 @@ First version.
 - A GitHub Action with `fail-on` and SARIF upload.
 - A bug zoo of servers and agents with planted bugs, documented in BUGS.md, and clean controls.
 
-[Unreleased]: https://github.com/mustafasabahy/vetto/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/mustafasabahy/vetto/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/mustafasabahy/vetto/releases/tag/v0.6.0
 [0.5.0]: https://github.com/mustafasabahy/vetto/releases/tag/v0.5.0
 [0.4.1]: https://github.com/mustafasabahy/vetto/releases/tag/v0.4.1
 [0.4.0]: https://github.com/mustafasabahy/vetto/releases/tag/v0.4.0
