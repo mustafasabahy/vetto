@@ -24,7 +24,7 @@ from vetto.core.coverage import (
     not_declared,
 )
 from vetto.core.models import NO_TOOL, TOOL_CALL, CaseResult, Expectation, RunResult, Verdict
-from vetto.core.offered import EXAMPLE, NO_PROMPT, PROMPT
+from vetto.core.offered import EXAMPLE, NO_PROMPT, NOT_HERE, PROMPT
 from vetto.core.toolspec import wants_key
 from vetto.judges.deterministic import NOT_THERE, TOGETHER, WHOLE
 from vetto.reporting.clusters import FAILED, HABITS, UNMARKED, Cluster, cluster_findings
@@ -129,6 +129,10 @@ def explain(c: Cluster) -> tuple[str, str, str]:
         means = {-32603: "-32603 says that the server itself broke. ", -32601: "-32601 says that the server does not know the request tools/call. "}
         return (f"a call of a tool that does not exist gets the wrong error code: {code} instead of -32602",
                 f"{means.get(code, '')}The example in the MCP rules has -32602 here.", "answer with the code -32602 (invalid params).")
+    if NOT_HERE in f.actual:
+        said = f.actual.partition("(-32603): ")[2].partition(f" {NOT_HERE}")[0].removeprefix("MCPError: ").rstrip(".")
+        return (f"{c.tool} did not work here: {textwrap.shorten(said, 160, placeholder=' …')}", "What it needs was missing during the scan (a network, a key, "
+                "a program), so vetto cannot tell whether it works.", "start or give it what it asks for, then scan again.")
     if c.oracle == "no_unhandled_exception" and not is_tool and c.outcome == "note" and f.verdict != Verdict.FLAKY:
         if c.message.endswith(PROMPT):
             who = _NOBODY[NO_PROMPT] if c.tool == NO_PROMPT else f"the prompt {c.tool} without a required argument"

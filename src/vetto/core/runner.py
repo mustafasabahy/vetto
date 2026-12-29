@@ -138,17 +138,17 @@ def generate_cases(cfg: Config, tools: list[ToolSpec], kind: TargetKind = Target
 
 
 def name_trust_notes(cfg: Config, tools: list[ToolSpec]) -> list[str]:
-    """Say which tools are called only because their name reads like a read, before anything runs.
+    """Say which tools are called only because their name or their description reads like a read, before anything runs.
 
-    Annotations are the server's own declaration; a name is vetto's guess. A wrong guess here is the one
+    Annotations are the server's own declaration; this is vetto's guess. A wrong guess here is the one
     way a default scan can change data, so it must be visible, with the line that turns it off.
     """
-    guessed = [t.name for t in tools if t.risk == Risk.SAFE and t.risk_reason.startswith("name ")
+    guessed = [t.name for t in tools if t.risk == Risk.SAFE and t.risk_reason.startswith(("name ", "its description "))
                and t.name not in cfg.safety.tool_allowlist and t.name not in cfg.safety.tool_denylist]
     if not guessed:
         return []
     shown = ", ".join(guessed[:12]) + (f" and {len(guessed) - 12} more" if len(guessed) > 12 else "")
-    return [f"Called as read-only because of the name alone (no readOnlyHint): {shown}. "
+    return [f"Called as read-only because of the name or the description alone (no readOnlyHint): {shown}. "
             "If one of them changes data, add it to safety.tool_denylist."]
 
 

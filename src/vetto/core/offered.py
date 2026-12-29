@@ -22,6 +22,7 @@ READ, PROMPT, COMPLETE = "resources/read", "prompts/get", "completion/complete"
 NO_RESOURCE = "vetto-test://no-such-resource"
 NO_PROMPT = "vetto_nonexistent_prompt"
 EXAMPLE = " with your example "  # how a finding says that the refused value came from the user
+NOT_HERE = "It says that something it needs is not here"  # and that this is why it failed
 # a first guess for a value nobody gave: an id or a number is more often "1" than a word
 _NUMBER = re.compile(r"(?i)(^|_)(id|uuid|key|num|number|count|page|index|year|limit|version|line|day|month)$|[a-z](Id|Number|Count|Page)$")
 _BINARY = re.compile(r"(?i)(image/(?!svg)|audio/|video/|application/(pdf|zip|gzip|octet-stream)\b)")

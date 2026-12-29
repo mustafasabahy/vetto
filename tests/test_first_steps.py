@@ -327,7 +327,7 @@ def test_a_value_nobody_asked_for_is_not_called_missing() -> None:
     ("key", "needs a key or a token, but not which variable", "--env NAME=<value>"),
     ("login", "wants you to log in first", "log in the way its last lines below say"),
     ("exit", "ended with exit code 7 before it answered, and vetto cannot tell why", "run it yourself"),
-    ("long", "ended with exit code 1 before it answered, and vetto cannot tell why", "read its last lines"),
+    ("long", "ended with exit code 1 before it answered. Its last words: ", "that text comes from the server"),
     ("text", "printed text where MCP messages belong (stdout), and ended: 'Usage: weather [options]'", "starts an MCP server"),
 ])
 def test_start_failures(pc: Computer, mode: str, cause: str, fix: str) -> None:
@@ -346,15 +346,16 @@ _TRACE = 'Traceback (most recent call last):\n  File "/x/server.py", line 3, in 
 
 @pytest.mark.parametrize(("printed", "cause"), [
     # handled long before the end, or no failure at all
-    ("ImportError: No module named 'orjson_not_here'; falling back to json\nDatabase is locked by another process", "cannot tell why"),
+    ("ImportError: No module named 'orjson_not_here'; falling back to json\nDatabase is locked by another process",
+     'Its last words: "Database is locked by another process"'),
     ("ImportError: No module named 'orjson_not_here'; falling back to json", "cannot tell why"),
-    ("INFO CACHE_DIR not set\nFATAL: port 5432 refused", "cannot tell why"),
+    ("INFO CACHE_DIR not set\nFATAL: port 5432 refused", 'Its last words: "port 5432 refused"'),
     ("2026-12-26 03:00:00 INFO CACHE_DIR not set", "cannot tell why"),
-    ("Error: CACHE_DIR is not set\nGet https://x.example: connection refused", "cannot tell why"),
-    (_TRACE + "KeyError: 'CACHE_DIR'\nserver.db is locked", "cannot tell why"),
+    ("Error: CACHE_DIR is not set\nGet https://x.example: connection refused", "could not reach something it needs, and ended"),
+    (_TRACE + "KeyError: 'CACHE_DIR'\nserver.db is locked", 'Its last words: "server.db is locked"'),
     (_TRACE + "KeyError: 'CACHE_DIR'\n\nDuring handling of the above exception, another exception occurred:\n\n" + _TRACE + "RuntimeError: bad",
-     "cannot tell why"),
-    (_TRACE + "ImportError: cannot import name 'FastMCP' from 'mcp.server' (/x/mcp/server/__init__.py)", "cannot tell why"),
+     'Its last words: "RuntimeError: bad"'),
+    (_TRACE + "ImportError: cannot import name 'FastMCP' from 'mcp.server' (/x/mcp/server/__init__.py)", "Its last words: \"ImportError: cannot import name"),
     # the error it ended with
     (_TRACE + "KeyError: 'WEATHER_API_KEY'", "says that WEATHER_API_KEY is not set"),
     ("  | ExceptionGroup: 1 sub-exception\n  +-+---- 1 ----\n    | " + _TRACE.replace("\n", "\n    | ") + "KeyError: 'WEATHER_API_KEY'\n    +-----",

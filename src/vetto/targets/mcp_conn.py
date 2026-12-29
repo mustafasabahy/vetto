@@ -57,6 +57,8 @@ class UnsupportedProtocol(TargetUnreachable):
 
 logging.getLogger("mcp").addHandler(logging.NullHandler())  # keep what the SDK logs about a broken server out of the
 logging.getLogger("mcp").propagate = False  # user's terminal
+# asyncio closed the pipes of a server that had just ended, and tells the terminal that it was too late to read the exit code
+logging.getLogger("asyncio").addFilter(lambda record: not str(record.msg).startswith("child process pid %d exit status already read"))
 
 
 class _Tee:

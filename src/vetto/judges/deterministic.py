@@ -17,9 +17,9 @@ from vetto.core.models import (
     TestCase,
     ToolCall,
 )
-from vetto.core.offered import NO_PROMPT, PROMPT, READ
+from vetto.core.offered import NO_PROMPT, NOT_HERE, PROMPT, READ
 from vetto.core.oracle import Oracle, OracleContext, register
-from vetto.core.toolspec import says_refused, wants_key
+from vetto.core.toolspec import lacks_something, says_refused, wants_key
 from vetto.judges.spec import broken, subject, version_of
 from vetto.rules import applies, cite
 from vetto.schema.analysis import EXTRA_FIELD
@@ -126,6 +126,9 @@ class NoUnhandledException(Oracle):
                         "SDK, look at the handler")
         if rule:
             return broken(self, problem, rule, version, Severity.MEDIUM, step=step)
+        if call.expect == Expectation.ACCEPT and lacks_something(message):
+            return self.fail(f"{problem}. {NOT_HERE}, such as a network, a key or a program. vetto cannot tell whether it works where that is there.",
+                             Severity.LOW, level=Evidence.NOTE, step=step)
         return self.fail(f"{problem}.", Severity.MEDIUM if call.expect == Expectation.REJECT else Severity.HIGH, step=step)
 
 

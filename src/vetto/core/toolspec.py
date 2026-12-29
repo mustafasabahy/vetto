@@ -211,6 +211,19 @@ def wants_key(r: ToolCallRecord) -> bool:
     return len(text) < 1500 and bool(_WANTS_KEY.match(text))
 
 
+# what a server says when something around it is missing: the network, the service it is for, a program, a key
+_ABSENT = re.compile(r"(?i)\bfetch failed|\bgetaddrinfo\b|\bECONN(REFUSED|RESET)\b|\bENOTFOUND\b|\bETIMEDOUT\b|name resolution|name or service not known|"
+                     r"nodename nor servname|\bconnection (was )?refused|network is unreachable|could not (resolve|reach|connect)|(cannot|can't|unable to|failed to) "
+                     r"(connect|reach)\b|all connection attempts failed|\bcertificate\b|\b(isn't|is not|not) (running|installed|reachable|logged in|signed in)\b|"
+                     r"\b(library|program|executable|binary|command) (is |was )?(missing|not found)|\btry again (shortly|later)|"
+                     rf"\b[A-Z][A-Z0-9_]*_(KEY|TOKEN|SECRET|URL)\b.{{0,40}}\b(not set|required|missing)\b|{_KEY}")
+
+
+def lacks_something(message: str) -> bool:
+    """The server says that it could not do its work here, which is no mistake in its code. "File not found" may well be one."""
+    return bool(_ABSENT.search(message[:600]))
+
+
 # "Error: ...", "Invalid input: ...": a word for a refusal at the very start, and then punctuation. "Error handling in Go" is a title
 _REFUSED = re.compile(r"(?i)[\W_]*(((input )?validation |type|value )?error|exception|failed|failure|invalid( [\w'\"`]+){0,3})( executing tool [\w.-]+)?\s*[:!]")
 

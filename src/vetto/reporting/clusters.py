@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass, field
 
 from vetto.core.models import CaseResult, Evidence, Verdict
+from vetto.core.offered import NOT_HERE
 
 _CUT = re.compile(r"\s*(Response|Reply|Trace|Args|Indicator|When it failed|MCP \d{4}-\d\d-\d\d says)\b.*$", re.S)
 _QUOTED = re.compile(r"('[^']*'|\"[^\"]*\")")
@@ -108,6 +109,8 @@ def headline(oracle: str, actual: str) -> str:
         kind = actual.split(":", 1)[0].strip()
         return f"{kind}: payload executed" if "executed" in low else f"{kind}: {normalize(actual.split(':', 1)[-1])}"
     if oracle == "no_unhandled_exception" and actual.startswith(("prompts/", "resources/", "completion/")):
+        if NOT_HERE in actual:
+            return f"Did not work here, because something it needs is missing: {actual.split()[0]}"
         return f"{HEADLINES[oracle]}: {actual.split()[0]}"
     return HEADLINES.get(oracle) or normalize(actual)
 

@@ -4,6 +4,8 @@ Tools are not all a server offers. These three techniques read the rest: `resour
 
 A value vetto makes up (`example` for a file name) may be refused, and that is not a finding. A crash or a hang is. A JSON-RPC internal error (`-32603`) for such a value is only a note: vetto cannot know whether the value does not exist or something else went wrong, such as a missing API key.
 
+The same code for something that is listed is a fail, except when the error says that something around the server is missing: no network, a service or a program that does not run, a key that is not set. That is a note, because vetto cannot tell whether it works where these things are there.
+
 ## Resources
 
 | What vetto sends | Fail | Note |

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import re
 
 from vetto.config import SafetyConfig
@@ -104,6 +105,45 @@ def _arithmetic(tool: ToolSpec, ws: list[str]) -> bool:
             and bool(said & _NUMBERS) and not (said - _forms("add")) & (_DESTRUCTIVE_FORMS | _SIDE_EFFECT_FORMS))
 
 
+# What a tool without annotations and without a read verb in its name may still say of itself: "Validate a form", "Returns the
+# version". Only verbs that nobody uses for sending, buying or changing. "report", "scan", "suggest", "open", "return a parcel"
+# and "generate" can all reach somebody or leave something behind, so they are not here.
+_THINK = ("validate", "verify", "calculate", "compute", "compare", "analyze", "analyse", "explain", "diagnose", "estimate", "parse",
+          "detect", "summarize", "retrieve", "recall", "preview", "identify", "examine", "consultar", "buscar", "obter", "obtener",
+          "calcular", "validar", "verificar", "comparar", "analisar", "analizar", "pesquisar")
+_TELLS = frozenset().union(*map(_forms, (*_READ, *_THINK))) - _forms("view") | {"returns"}
+# verbs that change, send or store something, or steer a program somebody looks at, and are too often plain nouns to go into _SIDE_EFFECT
+_CHANGES = ("generate", "import", "export", "download", "trigger", "launch", "schedule", "store", "persist", "record", "ingest", "index",
+            "reindex", "rebuild", "reload", "refresh", "relist", "clone", "copy", "duplicate", "convert", "attach", "detach", "connect",
+            "reconnect", "disconnect", "undo", "redo", "open", "navigate", "click", "type", "press", "scroll", "select", "switch", "train",
+            "fix", "repair", "migrate", "resize", "resume", "pause", "sign", "seal", "pin", "unpin", "forget", "remember", "promote",
+            "say", "speak", "tell", "reply", "respond", "notify", "ask", "setup", "init", "initialize", "configure",
+            "enviar", "criar", "crear", "excluir", "eliminar", "borrar", "apagar", "baixar", "descargar", "cancelar", "emitir", "manifestar",
+            "atualizar", "actualizar", "gravar", "guardar", "salvar", "assinar", "firmar", "pagar")
+_CHANGES_FORMS = frozenset().union(*map(_forms, _CHANGES))
+# a parameter that makes a tool write, run something, or choose among actions
+_ACTS = re.compile(r"(?i)^(dry_?run|confirm\w*|force|apply|commit|persist|store|update|delete|remove|fix|(auto_?)?(save|write|fix)\w*|"
+                   r"(out|output|dest\w*|export|download)(_?(path|file|dir\w*|folder|name))?|overwrite|action|operation|op|command|cmd|code|"
+                   r"script|sql|method|body|webhook\w*|callback\w*)$")
+_NO_WRITE = re.compile(r"(?i)\bread[- ]only\b|\b(does not|doesn't|do not|don't|never|without|no) (?:\w+ly )?\w+")  # "without modifying": the one word after it
+_ON_SCREEN = re.compile(r"(?i)(show|display)\w*\b.*\b(message|notification|dialog|pop-?up|toast|alert|reply)\b")
+_LINKS = frozenset({"and", "or", "then", "also", "to", "y", "e", ",", ";", "/", "&", "+"})
+
+
+def _says_it_reads(tool: ToolSpec, ws: list[str]) -> bool:
+    """Name, description and parameters all have to fit: one word about a change, wherever it stands, and vetto does not call it."""
+    said = _NO_WRITE.sub(" ", (tool.description or "")[:4000])
+    told = [w.lower() for w in re.findall(r"[^\W\d_]+", said)]
+    first = re.split(r"(?<=[.!?])\s|\n", said.strip(), maxsplit=1)[0]
+    parts = [x for x in re.findall(r"[a-z]+|[,;/&+]", first.lower()) if not x.endswith("ly")]
+    follows = {b for a, b in itertools.pairwise(parts) if a in _LINKS}  # "Validates the form, then stores it"
+    actions = _DESTRUCTIVE_FORMS | _SIDE_EFFECT_FORMS
+    return (bool(told) and (told[0] in _TELLS or bool(_TELLS & set(ws[:2])))
+            and not (set(ws) | follows | {told[0]}) & (_CHANGES_FORMS | set(_OUT)) and not set(told) & actions
+            and not {"credit", "credits"} & set(told) and not _ON_SCREEN.match(first)
+            and not any(_ACTS.match(k) for k in tool.input_schema.get("properties") or {}))
+
+
 def _is(verbs: tuple[str, ...], forms: frozenset[str], candidates: list[tuple[str, bool]]) -> bool:
     return any(w in forms if any_form else w in verbs for w, any_form in candidates)
 
@@ -135,6 +175,8 @@ def classify(tool: ToolSpec) -> tuple[Risk, str]:
         return Risk.SIDE_EFFECT, "annotation readOnlyHint=false"
     if _read_lead(ws) is not None:
         return Risk.SAFE, f"name '{name}' suggests a read"
+    if tool.read_only_hint is None and _says_it_reads(tool, ws):
+        return Risk.SAFE, "its description says that it only reads or works something out"
     return Risk.UNKNOWN, "no annotations and no clear name; treated as side effect"
 
 

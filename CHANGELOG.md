@@ -6,6 +6,27 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+What three hundred servers of other people taught vetto about itself. No check was added.
+
+### Changed
+- **vetto now also calls a tool whose description says that it only reads or works something out**, when the server gives no `readOnlyHint`
+  and the name says nothing: "Validate a form", "Returns the version". One word about a change in the name, the description or the
+  parameters is enough, and vetto leaves the tool out as before. Such tools are named before the checks start;
+  `safety.tool_denylist` leaves one out. [How vetto decides](docs/limits.md#tools-that-are-skipped-although-they-only-read).
+- A listed resource or prompt that fails with -32603 because something around the server is missing (the network, a program, a key) is a
+  note now, and no fail: vetto cannot tell whether it works where these things are there.
+
+### Fixed
+- **A tool that is there to evaluate a formula, a template or a script no longer gets a critical fail for doing so.** The same value worked
+  out by a tool with another job is still one.
+- A tool that downloads any file of another computer gets the note for tools that read any file, and no critical fail.
+- Why a server did not start: vetto quotes the last error of the server, where it said "vetto cannot tell why" before. New causes: a missing
+  flag or argument, a service that it could not reach, a package that `uvx` cannot build, a program with another name than its package
+  (with the command that works), and a program made for a newer Linux, which was taken for a missing variable before.
+- A server that starts as a web server gets its own address as the next step: `vetto scan http://localhost:8080/mcp`.
+- The last lines of a server no longer consist of npm's warnings about old packages, and the errors inside an `ExceptionGroup` are shown.
+- The line "child process pid ... exit status already read" of Python no longer shows up between the lines of vetto.
+
 ## [0.5.0] - 2026-12-28
 
 What a hundred servers of other people taught vetto about itself. No check was added, so a server that passed still passes, but its verdict

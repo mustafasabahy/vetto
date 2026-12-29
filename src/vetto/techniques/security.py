@@ -51,8 +51,8 @@ _WRITE_TARGET = re.compile(r"(?i)^(out|output|dest|destination|target|save|expor
 
 
 # a tool that opens the file it is asked for, wherever it is: read_file(path). Not load_note(name)
-_OPENS = frozenset({"file", "files", "path", "directory", "dir", "folder", "document", "pdf", "image", "workbook", "convert", "read"})
-_ANY_PATH = re.compile(r"(?i)^(abs(olute)?_?)?(file_?|dir(ectory)?_?|folder_?|input_?|source_?)?paths?$|^(file|directory|folder)$")
+_OPENS = frozenset({"file", "files", "path", "directory", "dir", "folder", "document", "pdf", "image", "workbook", "convert", "read", "download", "sftp", "scp"})
+_ANY_PATH = re.compile(r"(?i)^(abs(olute)?_?|remote_?)?(file_?|dir(ectory)?_?|folder_?|input_?|source_?)?paths?$|^(file|directory|folder)$")
 _ONE_PLACE = re.compile(r"(?i)\b(inside|within|under|in|from|relative to|below) (?!allowed)((the|this|your|a|its|one) )?([\w-]+ ){0,2}"
                         r"(folder|directory|workspace|project|repo(sitory)?|vault|sandbox|root|library|collection)\b")
 
@@ -74,6 +74,19 @@ def takes_sql(field: str, schema: dict[str, Any]) -> bool:
     """True when the field itself is meant to hold SQL (execute_sql's ``sql``), so SQL errors are normal output."""
     desc = str((resolve(schema or {}, schema or {}).get("properties", {}) or {}).get(field, {}).get("description", ""))
     return bool(_SQL_FIELD.search(field)) or bool(re.search(r"(?i)\bsql (query|statement|script)\b|\bthe sql\b", desc))
+
+
+# a field that holds something to work out, in a tool whose job is to work it out: evaluate(expression), render_template(template)
+_TO_RUN = re.compile(r"(?i)(^|_)(expr(ession)?|formula|template|code|script|javascript|js|python|jinja|source_code|function)$|(Expression|Formula|Template|Code|Script)$")
+_RUNS = frozenset({"eval", "evaluate", "evaluates", "evaluation", "calc", "calculate", "calculator", "compute", "render", "run", "execute", "exec",
+                   "script", "formula", "template", "expression", "interpret", "repl", "python", "javascript", "js", "sandbox"})
+_NOT_CODE = re.compile(r"(?i)(country|zip|postal|area|error|status|currency|language|lang|airport|product|promo|coupon|sector|tax|qr|bar)_?code$")
+
+
+def works_it_out(tool: Any, field: str) -> bool:
+    """A template or an expression that comes back worked out is what such a tool is for. In any other tool it is a hole."""
+    leaf = field.rsplit(".", 1)[-1]
+    return tool.method == TOOL_CALL and bool(_TO_RUN.search(leaf)) and not _NOT_CODE.search(leaf) and bool(_RUNS & set(words(tool.name)))
 
 
 def string_fields(schema: dict[str, Any], max_depth: int = 3) -> list[str]:
@@ -136,6 +149,8 @@ class SecurityTesting(Technique):
                         continue
                     if kind == "path_traversal" and _WRITE_TARGET.search(leaf):
                         continue
+                    if kind == "template_injection" and works_it_out(tool, field):
+                        continue  # a * b is what the caller asked it for
                     if kind == "sql_injection" and "." not in field and takes_sql(field, tool.input_schema):
                         continue  # the field is SQL on purpose: a syntax error there is expected, not an injection
                     calls = [ToolCall(tool=tool.name, method=tool.method, arguments=with_field(tp.base_args, field, payload),
