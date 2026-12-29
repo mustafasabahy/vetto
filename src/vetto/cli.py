@@ -218,7 +218,7 @@ def _resolve_config(target: str | None, config: Path | None, *, source: str | No
     cfg.target.mcp.headers = {**cfg.target.mcp.headers, **parse_headers(flags.get("header"))}
     if flags.get("techniques"):
         cfg.techniques = [t.strip() for t in flags["techniques"].split(",") if t.strip()]
-    for key in ("allow_side_effects", "allow_destructive"):
+    for key in ("allow_side_effects", "allow_destructive", "allow_described"):
         if flags.get(key):
             setattr(cfg.safety, key, True)
     cfg.safety.sandbox, cfg.safety.network = flags.get("sandbox") or cfg.safety.sandbox, flags.get("network") or cfg.safety.network
@@ -452,6 +452,8 @@ ServerOpt = Annotated[str | None, typer.Option("--server", help="Which server, w
 FromOpt = Annotated[str | None, typer.Option("--from", help=f"Read the servers of an app on this computer: {', '.join(SOURCES)}")]
 YesOpt = Annotated[bool, typer.Option("--yes", "-y", help="Run a package, or a command from a file, without asking")]
 HeaderOpt = Annotated[list[str] | None, typer.Option("--header", help='"Name: value" for an http server, repeatable')]
+DescribedOpt = Annotated[bool, typer.Option("--allow-described", help="Also call the tools whose description says that they only read, when "
+                                            "nothing else says so")]
 AllowToolOpt = Annotated[list[str] | None, typer.Option("--allow-tool", help="Also call this tool, repeatable: for one that only reads")]
 ConfigOpt = Annotated[Path | None, typer.Option("--config", "-c", help="Path to vetto.yaml")]
 EnvOpt = Annotated[list[str] | None, typer.Option(
@@ -495,6 +497,7 @@ def scan(
     yes: YesOpt = False,
     header: HeaderOpt = None,
     allow_tool: AllowToolOpt = None,
+    allow_described: DescribedOpt = False,
     example: ExampleOpt = None,
     quick: Annotated[bool, typer.Option("--quick", help="One minute at most: the most telling checks of each tool")] = False,
     full: Annotated[bool, typer.Option("--full", help="Every check, however long it takes (the default in CI)")] = False,
@@ -505,7 +508,7 @@ def scan(
 ) -> None:
     """Test a server: a command, a package, a URL, a folder or a client config. Read-only unless you say otherwise."""
     cfg = _resolve_config(target, config, source=source, server=server, yes=yes, env=env, header=header, techniques=techniques,
-                          allow_side_effects=allow_side_effects, allow_destructive=allow_destructive, allow_tool=allow_tool,
+                          allow_side_effects=allow_side_effects, allow_destructive=allow_destructive, allow_tool=allow_tool, allow_described=allow_described,
                           timeout=timeout, seed=seed, output=output, formats=formats, fail_on=fail_on, strict=strict,
                           baseline=baseline, fail_on_change=fail_on_change, example=example, sandbox=sandbox, network=network)
     cfg.safety.broken_messages |= broken_messages
@@ -522,13 +525,14 @@ def scan(
 @app.command()
 def plan(target: Target = None, config: ConfigOpt = None, server: ServerOpt = None, source: FromOpt = None, yes: YesOpt = False, env: EnvOpt = None,
          header: HeaderOpt = None, sandbox: SandboxOpt = None, allow_side_effects: Annotated[bool, typer.Option("--allow-side-effects")] = False,
-         allow_destructive: Annotated[bool, typer.Option("--allow-destructive")] = False, allow_tool: AllowToolOpt = None, example: ExampleOpt = None,
+         allow_destructive: Annotated[bool, typer.Option("--allow-destructive")] = False, allow_tool: AllowToolOpt = None,
+         allow_described: DescribedOpt = False, example: ExampleOpt = None,
          techniques: TechOpt = None, details: Annotated[bool, typer.Option("--details", help="Print every argument of every call")] = False) -> None:
     """Show which tools a scan would call, how often and why it may. Starts the server and calls no tool."""
     from vetto.core.plan import lines
 
     cfg = _resolve_config(target, config, source=source, server=server, yes=yes, env=env, header=header, techniques=techniques, sandbox=sandbox,
-                          allow_side_effects=allow_side_effects, allow_destructive=allow_destructive, allow_tool=allow_tool, example=example)
+                          allow_side_effects=allow_side_effects, allow_destructive=allow_destructive, allow_tool=allow_tool, allow_described=allow_described, example=example)
     assert cfg.target.mcp
     if cfg.safety.sandbox == "docker":
         _stop("in a container vetto calls every tool, and nothing of yours is there. vetto plan is for the other ways: leave docker out.")
@@ -700,6 +704,7 @@ def lock(
     yes: YesOpt = False,
     header: HeaderOpt = None,
     allow_tool: AllowToolOpt = None,
+    allow_described: DescribedOpt = False,
     example: ExampleOpt = None,
     sandbox: SandboxOpt = None,
     network: NetworkOpt = False,
@@ -708,7 +713,7 @@ def lock(
     from vetto.analysis.definitions import counted
     from vetto.baseline import write_lock
 
-    cfg = _resolve_config(target, config, source=source, server=server, yes=yes, env=env, header=header, allow_tool=allow_tool,
+    cfg = _resolve_config(target, config, source=source, server=server, yes=yes, env=env, header=header, allow_tool=allow_tool, allow_described=allow_described,
                           allow_side_effects=allow_side_effects, allow_destructive=allow_destructive, example=example, sandbox=sandbox, network=network)
     _warn(cfg)
     # a lock records everything found now, whatever the old baseline said and however long it takes

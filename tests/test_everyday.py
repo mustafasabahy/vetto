@@ -38,7 +38,7 @@ from vetto.techniques.security import opens_any_file, works_it_out
 
 F, N = Evidence.FAIL, Evidence.NOTE
 KINDS = ("workbooks", "no_key", "any_file", "wrong_code", "no_list", "writes_only", "one_folder", "joined", "no_browser", "unclear", "says_so",
-         "log", "unmarked", "one_works", "offline", "in_words", "other_code", "thinker", "workbooks with a value")
+         "log", "unmarked", "one_works", "offline", "in_words", "other_code", "thinker", "thinker believed", "workbooks with a value")
 
 
 @functools.cache
@@ -46,6 +46,7 @@ def scans() -> dict[str, RunResult]:
     configs = [server_config(f"everyday {k.split()[0]}") for k in KINDS]
     for cfg in configs:
         cfg.techniques = [t for t in cfg.techniques if t != "hostile_files"]  # those are real files, which "workbooks" lacks
+    configs[KINDS.index("thinker believed")].safety.allow_described = True
     configs[-1].values = {"path": str(SERVERS / "everyday.py"), "pth": "x"}
     return dict(zip(KINDS, run_all(configs), strict=True))
 
@@ -364,13 +365,23 @@ def test_the_flag(tmp_path: Path) -> None:
     assert done.code == 0 and "The example for 'path' is used by" in done.out and "vetto found no problems" in done.out, done.out
 
 
-def test_a_tool_that_says_what_it_works_out_is_called_and_one_that_stores_is_not() -> None:
-    rows = {r.name: r for r in scans()["thinker"].coverage if r.kind == "tool"}
-    assert rows["evaluate_formula"].status == rows["page_finder"].status == "TESTED" and rows["formula_store"].status == "SKIPPED", rows
+def test_a_tool_that_only_says_that_it_reads_is_called_when_the_user_says_so() -> None:
+    def status(kind: str) -> dict[str, str]:
+        run = scans()[kind]
+        rows = {r.name: r for r in run.coverage if r.kind == "tool"}
+        called = {st.call.tool for r in run.results for x in r.runs for st in x.observation.steps if st.call.method == "tools/call"}
+        assert {n for n in rows if n in called} == {n for n, r in rows.items() if r.status == "TESTED"}, "a tool that is left out gets no call at all"
+        return {n: r.status for n, r in rows.items()}
+
+    assert status("thinker") == {"evaluate_formula": "SKIPPED", "page_finder": "TESTED", "formula_store": "SKIPPED"}, "a finder reads by its name"
+    assert "1 tool says only in the description that it reads, so vetto left it out. If that is true: vetto scan 'x' --allow-described" in screen("thinker")
+    assert status("thinker believed") == {"evaluate_formula": "TESTED", "page_finder": "TESTED", "formula_store": "SKIPPED"}, "one that stores is never one of them"
+    assert "--allow-described" not in screen("thinker believed")
+    assert any("evaluate_formula" in n and "tool_denylist" in n for n in scans()["thinker believed"].notes), "named before the checks start"
 
 
 def test_working_out_a_formula_is_the_job_of_one_tool_and_a_hole_in_the_other() -> None:
-    found = {(r.case.meta["tool"], r.case.meta["payload_kind"], r.evidence) for r in scans()["thinker"].findings() if r.case.technique == "security"}
+    found = {(r.case.meta["tool"], r.case.meta["payload_kind"], r.evidence) for r in scans()["thinker believed"].findings() if r.case.technique == "security"}
     assert found == {("page_finder", "template_injection", F)}, found
 
 

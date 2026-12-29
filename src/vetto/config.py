@@ -102,6 +102,7 @@ def in_box() -> bool:
 class SafetyConfig(_M):
     allow_side_effects: bool = False
     allow_destructive: bool = False
+    allow_described: bool = False  # also call a tool when only its description says that it reads
     # account: tools that write get valid input, and only on items vetto made itself in this run. It deletes those at the end.
     # ci-ephemeral: every tool may be called, but only in a CI job, whose data is thrown away
     # docker: every tool may be called, in a container that vetto makes, fills with a copy and throws away. auto: docker when it

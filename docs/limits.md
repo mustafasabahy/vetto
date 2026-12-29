@@ -30,9 +30,9 @@ Three more things are different at an address:
 
 ## Tools that are skipped although they only read
 
-vetto calls only tools that read. It goes by what the server says about the tool (`readOnlyHint`), then by the name, and when the name says nothing, by the description. Some names can be read in two ways: in `get_order` the word "order" is a thing, but "order" is also something you do. When in doubt, vetto does not call the tool. `find_order`, `order_status`, `get_post` and `show_book` are skipped for the same reason.
+vetto calls only tools that read. It goes by what the server says about the tool (`readOnlyHint`) and then by the name. Some names can be read in two ways: in `get_order` the word "order" is a thing, but "order" is also something you do. When in doubt, vetto does not call the tool. `find_order`, `order_status`, `get_post` and `show_book` are skipped for the same reason.
 
-A description counts only when it starts with what the tool reads or works out ("Validate a form", "Returns the version"), and when nothing in the name, the description or the parameters is about a change. "Validates the form, then stores it" is not enough, and neither is a parameter such as `output_path` or `action`. vetto names every tool that it calls for this reason before the checks start, and `safety.tool_denylist` leaves one out.
+When only the description says that a tool reads or works something out ("Validate a form", "Returns the version"), vetto leaves it out and counts it. A sentence can say more than vetto understands: "Verify a user, giving them the blue badge". If these tools do only read, `--allow-described` adds all of them (`safety.allow_described` in `vetto.yaml`). vetto then names each one before the checks start, and `safety.tool_denylist` leaves one out. A tool with a word about a change in its name, its description or its parameters is never one of them.
 
 `readOnlyHint: true` is believed, except where the name says the opposite: a name that deletes (`delete_note`), and a name that sends something or agrees to something (`send_feedback`, `submit_form`, `accept_terms`). Such a call may change nothing on the server and still reach somebody.
 

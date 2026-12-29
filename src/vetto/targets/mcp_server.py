@@ -32,6 +32,7 @@ from vetto.core.models import (
 from vetto.core.probes import raw_command
 from vetto.core.surface import LISTS, Page, items_of, raw_items, walk
 from vetto.core.toolspec import Seen, usable_schema
+from vetto.safety import DESCRIBED
 from vetto.targets.base import CaseSkipped, Target
 from vetto.targets.http import http_status
 from vetto.targets.http_wire import play_http
@@ -72,6 +73,7 @@ class MCPServerTarget(Target):
         self.needs_client: set[str] = set()
         self._limit = min(timeout, 10.0)  # for each answer to the raw client
         self._rehearsed: dict[str, Exchange] = {}
+        self.believe = False  # safety.allow_described
         self._stays = False  # it was seen to go on when nobody asked it for anything
         self._parallel = False  # calls are running side by side, so a line in the log may belong to any of them
 
@@ -150,6 +152,8 @@ class MCPServerTarget(Target):
             s.tools += [tool_to_spec(t) for t in p.parsed.tools] if p.parsed is not None else map(raw_tool_to_spec, raw)
         for t in s.tools:
             t.input_schema = usable_schema(t.input_schema, t.name)
+            if self.believe and t.risk_reason == DESCRIBED:
+                t.risk, t.risk_reason = Risk.SAFE, "its description says that it only reads, and --allow-described believes it"
         used = {t.name for t in s.tools}
         s.ignored_tools = {n: "its x-mcp-header annotation is invalid, so an MCP client must leave the tool out"
                            for n in s.tool_names if n not in used}

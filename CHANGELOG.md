@@ -6,13 +6,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-What three hundred servers of other people taught vetto about itself. No check was added.
+What scans of other people's servers taught vetto about itself. No check was added.
 
 ### Changed
-- **vetto now also calls a tool whose description says that it only reads or works something out**, when the server gives no `readOnlyHint`
-  and the name says nothing: "Validate a form", "Returns the version". One word about a change in the name, the description or the
-  parameters is enough, and vetto leaves the tool out as before. Such tools are named before the checks start;
-  `safety.tool_denylist` leaves one out. [How vetto decides](docs/limits.md#tools-that-are-skipped-although-they-only-read).
+- **New flag `--allow-described`.** Many servers give no `readOnlyHint`, and a name such as `form_check` says nothing. When the description of such
+  a tool says that it only reads or works something out, vetto now counts it apart, and the flag adds all of them at once. Without the flag vetto
+  still calls none of them: a sentence can say more than vetto understands. [How vetto decides](docs/limits.md#tools-that-are-skipped-although-they-only-read).
 - A list, a listed resource or a prompt that fails with -32603 because something around the server is missing (the network, a program, a key) is a
   note now, and no fail: vetto cannot tell whether it works where these things are there.
 

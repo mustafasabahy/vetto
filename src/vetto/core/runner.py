@@ -64,7 +64,7 @@ from vetto.core.scoring import score_run
 from vetto.core.technique import GenerationContext, all_techniques
 from vetto.core.toolspec import says_failed
 from vetto.rules import RULES, applies, cite
-from vetto.safety import is_allowed
+from vetto.safety import DESCRIBED, is_allowed
 from vetto.targets.base import CaseSkipped, Target
 from vetto.targets.http import AT_ONCE, is_local
 from vetto.targets.startup import EndsAlone
@@ -112,7 +112,9 @@ def build_target(cfg: Config) -> Target:
     from vetto.targets.mcp_server import MCPServerTarget
 
     assert cfg.target.mcp
-    return MCPServerTarget(cfg.target.mcp, timeout=cfg.runs.timeout_seconds)
+    target = MCPServerTarget(cfg.target.mcp, timeout=cfg.runs.timeout_seconds)
+    target.believe = cfg.safety.allow_described
+    return target
 
 
 def generate_cases(cfg: Config, tools: list[ToolSpec], kind: TargetKind = TargetKind.MCP_SERVER,
@@ -455,7 +457,7 @@ class Runner:
             else:
                 plan.why_not |= (await self._play(sc)).left_out
         for t in run.tools:
-            plan.why_not.setdefault(t.name, book.why_not(t) if book.account else "vetto cannot tell whether it only reads" if t.risk == Risk.UNKNOWN
+            plan.why_not.setdefault(t.name, book.why_not(t) if book.account else DESCRIBED if t.risk_reason == DESCRIBED else "vetto cannot tell whether it only reads" if t.risk == Risk.UNKNOWN
                                     else is_allowed(t, cfg.safety)[1].partition(";")[0])
         return plan
 

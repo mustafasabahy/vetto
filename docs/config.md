@@ -35,6 +35,7 @@ safety:
   allow_security_payloads: true
   broken_messages: false        # also send messages that break the protocol to a server that is not on this computer
   env_canary: true              # give the server a random value and see whether it comes back
+  allow_described: false        # also call a tool when only its description says that it reads
   tool_allowlist: []            # always allowed
   tool_denylist: []             # never called; also takes a uri, a uriTemplate or a prompt name
 

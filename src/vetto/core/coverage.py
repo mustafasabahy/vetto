@@ -34,7 +34,7 @@ from vetto.core.offered import COMPLETE, PROMPT, READ
 from vetto.core.scenario import draft
 from vetto.core.surface import LISTS, MODERN
 from vetto.core.toolspec import complains, says_failed, wants_key
-from vetto.safety import is_allowed, reads_first, slow_by_design
+from vetto.safety import DESCRIBED, is_allowed, reads_first, slow_by_design
 from vetto.targets.http import is_local
 
 Status = Literal["TESTED", "SKIPPED", "NOT SUPPORTED YET"]
@@ -277,6 +277,8 @@ def _policy(tool: ToolSpec, cfg: Config, playable: bool, docker: bool) -> tuple[
     account = "--sandbox docker (a throwaway container), or " if docker else "--sandbox account (a test account), or " if playable else ""
     if tool.risk == Risk.DESTRUCTIVE:
         return "may delete data", account + "--allow-destructive (throwaway data only)", tool.risk_reason
+    if tool.risk_reason == DESCRIBED:
+        return DESCRIBED, "--allow-described, if that is true", ""
     if tool.risk == Risk.UNKNOWN:
         return "vetto cannot tell whether it only reads", (account if docker else "") + f"--allow-tool {tool.name}, if it does", ""
     reads = " or --allow-tool <name>, if it only reads" if reads_first(tool.name) else ""  # get_order: "order" is also a verb
@@ -424,7 +426,7 @@ def barely(run: RunResult) -> str:
         return "The server lists no tool, no resource and no prompt. Some servers list them only when they have a key."
     called, refused = [r for r in rows if r.status == TESTED], Counter[str]()
     if not called:
-        unclear = all("--allow-tool" in r.unlock for r in rows)
+        unclear = all("--allow-tool" in r.unlock or "--allow-described" in r.unlock for r in rows)
         return "vetto called nothing, because it cannot tell whether a tool here only reads." if unclear else \
             "vetto called nothing, because every tool may change data." if all("--allow-" in r.unlock for r in rows) else \
             "vetto called nothing. The full table says why."

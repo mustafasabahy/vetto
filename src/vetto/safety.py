@@ -109,7 +109,7 @@ def _arithmetic(tool: ToolSpec, ws: list[str]) -> bool:
 # version". Only verbs that nobody uses for sending, buying or changing. "report", "scan", "suggest", "open", "return a parcel"
 # and "generate" can all reach somebody or leave something behind, so they are not here.
 _THINK = ("validate", "verify", "calculate", "compute", "compare", "analyze", "analyse", "explain", "diagnose", "estimate", "parse",
-          "detect", "summarize", "retrieve", "recall", "preview", "identify", "examine", "consultar", "buscar", "obter", "obtener",
+          "detect", "summarize", "retrieve", "recall", "examine", "consultar", "buscar", "obter", "obtener",
           "calcular", "validar", "verificar", "comparar", "analisar", "analizar", "pesquisar")
 _TELLS = frozenset().union(*map(_forms, (*_READ, *_THINK))) - _forms("view") | {"returns"}
 # verbs that change, send or store something, or steer a program somebody looks at, and are too often plain nouns to go into _SIDE_EFFECT
@@ -128,6 +128,21 @@ _ACTS = re.compile(r"(?i)^(dry_?run|confirm\w*|force|apply|commit|persist|store|
 _NO_WRITE = re.compile(r"(?i)\bread[- ]only\b|\b(does not|doesn't|do not|don't|never|without|no) (?:\w+ly )?\w+")  # "without modifying": the one word after it
 _ON_SCREEN = re.compile(r"(?i)(show|display)\w*\b.*\b(message|notification|dialog|pop-?up|toast|alert|reply)\b")
 _LINKS = frozenset({"and", "or", "then", "also", "to", "y", "e", ",", ";", "/", "&", "+"})
+# "and redeem it", "by calling it", "then blurs the faces": a verb with an object that vetto does not know may do anything
+_AND_ACTS = re.compile(r"(?i)\b(?:and|or|then|also|by)\s+(?:(?:then|also|\w+ly)\s+)?([a-z]+)\s+(?:it|them|him|her|the|an?|its|their|your|this|that|these|"
+                       r"those|all|every|each|one)\b")
+_HARMLESS = frozenset().union(*map(_forms, ("give", "return", "report", "suggest", "recommend", "extract", "highlight", "flag", "rank", "group", "sort",
+                                            "score", "filter", "determine", "see", "tell", "render", "use", "is", "discover", "cite"))) | frozenset(
+    ["for", "in", "of", "on", "with", "from", "by", "to", "at", "as", "into", "per", "against", "between", "within", "under", "over", "whether", "if", "how", "what", "which", "when", "where", "why", "about", "across", "during", "after", "before", "since", "until", "not", "only", "both", "are", "was", "were", "has", "have", "does", "do", "can", "may"])
+# checking one of these can reach a person or use it up: "Verify a phone number", "Validate a coupon"
+_REACHES = re.compile(r"(?i)\b(e-?mails?|phones?|sms|otp|one-time|passcodes?|coupons?|vouchers?|tickets?|identity|cards?)\b")
+_CHECKS = _forms("verify") | _forms("validate")
+_QUIET = re.compile(r"(?i)\bin[- ]place\b|\b(back(ing|s)? ?up|acknowledg\w*|redeem\w*|consum(es?|ing)|charg(es?|ing)|expires? the)\b")
+
+
+# A sentence can always say more than a list of words knows ("Verify a user, giving them the blue badge"), so vetto calls such a
+# tool only after --allow-described.
+DESCRIBED = "only its description says that it reads"
 
 
 def _says_it_reads(tool: ToolSpec, ws: list[str]) -> bool:
@@ -140,7 +155,9 @@ def _says_it_reads(tool: ToolSpec, ws: list[str]) -> bool:
     actions = _DESTRUCTIVE_FORMS | _SIDE_EFFECT_FORMS
     return (bool(told) and (told[0] in _TELLS or bool(_TELLS & set(ws[:2])))
             and not (set(ws) | follows | {told[0]}) & (_CHANGES_FORMS | set(_OUT)) and not set(told) & actions
-            and not {"credit", "credits"} & set(told) and not _ON_SCREEN.match(first)
+            and not {"credit", "credits"} & set(told) and not _ON_SCREEN.match(first) and not _QUIET.search(said)
+            and not any(v.lower() not in _TELLS | _HARMLESS for v in _AND_ACTS.findall(first))
+            and not (_REACHES.search(f"{first} {' '.join(ws)}") and _CHECKS & {told[0], *ws})
             and not any(_ACTS.match(k) for k in tool.input_schema.get("properties") or {}))
 
 
@@ -176,7 +193,7 @@ def classify(tool: ToolSpec) -> tuple[Risk, str]:
     if _read_lead(ws) is not None:
         return Risk.SAFE, f"name '{name}' suggests a read"
     if tool.read_only_hint is None and _says_it_reads(tool, ws):
-        return Risk.SAFE, "its description says that it only reads or works something out"
+        return Risk.UNKNOWN, DESCRIBED
     return Risk.UNKNOWN, "no annotations and no clear name; treated as side effect"
 
 

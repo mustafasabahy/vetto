@@ -245,11 +245,13 @@ def checked(run: RunResult, again: str, width: int) -> list[str]:
     out = [f"What was checked{f' (MCP {run.surface.protocol_version})' if run.surface and run.surface.protocol_version else ''}"]
     writes: list[str] = []
     unclear: list[str] = []
+    described = 0
     listed = {r.kind for r in run.coverage}
     for kind in ("tool", "resource", "template", "prompt", "completion", "list"):
         if rows := [r for r in run.coverage if r.kind == kind]:
             why = Counter(re.sub(r"^error handling only: the \w+ ", "", r.reason) for r in rows if r.reason)
             writes += [r.unlock for r in rows if r.unlock.startswith(("--sandbox ", "--allow-side", "--allow-destr")) and r.status == SKIPPED]
+            described += sum(r.unlock.startswith("--allow-described") and r.status == SKIPPED for r in rows)
             unclear += [r.name for r in rows if r.unlock.startswith("--allow-tool ") and r.status == SKIPPED]
             out.append(f"  {PLURAL[kind]:<19}{sum(r.status == TESTED for r in rows):>3} of {len(rows):<4}"
                        + "; ".join(f"{reason} ({n})" for reason, n in why.most_common(3)))
@@ -263,6 +265,9 @@ def checked(run: RunResult, again: str, width: int) -> list[str]:
         out.append(f"{value[0]}: {again} {value[1]}")
     if again and (cut_off := sum(r.kind == "tool" and r.unlock == "--network" for r in run.coverage)):
         out.append(f"{_some(cut_off, 'tool')} wanted the network, which the container does not have. To leave it on (what they reach there is real): {again} --network")
+    if described and again:
+        out.append(f"{_some(described, 'tool')} {'says' if described == 1 else 'say'} only in the description that {'it reads' if described == 1 else 'they read'}, "
+                   f"so vetto left {'it' if described == 1 else 'them'} out. If that is true: {again} --allow-described")
     if unclear and again:
         some = unclear if len(unclear) <= 3 else unclear[:1]
         out.append(f"If {', '.join(some) if len(unclear) <= 3 else 'one of them'} only read{'s' if len(some) == 1 else ''}: {again} "
