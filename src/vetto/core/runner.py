@@ -40,6 +40,7 @@ from vetto.core.frames import as_message
 from vetto.core.http_probes import http_cases
 from vetto.core.ledger import Ledger
 from vetto.core.models import (
+    OWN_WORDS,
     TOOL_CALL,
     CaseResult,
     CaseRun,
@@ -912,7 +913,13 @@ class Runner:
         return res
 
     def _redact(self, run: RunResult) -> RunResult:
-        out = RunResult.model_validate(self.redactor.tree(run.model_dump(mode="json")))
+        dump = run.model_dump(mode="json")
+        # A server can offer today's date or the word "medium" as a value. Hidden in the report's own dates and words as well,
+        # it leaves a report that cannot be read back. And a value inside the name of a tool is no secret: the name shows it.
+        self.redactor.keep |= OWN_WORDS | {dump["started_at"], dump["finished_at"] or ""} | {r.case.technique for r in run.results}
+        names = [t.name for t in run.tools] + [p.id for p in (run.surface.prompts if run.surface else [])]
+        self.redactor.masks = {v: m for v, m in self.redactor.masks.items() if not any(v in n for n in names)}
+        out = RunResult.model_validate(self.redactor.tree(dump))
         if out.surface and run.surface:  # hashes, which the name of a field such as "token" must not hide
             out.surface.definitions = run.surface.definitions
         return out

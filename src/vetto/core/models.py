@@ -12,7 +12,7 @@ import hashlib
 import json
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
@@ -391,3 +391,8 @@ class RunResult(Model):
     def suppressed_findings(self) -> list[CaseResult]:
         bad = [r for r in self.results if r.verdict in (Verdict.FAIL, Verdict.FLAKY) and r.suppressed is not None]
         return sorted(bad, key=lambda r: (-r.severity.rank, r.case.technique, r.case.title))
+
+
+# every word that a report may only have in this exact form
+OWN_WORDS = frozenset(str(w) for words in (TargetKind, Risk, Severity, Evidence, Verdict, Expectation, *(
+    get_args(m.model_fields[f].annotation) for m, f in ((Surface, "handshake"), (CoverageRow, "status"), (RunResult, "verdict")))) for w in words)

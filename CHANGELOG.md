@@ -25,6 +25,8 @@ What three hundred servers of other people taught vetto about itself. No check w
   (with the command that works), and a program made for a newer Linux, which was taken for a missing variable before.
 - A server that starts as a web server gets its own address as the next step: `vetto scan http://localhost:8080/mcp`.
 - The last lines of a server no longer consist of npm's warnings about old packages, and the errors inside an `ExceptionGroup` are shown.
+- A scan could end without a report when a server offered today's date, or a word such as "medium", as a value: vetto hid that value in its
+  own dates and words too. Those stay as they are now, and so does the name of a tool that has such a value in it.
 - The line "child process pid ... exit status already read" of Python no longer shows up between the lines of vetto.
 
 ## [0.5.0] - 2026-12-28

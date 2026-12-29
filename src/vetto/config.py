@@ -419,6 +419,7 @@ class Redactor:
                                              s.replace("'", "'\"'\"'"), quote(s, safe=""))}
         self.literals = sorted(given, key=len, reverse=True)
         self.masks: dict[str, str] = {}  # value -> what to show instead (harvested ids)
+        self.keep: set[str] = set()  # texts that are shown as they are: what vetto itself wrote
 
     def add_literal(self, value: str, mask: str) -> None:
         """Show ``mask`` instead of ``value`` in reports. Values under 6 characters are left alone: a short
@@ -446,6 +447,8 @@ class Redactor:
         return s
 
     def text(self, s: str) -> str:
+        if s in self.keep:
+            return s
         s = self.known(s)
         for value in sorted(self.masks, key=len, reverse=True):
             s = s.replace(value, self.masks[value])
