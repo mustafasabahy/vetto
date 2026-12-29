@@ -67,6 +67,7 @@ from vetto.rules import RULES, applies, cite
 from vetto.safety import is_allowed
 from vetto.targets.base import CaseSkipped, Target
 from vetto.targets.http import AT_ONCE, is_local
+from vetto.targets.startup import EndsAlone
 from vetto.techniques._common import new_case, refs
 
 ProgressFn = Callable[[str, int, int], None]
@@ -502,6 +503,8 @@ class Runner:
                 await (play.run() if not why else asyncio.sleep(0))
         except TimeoutError:
             play.stopped = "the time limit ended first"
+        except EndsAlone:
+            raise
         except Exception as e:  # noqa: BLE001 - the server is gone, or the gate refused a call
             play.stopped = str(e) or type(e).__name__
         finally:
@@ -780,6 +783,8 @@ class Runner:
             except CaseSkipped as e:
                 return CaseResult(case=case, verdict=Verdict.SKIPPED, skip_reason=str(e), severity=case.severity,
                                   reproduce=target.reproduce(case))
+            except EndsAlone:  # then no case can say anything
+                raise
             except Exception as e:  # vetto or adapter failure, never the target's fault
                 runs.append(CaseRun(passed=None, oracle_results=[], observation=Observation(), error=f"{type(e).__name__}: {e}"))
                 continue

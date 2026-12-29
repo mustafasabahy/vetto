@@ -43,7 +43,7 @@ from vetto.core.surface import ListFailure, Page
 from vetto.rules import RULES, cite
 from vetto.safety import classify
 from vetto.targets.http import AT_ONCE, PATIENCE, http_status, is_local, old_transport, tap
-from vetto.targets.startup import StartFailure, TargetUnreachable, describe, diagnose
+from vetto.targets.startup import EndsAlone, StartFailure, TargetUnreachable, describe, diagnose
 from vetto.targets.wire import kill
 
 
@@ -241,6 +241,7 @@ class MCPConnection:
         fd, self.stderr_path = tempfile.mkstemp(prefix="vetto-stderr-", suffix=".log")
         os.close(fd)
         self._worker: asyncio.Task[None] | None = None
+        self._process: list[Any] = []  # the server of this connection, when it is a program that vetto started
         self._gate: Any = contextlib.nullcontext() if cfg.transport == "stdio" or is_local(cfg.url) else asyncio.Semaphore(AT_ONCE)
         self.reads: Callable[[str], bool] = lambda tool: False  # is this tool known to change nothing? Only then is a call ever sent again
         self._queue: asyncio.Queue[_Req | None] | None = None
@@ -295,7 +296,7 @@ class MCPConnection:
     async def _guarded(self, queue: asyncio.Queue[_Req | None], ready: asyncio.Future[None]) -> None:
         """Whoever cancels the worker also ends the server, at once. The SDK stops the server by itself, but not when it is
         cancelled while it does that: then its reader waits without end for a server that nobody told to stop."""
-        process: list[Any] = []
+        process = self._process = []
         work = asyncio.ensure_future(self._run_worker(queue, ready, process))
         try:
             await asyncio.shield(work)
@@ -452,6 +453,8 @@ class MCPConnection:
                 # "speaks only 2099-01-01" says more than whatever the second handshake ran into
                 if isinstance(first, UnsupportedProtocol) and not isinstance(second, UnsupportedProtocol):
                     raise first from None
+                if isinstance(first, StartFailure) and isinstance(second, StartFailure) and first.stderr.strip() and not second.stderr.strip():
+                    raise first from None  # the server said why the first time, and nothing the second
                 raise
 
     async def _connect_once(self) -> None:
@@ -488,6 +491,19 @@ class MCPConnection:
     async def reconnect(self) -> None:
         await self.close()
         await self.connect()
+
+    async def ends_alone(self, seconds: float = 8) -> EndsAlone | None:
+        """Start the server again and ask it for nothing. One that logs in after its first answer, and gives up when it cannot,
+        ends under whatever vetto sends next, and that message is not the reason."""
+        await self.reconnect()
+        until = time.monotonic() + seconds
+        while self._process and (code := self._process[-1].returncode) is None and time.monotonic() < until:
+            await asyncio.sleep(0.05)
+        if not self._process or code is None:
+            return None
+        why = diagnose(RuntimeError("ended"), self.cfg, stderr=self.stderr_tail(200), code=code)
+        return EndsAlone(why.cause.replace("before it answered", "right after its first answer, before vetto asked it for anything"), why.fix, why.stderr,
+                         missing=why.missing, login=why.login)
 
     async def __aenter__(self) -> MCPConnection:
         await self.connect()

@@ -4,22 +4,36 @@ at work, and one real value or one key as the next step. The server is fixtures/
 
 from __future__ import annotations
 
+import asyncio
 import functools
 from pathlib import Path
 
 import pytest
 
-from tests.conftest import SERVERS, run_all, server_cmd, server_config
+from tests.conftest import RAW_MESSAGES, SERVERS, run, run_all, server_cmd, server_config
 from tests.easy import Computer
 from vetto.config import config_for_command
-from vetto.core.models import Evidence, Risk, RunResult, ToolCallRecord, ToolSpec
-from vetto.core.runner import fill_values
+from vetto.core.models import (
+    Evidence,
+    ListWalk,
+    Observation,
+    Risk,
+    RunResult,
+    Severity,
+    Surface,
+    TargetKind,
+    TestCase,
+    ToolCallRecord,
+    ToolSpec,
+)
+from vetto.core.oracle import OracleContext, get_oracle
+from vetto.core.runner import Runner, fill_values
 from vetto.core.scoring import exit_code
 from vetto.core.toolspec import lacks_something, says_failed, says_refused, wants_key
 from vetto.reporting.ci import badge_json, markdown_summary
 from vetto.reporting.clusters import cluster_findings
 from vetto.reporting.first_screen import explain, first_screen
-from vetto.targets.startup import diagnose
+from vetto.targets.startup import StartFailure, diagnose
 from vetto.techniques.security import opens_any_file, works_it_out
 
 F, N = Evidence.FAIL, Evidence.NOTE
@@ -259,6 +273,28 @@ def test_which_answers_want_a_key(text: str, wants: bool) -> None:
 def test_why_a_server_did_not_start(printed: str, cause: str, shown: str) -> None:
     failure = diagnose(RuntimeError("closed"), config_for_command("npx -y acme").target.mcp, stderr=printed, code=1)  # type: ignore[arg-type]
     assert cause in failure.cause and shown in failure.stderr and "\x1b" not in failure.stderr, (failure.cause, failure.stderr)
+
+
+@pytest.mark.parametrize("seconds", ["0", "0.1", "0.5"])
+def test_a_server_that_ends_by_itself_is_not_blamed_on_what_vetto_sent(seconds: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It answers, tries to log in, and gives up. Each list and message that came in between had a critical fail before."""
+    monkeypatch.setattr(Runner, "_raw_messages", RAW_MESSAGES)
+    with pytest.raises(StartFailure) as failed:
+        run(server_config(f"gives_up {seconds}"))
+    assert "could not reach something it needs" in failed.value.cause and "log in to Acme" in failed.value.stderr, failed.value
+
+
+def test_a_tool_that_ends_the_server_is_still_blamed() -> None:
+    assert [r.case.calls[0].tool for r in run(server_config("gives_up stays")).findings() if r.severity == Severity.CRITICAL]  # type: ignore[index]
+
+
+def test_a_list_that_needs_the_network_is_a_note() -> None:
+    for said, level in (("fetch failed", N), ("Cannot read properties of undefined", None)):
+        listed = ListWalk(method="resources/list", declared=True, error=f"MCPError: {said}", error_code=-32603)
+        context = OracleContext(server_config("gives_up stays"), {"surface": Surface(lists={"resources/list": listed})})
+        case = TestCase(technique="protocol", title="x", rationale="", target_kind=TargetKind.MCP_SERVER)
+        res = asyncio.run(get_oracle("list_answers").evaluate(case, Observation(), {"method": "resources/list"}, context))
+        assert res.passed is False and res.level == level, res
 
 
 def test_the_errors_of_a_task_group_are_shown() -> None:

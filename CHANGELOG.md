@@ -13,13 +13,16 @@ What three hundred servers of other people taught vetto about itself. No check w
   and the name says nothing: "Validate a form", "Returns the version". One word about a change in the name, the description or the
   parameters is enough, and vetto leaves the tool out as before. Such tools are named before the checks start;
   `safety.tool_denylist` leaves one out. [How vetto decides](docs/limits.md#tools-that-are-skipped-although-they-only-read).
-- A listed resource or prompt that fails with -32603 because something around the server is missing (the network, a program, a key) is a
+- A list, a listed resource or a prompt that fails with -32603 because something around the server is missing (the network, a program, a key) is a
   note now, and no fail: vetto cannot tell whether it works where these things are there.
 
 ### Fixed
 - **A tool that is there to evaluate a formula, a template or a script no longer gets a critical fail for doing so.** The same value worked
   out by a tool with another job is still one.
 - A tool that downloads any file of another computer gets the note for tools that read any file, and no critical fail.
+- **A server that ends by itself is no longer blamed on what vetto sent it.** One that logs in after its first answer, and gives up when it
+  cannot, had a critical fail for each list and message that came in between. Before vetto blames anything for the end of a server, it now
+  starts it once and asks it for nothing. When that ends it too, the scan stops with the server's own last words, and the exit code is 4.
 - Why a server did not start: vetto quotes the last error of the server, where it said "vetto cannot tell why" before. New causes: a missing
   flag or argument, a service that it could not reach, a package that `uvx` cannot build, a program with another name than its package
   (with the command that works), and a program made for a newer Linux, which was taken for a missing variable before.

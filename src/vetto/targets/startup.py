@@ -31,6 +31,10 @@ class StartFailure(TargetUnreachable):
         self.login = login  # an http server that answered 401 or 403
 
 
+class EndsAlone(StartFailure):
+    """It answered the first message, and then ended without being asked for anything."""
+
+
 _INSTALL = {**dict.fromkeys(("npx", "npm", "node"), "install Node.js: https://nodejs.org/"),
             **dict.fromkeys(("uvx", "uv"), "install uv: https://docs.astral.sh/uv/"),
             "docker": "install Docker: https://docs.docker.com/get-docker/"}
@@ -57,7 +61,7 @@ _GLIBC = re.compile(r"version [`'\"](GLIBC(?:XX)?_[\d.]+)[`'\"] not found")
 _BUILD = re.compile(r"(?i)\bFailed to (?:download and )?build [`'\"]([^`'\"\n]{1,100})[`'\"]")
 _OTHER_NAME = re.compile(r"(?i)executable named .{0,80} is not provided by package [`'\"]([^`'\"\n]+)[`'\"].*\n(?:.*available:?.*\n)((?:\s*- .+\n?)+)")
 _UNREACHED = re.compile(r"(?i)\bgetaddrinfo \w+(?: (?P<a>[\w.-]+))?|\bECONNREFUSED (?P<b>[\w.:\[\]-]+)|\bcould not resolve host:? (?P<c>[\w.-]+)|"
-                        r"\btemporary failure in name resolution|\bname or service not known|\bnodename nor servname|\bnetwork is unreachable|\bconnection refused\b")
+                        r"\btemporary failure in name resolution|\bname or service not known|\bnodename nor servname|\bnetwork is unreachable|\bconnection refused\b|\bfetch failed\b")
 # a server that talks over HTTP and says where: only a line about MCP counts, many servers have a web page of their own as well
 _ADDRESS = re.compile(r"(?i)\bhttps?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):(\d{2,5})(/[\w./-]*)?")
 _PORT = re.compile(r"(?i)\b(?:start\w*|listen\w*|running|serving)\b.{0,40}\bport:? (\d{2,5})\b")
@@ -258,8 +262,8 @@ def diagnose(e: BaseException, cfg: MCPTargetConfig, *, stderr: str = "", printe
     if code and _LACKS.search(said):
         return StartFailure(f"The command lacks something that the server needs: {_quote(said)}",
                             "add it to the command. The same command with --help lists what it takes.", stderr)
-    if m := _UNREACHED.search(said):
-        what = m["a"] or m["b"] or m["c"]
+    if tried := list(_UNREACHED.finditer(said)):
+        what = next((w for m in tried if (w := m["a"] or m["b"] or m["c"])), None)
         return StartFailure(f"The server could not reach {what or 'something it needs'}, and {f'gave no answer within {waited:.0f} s' if waited else 'ended'}.",
                             "check the network, and that what it wants to reach is running. Then run vetto again.", stderr)
     if _KEY_WANTED.search(said):
