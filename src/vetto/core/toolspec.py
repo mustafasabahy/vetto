@@ -234,7 +234,13 @@ def says_refused(text: str) -> bool:
 
 
 # "Error: ...", "Failed to read the board: ...", "Unable to list components. ...", at the very start
-_COMPLAINT = re.compile(r"(?i)[\W_]*((\w+ )?error|failed|failure|exception|unable to|could not|couldn't|cannot|can't)\b")
+_COMPLAINT = re.compile(r"(?i)[\W_]*(((network|connection|request|api|http|server|internal|unexpected|unknown|validation|type|value) )?error|failure|"
+                        r"exception|failed(?= to\b|:)|unable to|could not|couldn't|cannot|can't)(?![\w-])(?! handling| codes?\b| messages?\b)")
+
+
+def complains(text: str) -> bool:
+    """It starts as a complaint. One such answer may be a line of a log, but a tool that never says anything else showed no work."""
+    return bool(_COMPLAINT.match(text.split("[server stderr]")[0].strip()))
 
 
 def says_failed(text: str) -> bool:
@@ -274,7 +280,7 @@ class Seen:
             self.content = (p, args, rec.result_text[:200])
         if rec.is_error or wants_key(rec):
             return
-        if not says_failed(rec.result_text or ""):
+        if not (says_failed(rec.result_text or "") or complains(rec.result_text or "")):
             self.accepted += 1
             self.good = args if self.good is None else self.good
         if answer.raw.get("structuredContent") is not None:

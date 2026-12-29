@@ -18,7 +18,8 @@ What three hundred servers of other people taught vetto about itself. No check w
 
 ### Fixed
 - **A server whose tools only said "Error: fetch failed", as a normal result, was called READY.** A short answer that starts as an error and names
-  what is missing (the network, a program, a key) now counts as a refused call, so such a scan ends with NO DATA.
+  what is missing (the network, a program, a key) now counts as a refused call, so such a scan ends with NO DATA. So does a tool that never
+  says anything but "Error: ...", whatever the reason.
 - **A tool that is there to evaluate a formula, a template or a script no longer gets a critical fail for doing so.** The same value worked
   out by a tool with another job is still one.
 - A tool that downloads any file of another computer gets the note for tools that read any file, and no critical fail.

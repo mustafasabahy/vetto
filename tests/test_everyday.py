@@ -29,7 +29,7 @@ from vetto.core.models import (
 from vetto.core.oracle import OracleContext, get_oracle
 from vetto.core.runner import Runner, fill_values
 from vetto.core.scoring import exit_code
-from vetto.core.toolspec import lacks_something, says_failed, says_refused, wants_key
+from vetto.core.toolspec import complains, lacks_something, says_failed, says_refused, wants_key
 from vetto.reporting.ci import badge_json, markdown_summary
 from vetto.reporting.clusters import cluster_findings
 from vetto.reporting.first_screen import explain, first_screen
@@ -101,7 +101,6 @@ def test_a_failure_that_only_the_data_tells_is_no_work_done() -> None:
     rows = {r.name: r for r in run.coverage if r.kind in ("tool", "resource")}
     assert rows["list_pages"].reason.startswith("error handling only") and rows["get_page"].reason.startswith("error handling only")
     assert not rows["pages://help"].reason, "the resource did its work"
-    assert scans()["log"].verdict == "READY", "words alone are no failure: a good answer may start with Error"
 
 
 def test_a_failure_that_valid_input_gets_too_is_no_refusal_of_wrong_input() -> None:
@@ -386,6 +385,15 @@ def test_what_a_tool_is_there_to_work_out(name: str, field: str, job: bool) -> N
 def test_a_server_whose_every_answer_is_such_an_error_is_not_ready() -> None:
     run = scans()["in_words"]
     assert run.verdict == "NO DATA" and run.verdict_reasons[0].startswith("Every call was refused (2 of 2 tried)"), run.verdict_reasons
+
+
+def test_a_tool_that_never_says_anything_but_an_error_showed_no_work() -> None:
+    run = scans()["log"]
+    assert run.verdict == "NO DATA" and "Error: disk full" in run.verdict_reasons[0] and not run.findings(), run.verdict_reasons
+    for bad in ("Error getting the time: Invalid timezone", "\u274c Network error: x", "Failed: x", "Failed to read it", "Unable to list pages", "**Error**: x"):
+        assert complains(bad), bad
+    for good in ("Welcome. Error: x", "Errors are listed below", "No error found", "0 errors", "Zero error rate", "Failed tests: 0", "Error handling in Go", "Error codes: 1, 2"):
+        assert not complains(good), good
 
 
 def test_a_resource_that_needs_the_network_is_a_note() -> None:
