@@ -36,6 +36,7 @@ Capabilities a server does not declare have no row. The line under the table nam
 | Reason | What changes it |
 |---|---|
 | vetto cannot tell whether it only reads (no annotation, and a name such as `convert`) | `--allow-tool <name>` if it does |
+| only its description says that it reads | `--allow-described` if that is true ([why](limits.md#tools-that-are-skipped-although-they-only-read)) |
 | may change data | `--sandbox docker` for a server that vetto starts, `--sandbox account` with a test account ([how](safe-writes.md)), `--allow-side-effects` with data you can lose, or `--allow-tool <name>` if it only reads, as `get_order` may do ([why](limits.md#tools-that-are-skipped-although-they-only-read)) |
 | may delete data | `--sandbox docker` for a server that vetto starts, `--sandbox account` with a test account, or `--allow-destructive` with data you can lose |
 | on a test account: may act on more than one item, may reach people, or its name does not say what it does | the row says which. For an unclear name: a scenario that names the tool |

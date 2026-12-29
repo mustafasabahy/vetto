@@ -32,6 +32,7 @@ from vetto.core.models import (
 from vetto.core.probes import raw_command
 from vetto.core.surface import LISTS, Page, items_of, raw_items, walk
 from vetto.core.toolspec import Seen, usable_schema
+from vetto.safety import DESCRIBED
 from vetto.targets.base import CaseSkipped, Target
 from vetto.targets.http import http_status
 from vetto.targets.http_wire import play_http
@@ -72,6 +73,8 @@ class MCPServerTarget(Target):
         self.needs_client: set[str] = set()
         self._limit = min(timeout, 10.0)  # for each answer to the raw client
         self._rehearsed: dict[str, Exchange] = {}
+        self.believe = False  # safety.allow_described
+        self._stays = False  # it was seen to go on when nobody asked it for anything
         self._parallel = False  # calls are running side by side, so a line in the log may belong to any of them
 
     @property
@@ -84,6 +87,14 @@ class MCPServerTarget(Target):
 
     async def stop(self) -> None:
         await self.conn.dispose()
+
+    async def _revive(self) -> None:
+        """A new process after the server ended. Once in a scan vetto looks whether it also ends when nobody asks it for anything."""
+        if self._stays or self.cfg.transport != "stdio":
+            return await self.conn.reconnect()
+        if alone := await self.conn.ends_alone():
+            raise alone
+        self._stays = True
 
     async def fresh(self) -> None:
         await self.conn.reconnect()
@@ -120,7 +131,7 @@ class MCPServerTarget(Target):
         s.lists[method] = found
         s.raw[method] = [i for p in pages for i in raw_items(p, method)]
         if found.died:
-            await self.conn.reconnect()
+            await self._revive()
         if method == "resources/list":
             s.resources = items_of(pages, method)
         elif method == "resources/templates/list":
@@ -141,6 +152,8 @@ class MCPServerTarget(Target):
             s.tools += [tool_to_spec(t) for t in p.parsed.tools] if p.parsed is not None else map(raw_tool_to_spec, raw)
         for t in s.tools:
             t.input_schema = usable_schema(t.input_schema, t.name)
+            if self.believe and t.risk_reason == DESCRIBED:
+                t.risk, t.risk_reason = Risk.SAFE, "its description says that it only reads, and --allow-described believes it"
         used = {t.name for t in s.tools}
         s.ignored_tools = {n: "its x-mcp-header annotation is invalid, so an MCP client must leave the tool out"
                            for n in s.tool_names if n not in used}
@@ -194,7 +207,7 @@ class MCPServerTarget(Target):
                     rec.result_text = (rec.result_text + "\n[server stderr]\n" + tail).strip()
                 async with self._restart:
                     if not await self.conn.alive():
-                        await self.conn.reconnect()
+                        await self._revive()
         return rec, alive
 
     async def _breaks_on(self, tool: str, args: dict[str, Any], seen: Seen, timeout: float | None) -> None:
@@ -264,6 +277,8 @@ class MCPServerTarget(Target):
         if ex is None:
             script, greet = case.meta["wire"], case.meta.get("greet", True)
             [ex] = await self._play([script], greet, case.meta.get("grace", GRACE))
+            if ex.ended and self.cfg.transport == "stdio" and not self._stays:
+                await self._revive()
             # what a server answers to a broken message is no sample of how it speaks, but a secret in it is a secret
             self.watch.add(ex.watch, script, greet, only_leaks=bool(case.meta.get("breaks")))
         obs.exchange, obs.meta = ex, {"limit": self._limit, "messages": ex.shown()}

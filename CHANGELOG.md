@@ -6,6 +6,34 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+What scans of other people's servers taught vetto about itself. No check was added.
+
+### Changed
+- **New flag `--allow-described`.** Many servers give no `readOnlyHint`, and a name such as `form_check` says nothing. When the description of such
+  a tool says that it only reads or works something out, vetto now counts it apart, and the flag adds all of them at once. Without the flag vetto
+  still calls none of them: a sentence can say more than vetto understands. [How vetto decides](docs/limits.md#tools-that-are-skipped-although-they-only-read).
+- A list, a listed resource or a prompt that fails with -32603 because something around the server is missing (the network, a program, a key) is a
+  note now, and no fail: vetto cannot tell whether it works where these things are there.
+
+### Fixed
+- **A server whose tools only said "Error: fetch failed", as a normal result, was called READY.** A short answer that starts as an error and names
+  what is missing (the network, a program, a key) now counts as a refused call, so such a scan ends with NO DATA. So does a tool that never
+  says anything but "Error: ...", whatever the reason.
+- **A tool that is there to evaluate a formula, a template or a script no longer gets a critical fail for doing so.** The same value worked
+  out by a tool with another job is still one.
+- A tool that downloads any file of another computer gets the note for tools that read any file, and no critical fail.
+- **A server that ends by itself is no longer blamed on what vetto sent it.** One that logs in after its first answer, and gives up when it
+  cannot, had a critical fail for each list and message that came in between. Before vetto blames anything for the end of a server, it now
+  starts it once and asks it for nothing. When that ends it too, the scan stops with the server's own last words, and the exit code is 4.
+- Why a server did not start: vetto quotes the last error of the server, where it said "vetto cannot tell why" before. New causes: a missing
+  flag or argument, a service that it could not reach, a package made for an older `mcp`, a package that `uvx` cannot build, a program with another name than its package
+  (with the command that works), and a program made for a newer Linux, which was taken for a missing variable before.
+- A server that starts as a web server gets its own address as the next step: `vetto scan http://localhost:8080/mcp`.
+- The last lines of a server no longer consist of npm's warnings about old packages, and the errors inside an `ExceptionGroup` are shown.
+- A scan could end without a report when a server offered today's date, or a word such as "medium", as a value: vetto hid that value in its
+  own dates and words too. Those stay as they are now, and so does the name of a tool that has such a value in it.
+- The line "child process pid ... exit status already read" of Python no longer shows up between the lines of vetto.
+
 ## [0.5.0] - 2026-12-28
 
 What a hundred servers of other people taught vetto about itself. No check was added, so a server that passed still passes, but its verdict

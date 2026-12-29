@@ -21,11 +21,19 @@ from vetto.core.models import (
     TestCase,
     ToolCall,
 )
-from vetto.core.offered import COMPLETE, EXAMPLE, READ, answer_problem, completion_values, scheme_problem
+from vetto.core.offered import (
+    COMPLETE,
+    EXAMPLE,
+    NOT_HERE,
+    READ,
+    answer_problem,
+    completion_values,
+    scheme_problem,
+)
 from vetto.core.oracle import Oracle, OracleContext, register
 from vetto.core.probes import END, PROBES, no_judge
 from vetto.core.surface import LISTS
-from vetto.core.toolspec import name_problem, schema_problem
+from vetto.core.toolspec import lacks_something, name_problem, schema_problem
 from vetto.rules import RULES, applies, cite
 from vetto.targets.wire import HELLO
 
@@ -72,6 +80,9 @@ class ListAnswers(Oracle):
                                  f"instead of 'method not found': {w.error}", Severity.LOW, level=Evidence.NOTE)
             if not w.declared:
                 return self.ok(f"The server does not declare {capability} and lists none.")
+            if w.error_code == -32603 and lacks_something(w.error):
+                return self.fail(f"{m} fails with a JSON-RPC internal error (-32603): {w.error}. {NOT_HERE}, such as a network, a key or a program. "
+                                 "vetto cannot tell whether it works where that is there.", Severity.LOW, level=Evidence.NOTE)
             if w.error_code == -32603:
                 return self.fail(f"{m} fails with a JSON-RPC internal error (-32603): {w.error}", Severity.HIGH)
             if w.error_code == -32601 and m == "resources/templates/list":

@@ -94,7 +94,7 @@ The last lines it printed:
   Error: WEATHER_API_KEY is not set
 ```
 
-It knows these causes: command not found, missing file, missing Python or Node.js package, unknown npm or PyPI package, a package that does not fit a library `uvx` installed with it, an unknown flag, missing variable, missing key, login needed, text on stdout where messages belong, no answer in time, and for an address: login needed (401, 403), nothing at this path (404), a server error, a web page, nothing answers, an unknown host. The cause comes only from the last error the server printed. If that says none of these, vetto says that it cannot tell why.
+It knows these causes: command not found, missing file, missing Python or Node.js package, unknown npm or PyPI package, a package whose program has another name, a package that does not fit a library `uvx` installed with it or cannot be built, a program made for a newer Linux, an unknown or a missing flag, missing variable, missing key, login needed, a service it could not reach, text on stdout where messages belong, a server that talks over HTTP instead (then vetto names its address), no answer in time, and for an address: login needed (401, 403), nothing at this path (404), a server error, a web page, nothing answers, an unknown host. The cause comes only from the last error the server printed. If that is none of these, vetto quotes it, and if there is none, vetto says that it cannot tell why.
 
 ## How long it takes
 
@@ -104,7 +104,7 @@ With a limit, every tool gets its most telling checks before any tool gets all o
 
 ## Tools that write
 
-By default vetto calls only tools that read. It goes by the annotations first, then by the name. When it takes a harmless tool for a write, `--allow-tool NAME` adds that one ([why `get_order` is one of them](limits.md#tools-that-are-skipped-although-they-only-read)). `add(a, b)` with two numbers, described as adding numbers, counts as reading. To test the others as well, `vetto scan "python server.py" --sandbox docker` runs the whole test on a copy, in a throwaway container. Or use a test account: `vetto plan "python server.py" --sandbox account` shows every tool that would be called, and `vetto scan` with the same flag does it. vetto then changes and deletes only what it made itself, and tells you what is left ([safe-writes.md](safe-writes.md)). `--sandbox auto` takes a container when Docker is there, and otherwise calls only tools that read.
+By default vetto calls only tools that read. It goes by the annotations first, then by the name. When it takes a harmless tool for a write, `--allow-tool NAME` adds that one ([why `get_order` is one of them](limits.md#tools-that-are-skipped-although-they-only-read)). `add(a, b)` with two numbers, described as adding numbers, counts as reading. Tools that say only in their description that they read are counted, and `--allow-described` adds them. To test the others as well, `vetto scan "python server.py" --sandbox docker` runs the whole test on a copy, in a throwaway container. Or use a test account: `vetto plan "python server.py" --sandbox account` shows every tool that would be called, and `vetto scan` with the same flag does it. vetto then changes and deletes only what it made itself, and tells you what is left ([safe-writes.md](safe-writes.md)). `--sandbox auto` takes a container when Docker is there, and otherwise calls only tools that read.
 
 ## When every call is refused
 

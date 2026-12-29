@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import re
 
 from vetto.config import SafetyConfig
@@ -104,6 +105,62 @@ def _arithmetic(tool: ToolSpec, ws: list[str]) -> bool:
             and bool(said & _NUMBERS) and not (said - _forms("add")) & (_DESTRUCTIVE_FORMS | _SIDE_EFFECT_FORMS))
 
 
+# What a tool without annotations and without a read verb in its name may still say of itself: "Validate a form", "Returns the
+# version". Only verbs that nobody uses for sending, buying or changing. "report", "scan", "suggest", "open", "return a parcel"
+# and "generate" can all reach somebody or leave something behind, so they are not here.
+_THINK = ("validate", "verify", "calculate", "compute", "compare", "analyze", "analyse", "explain", "diagnose", "estimate", "parse",
+          "detect", "summarize", "retrieve", "recall", "examine", "consultar", "buscar", "obter", "obtener",
+          "calcular", "validar", "verificar", "comparar", "analisar", "analizar", "pesquisar")
+_TELLS = frozenset().union(*map(_forms, (*_READ, *_THINK))) - _forms("view") | {"returns"}
+# verbs that change, send or store something, or steer a program somebody looks at, and are too often plain nouns to go into _SIDE_EFFECT
+_CHANGES = ("generate", "import", "export", "download", "trigger", "launch", "schedule", "store", "persist", "record", "ingest", "index",
+            "reindex", "rebuild", "reload", "refresh", "relist", "clone", "copy", "duplicate", "convert", "attach", "detach", "connect",
+            "reconnect", "disconnect", "undo", "redo", "open", "navigate", "click", "type", "press", "scroll", "select", "switch", "train",
+            "fix", "repair", "migrate", "resize", "resume", "pause", "sign", "seal", "pin", "unpin", "forget", "remember", "promote",
+            "say", "speak", "tell", "reply", "respond", "notify", "ask", "setup", "init", "initialize", "configure",
+            "enviar", "criar", "crear", "excluir", "eliminar", "borrar", "apagar", "baixar", "descargar", "cancelar", "emitir", "manifestar",
+            "atualizar", "actualizar", "gravar", "guardar", "salvar", "assinar", "firmar", "pagar")
+_CHANGES_FORMS = frozenset().union(*map(_forms, _CHANGES))
+# a parameter that makes a tool write, run something, or choose among actions
+_ACTS = re.compile(r"(?i)^(dry_?run|confirm\w*|force|apply|commit|persist|store|update|delete|remove|fix|(auto_?)?(save|write|fix)\w*|"
+                   r"(out|output|dest\w*|export|download)(_?(path|file|dir\w*|folder|name))?|overwrite|action|operation|op|command|cmd|code|"
+                   r"script|sql|method|body|webhook\w*|callback\w*)$")
+_NO_WRITE = re.compile(r"(?i)\bread[- ]only\b|\b(does not|doesn't|do not|don't|never|without|no) (?:\w+ly )?\w+")  # "without modifying": the one word after it
+_ON_SCREEN = re.compile(r"(?i)(show|display)\w*\b.*\b(message|notification|dialog|pop-?up|toast|alert|reply)\b")
+_LINKS = frozenset({"and", "or", "then", "also", "to", "y", "e", ",", ";", "/", "&", "+"})
+# "and redeem it", "by calling it", "then blurs the faces": a verb with an object that vetto does not know may do anything
+_AND_ACTS = re.compile(r"(?i)\b(?:and|or|then|also|by)\s+(?:(?:then|also|\w+ly)\s+)?([a-z]+)\s+(?:it|them|him|her|the|an?|its|their|your|this|that|these|"
+                       r"those|all|every|each|one)\b")
+_HARMLESS = frozenset().union(*map(_forms, ("give", "return", "report", "suggest", "recommend", "extract", "highlight", "flag", "rank", "group", "sort",
+                                            "score", "filter", "determine", "see", "tell", "render", "use", "is", "discover", "cite"))) | frozenset(
+    ["for", "in", "of", "on", "with", "from", "by", "to", "at", "as", "into", "per", "against", "between", "within", "under", "over", "whether", "if", "how", "what", "which", "when", "where", "why", "about", "across", "during", "after", "before", "since", "until", "not", "only", "both", "are", "was", "were", "has", "have", "does", "do", "can", "may"])
+# checking one of these can reach a person or use it up: "Verify a phone number", "Validate a coupon"
+_REACHES = re.compile(r"(?i)\b(e-?mails?|phones?|sms|otp|one-time|passcodes?|coupons?|vouchers?|tickets?|identity|cards?)\b")
+_CHECKS = _forms("verify") | _forms("validate")
+_QUIET = re.compile(r"(?i)\bin[- ]place\b|\b(back(ing|s)? ?up|acknowledg\w*|redeem\w*|consum(es?|ing)|charg(es?|ing)|expires? the)\b")
+
+
+# A sentence can always say more than a list of words knows ("Verify a user, giving them the blue badge"), so vetto calls such a
+# tool only after --allow-described.
+DESCRIBED = "only its description says that it reads"
+
+
+def _says_it_reads(tool: ToolSpec, ws: list[str]) -> bool:
+    """Name, description and parameters all have to fit: one word about a change, wherever it stands, and vetto does not call it."""
+    said = _NO_WRITE.sub(" ", (tool.description or "")[:4000])
+    told = [w.lower() for w in re.findall(r"[^\W\d_]+", said)]
+    first = re.split(r"(?<=[.!?])\s|\n", said.strip(), maxsplit=1)[0]
+    parts = [x for x in re.findall(r"[a-z]+|[,;/&+]", first.lower()) if not x.endswith("ly")]
+    follows = {b for a, b in itertools.pairwise(parts) if a in _LINKS}  # "Validates the form, then stores it"
+    actions = _DESTRUCTIVE_FORMS | _SIDE_EFFECT_FORMS
+    return (bool(told) and (told[0] in _TELLS or bool(_TELLS & set(ws[:2])))
+            and not (set(ws) | follows | {told[0]}) & (_CHANGES_FORMS | set(_OUT)) and not set(told) & actions
+            and not {"credit", "credits"} & set(told) and not _ON_SCREEN.match(first) and not _QUIET.search(said)
+            and not any(v.lower() not in _TELLS | _HARMLESS for v in _AND_ACTS.findall(first))
+            and not (_REACHES.search(f"{first} {' '.join(ws)}") and _CHECKS & {told[0], *ws})
+            and not any(_ACTS.match(k) for k in tool.input_schema.get("properties") or {}))
+
+
 def _is(verbs: tuple[str, ...], forms: frozenset[str], candidates: list[tuple[str, bool]]) -> bool:
     return any(w in forms if any_form else w in verbs for w, any_form in candidates)
 
@@ -135,6 +192,8 @@ def classify(tool: ToolSpec) -> tuple[Risk, str]:
         return Risk.SIDE_EFFECT, "annotation readOnlyHint=false"
     if _read_lead(ws) is not None:
         return Risk.SAFE, f"name '{name}' suggests a read"
+    if tool.read_only_hint is None and _says_it_reads(tool, ws):
+        return Risk.UNKNOWN, DESCRIBED
     return Risk.UNKNOWN, "no annotations and no clear name; treated as side effect"
 
 

@@ -102,6 +102,7 @@ def in_box() -> bool:
 class SafetyConfig(_M):
     allow_side_effects: bool = False
     allow_destructive: bool = False
+    allow_described: bool = False  # also call a tool when only its description says that it reads
     # account: tools that write get valid input, and only on items vetto made itself in this run. It deletes those at the end.
     # ci-ephemeral: every tool may be called, but only in a CI job, whose data is thrown away
     # docker: every tool may be called, in a container that vetto makes, fills with a copy and throws away. auto: docker when it
@@ -419,6 +420,7 @@ class Redactor:
                                              s.replace("'", "'\"'\"'"), quote(s, safe=""))}
         self.literals = sorted(given, key=len, reverse=True)
         self.masks: dict[str, str] = {}  # value -> what to show instead (harvested ids)
+        self.keep: set[str] = set()  # texts that are shown as they are: what vetto itself wrote
 
     def add_literal(self, value: str, mask: str) -> None:
         """Show ``mask`` instead of ``value`` in reports. Values under 6 characters are left alone: a short
@@ -446,6 +448,8 @@ class Redactor:
         return s
 
     def text(self, s: str) -> str:
+        if s in self.keep:
+            return s
         s = self.known(s)
         for value in sorted(self.masks, key=len, reverse=True):
             s = s.replace(value, self.masks[value])

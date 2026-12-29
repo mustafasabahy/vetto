@@ -199,7 +199,7 @@ def _spellings(v: Any) -> set[str]:
 
 
 # a short answer that is about nothing but a missing key: servers in front of a web API often pass its error on as a result
-_KEY = r"(unauthori[sz]ed|not authenticated|authentication (required|failed|error)|(invalid|missing|no|expired) ([\w-]+ )?(api[ _-]?key|" \
+_KEY = r"(unauthori[sz]ed|not authenticated|no access, refresh token, api key|authentication (required|failed|error)|(invalid|missing|no|expired) ([\w-]+ )?(api[ _-]?key|" \
        r"(access |auth\w* |bearer )?token|credentials)|(api[ _-]?key|token|credentials) (is |are )?(required|missing|invalid|not (set|provided|configured)))"
 _WANTS_KEY = re.compile(rf"(?is)\W*(\{{.{{0,300}}(\"(status|code|statusCode|status_code)\"\s*:\s*\"?401\b|{_KEY})|"
                         rf"(error|failed|http|request|you|please|api|{_KEY})\b.{{0,150}}(\b401\b|{_KEY})|{_KEY})")
@@ -211,6 +211,19 @@ def wants_key(r: ToolCallRecord) -> bool:
     return len(text) < 1500 and bool(_WANTS_KEY.match(text))
 
 
+# what a server says when something around it is missing: the network, the service it is for, a program, a key
+_ABSENT = re.compile(r"(?i)\bfetch failed|\bgetaddrinfo\b|\bECONN(REFUSED|RESET)\b|\bENOTFOUND\b|\bETIMEDOUT\b|name resolution|name or service not known|"
+                     r"nodename nor servname|\bconnection (was )?refused|network is unreachable|could not (resolve|reach|connect)|(cannot|can't|unable to|failed to) "
+                     r"(connect|reach)\b|all connection attempts failed|\bcertificate\b|\b(isn't|is not|not) (running|installed|reachable|logged in|signed in)\b|"
+                     r"\b(library|program|executable|binary|command) (is |was )?(missing|not found)|\btry again (shortly|later)|"
+                     rf"\b[A-Z][A-Z0-9_]*_(KEY|TOKEN|SECRET|URL)\b.{{0,40}}\b(not set|required|missing)\b|{_KEY}")
+
+
+def lacks_something(message: str) -> bool:
+    """The server says that it could not do its work here, which is no mistake in its code. "File not found" may well be one."""
+    return bool(_ABSENT.search(message[:600]))
+
+
 # "Error: ...", "Invalid input: ...": a word for a refusal at the very start, and then punctuation. "Error handling in Go" is a title
 _REFUSED = re.compile(r"(?i)[\W_]*(((input )?validation |type|value )?error|exception|failed|failure|invalid( [\w'\"`]+){0,3})( executing tool [\w.-]+)?\s*[:!]")
 
@@ -220,10 +233,23 @@ def says_refused(text: str) -> bool:
     return bool(_REFUSED.match(text.split("[server stderr]")[0].strip())) or says_failed(text)
 
 
+# "Error: ...", "Failed to read the board: ...", "Unable to list components. ...", at the very start
+_COMPLAINT = re.compile(r"(?i)[\W_]*(((network|connection|request|api|http|server|internal|unexpected|unknown|validation|type|value) )?error|failure|"
+                        r"exception|failed(?= to\b|:)|unable to|could not|couldn't|cannot|can't)(?![\w-])(?! handling| codes?\b| messages?\b)")
+
+
+def complains(text: str) -> bool:
+    """It starts as a complaint. One such answer may be a line of a log, but a tool that never says anything else showed no work."""
+    return bool(_COMPLAINT.match(text.split("[server stderr]")[0].strip()))
+
+
 def says_failed(text: str) -> bool:
-    """A JSON object that says that the call failed, such as {"success": false}. A server that sends this without isError did no
-    work, so vetto never counts it as a good answer. Only the words "Error: ..." are not enough for that."""
+    """A JSON object that says that the call failed, such as {"success": false}, or a short text that starts as a complaint and
+    names what is missing around the server: "Error: fetch failed". A server that sends this without isError did no work, so vetto
+    never counts it as a good answer. Only the words "Error: ..." are not enough for that."""
     body = text.split("[server stderr]")[0].strip()
+    if len(body) < 1500 and _COMPLAINT.match(body) and lacks_something(body):
+        return True
     try:
         data = json.loads(body) if body.startswith("{") else None
     except (ValueError, RecursionError):
@@ -254,7 +280,7 @@ class Seen:
             self.content = (p, args, rec.result_text[:200])
         if rec.is_error or wants_key(rec):
             return
-        if not says_failed(rec.result_text or ""):
+        if not (says_failed(rec.result_text or "") or complains(rec.result_text or "")):
             self.accepted += 1
             self.good = args if self.good is None else self.good
         if answer.raw.get("structuredContent") is not None:

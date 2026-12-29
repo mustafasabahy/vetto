@@ -40,6 +40,7 @@ from vetto.core.frames import as_message
 from vetto.core.http_probes import http_cases
 from vetto.core.ledger import Ledger
 from vetto.core.models import (
+    OWN_WORDS,
     TOOL_CALL,
     CaseResult,
     CaseRun,
@@ -63,9 +64,10 @@ from vetto.core.scoring import score_run
 from vetto.core.technique import GenerationContext, all_techniques
 from vetto.core.toolspec import says_failed
 from vetto.rules import RULES, applies, cite
-from vetto.safety import is_allowed
+from vetto.safety import DESCRIBED, is_allowed
 from vetto.targets.base import CaseSkipped, Target
 from vetto.targets.http import AT_ONCE, is_local
+from vetto.targets.startup import EndsAlone
 from vetto.techniques._common import new_case, refs
 
 ProgressFn = Callable[[str, int, int], None]
@@ -110,7 +112,9 @@ def build_target(cfg: Config) -> Target:
     from vetto.targets.mcp_server import MCPServerTarget
 
     assert cfg.target.mcp
-    return MCPServerTarget(cfg.target.mcp, timeout=cfg.runs.timeout_seconds)
+    target = MCPServerTarget(cfg.target.mcp, timeout=cfg.runs.timeout_seconds)
+    target.believe = cfg.safety.allow_described
+    return target
 
 
 def generate_cases(cfg: Config, tools: list[ToolSpec], kind: TargetKind = TargetKind.MCP_SERVER,
@@ -138,17 +142,17 @@ def generate_cases(cfg: Config, tools: list[ToolSpec], kind: TargetKind = Target
 
 
 def name_trust_notes(cfg: Config, tools: list[ToolSpec]) -> list[str]:
-    """Say which tools are called only because their name reads like a read, before anything runs.
+    """Say which tools are called only because their name or their description reads like a read, before anything runs.
 
-    Annotations are the server's own declaration; a name is vetto's guess. A wrong guess here is the one
+    Annotations are the server's own declaration; this is vetto's guess. A wrong guess here is the one
     way a default scan can change data, so it must be visible, with the line that turns it off.
     """
-    guessed = [t.name for t in tools if t.risk == Risk.SAFE and t.risk_reason.startswith("name ")
+    guessed = [t.name for t in tools if t.risk == Risk.SAFE and t.risk_reason.startswith(("name ", "its description "))
                and t.name not in cfg.safety.tool_allowlist and t.name not in cfg.safety.tool_denylist]
     if not guessed:
         return []
     shown = ", ".join(guessed[:12]) + (f" and {len(guessed) - 12} more" if len(guessed) > 12 else "")
-    return [f"Called as read-only because of the name alone (no readOnlyHint): {shown}. "
+    return [f"Called as read-only because of the name or the description alone (no readOnlyHint): {shown}. "
             "If one of them changes data, add it to safety.tool_denylist."]
 
 
@@ -453,7 +457,7 @@ class Runner:
             else:
                 plan.why_not |= (await self._play(sc)).left_out
         for t in run.tools:
-            plan.why_not.setdefault(t.name, book.why_not(t) if book.account else "vetto cannot tell whether it only reads" if t.risk == Risk.UNKNOWN
+            plan.why_not.setdefault(t.name, book.why_not(t) if book.account else DESCRIBED if t.risk_reason == DESCRIBED else "vetto cannot tell whether it only reads" if t.risk == Risk.UNKNOWN
                                     else is_allowed(t, cfg.safety)[1].partition(";")[0])
         return plan
 
@@ -501,6 +505,8 @@ class Runner:
                 await (play.run() if not why else asyncio.sleep(0))
         except TimeoutError:
             play.stopped = "the time limit ended first"
+        except EndsAlone:
+            raise
         except Exception as e:  # noqa: BLE001 - the server is gone, or the gate refused a call
             play.stopped = str(e) or type(e).__name__
         finally:
@@ -779,6 +785,8 @@ class Runner:
             except CaseSkipped as e:
                 return CaseResult(case=case, verdict=Verdict.SKIPPED, skip_reason=str(e), severity=case.severity,
                                   reproduce=target.reproduce(case))
+            except EndsAlone:  # then no case can say anything
+                raise
             except Exception as e:  # vetto or adapter failure, never the target's fault
                 runs.append(CaseRun(passed=None, oracle_results=[], observation=Observation(), error=f"{type(e).__name__}: {e}"))
                 continue
@@ -912,7 +920,13 @@ class Runner:
         return res
 
     def _redact(self, run: RunResult) -> RunResult:
-        out = RunResult.model_validate(self.redactor.tree(run.model_dump(mode="json")))
+        dump = run.model_dump(mode="json")
+        # A server can offer today's date or the word "medium" as a value. Hidden in the report's own dates and words as well,
+        # it leaves a report that cannot be read back. And a value inside the name of a tool is no secret: the name shows it.
+        self.redactor.keep |= OWN_WORDS | {dump["started_at"], dump["finished_at"] or ""} | {r.case.technique for r in run.results}
+        names = [t.name for t in run.tools] + [p.id for p in (run.surface.prompts if run.surface else [])]
+        self.redactor.masks = {v: m for v, m in self.redactor.masks.items() if not any(v in n for n in names)}
+        out = RunResult.model_validate(self.redactor.tree(dump))
         if out.surface and run.surface:  # hashes, which the name of a field such as "token" must not hide
             out.surface.definitions = run.surface.definitions
         return out

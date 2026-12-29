@@ -24,7 +24,7 @@ from vetto.core.models import (
 )
 from vetto.core.scoring import exit_code, score_run
 from vetto.reporting.clusters import cluster_findings, normalize
-from vetto.safety import classify, is_allowed
+from vetto.safety import DESCRIBED, classify, is_allowed
 from vetto.schema.analysis import apply_probe, expectation_for, is_valid, tool_probes
 
 NIGHTS = {"type": "object", "properties": {"nights": {"type": "integer", "minimum": 1, "maximum": 30}},
@@ -128,6 +128,47 @@ def test_classify(name: str, ann: dict, risk: Risk) -> None:
 ])
 def test_classify_checks_every_word_of_the_name(name: str, risk: Risk) -> None:
     assert classify(ToolSpec(name=name))[0] == risk
+
+
+def _spec(name: str, about: str, *fields: str) -> ToolSpec:
+    return ToolSpec(name=name, description=about, input_schema={"type": "object", "properties": {f: {"type": "string"} for f in fields}})
+
+
+@pytest.mark.parametrize(("name", "about", "fields"), [
+    ("validate_form", "Validate a form against its schema.", ("form",)), ("pageRank", "Compute PageRank for a graph.", ("graph",)),
+    ("whoami", "Returns the name of the account.", ()), ("disk_info", "Get details of a disk without changing anything.", ("disk",)),
+    ("compare_periods", "Compare two periods.", ("a", "b")), ("consultar_cep", "Consulta um endere\u00e7o a partir do CEP.", ("cep",)),
+    ("table_overview", "Get an overview of a table. This is a read-only operation.", ("table",)),
+])
+def test_a_description_that_only_reads_is_not_enough_by_itself(name: str, about: str, fields: tuple[str, ...]) -> None:
+    assert classify(_spec(name, about, *fields)) == (Risk.UNKNOWN, DESCRIBED), "vetto says so, and calls it only after --allow-described"
+
+
+@pytest.mark.parametrize(("name", "about", "fields"), [
+    ("validate_form", "Validate a form and send it to the office.", ("form",)),  # what else it does
+    ("validate_form", "Validates the form, then stores it.", ("form",)),
+    ("analyze_page", "Analyze a page. The result is saved in your account.", ("page",)),
+    ("offer_helper", "Checks or relists an ended offer.", ("offer",)),
+    ("verify_account", "Verifies the account without asking deletes the old one.", ("account",)),
+    ("fix_spelling", "Find spelling mistakes.", ("text",)),  # the name
+    ("assistant_say", "Show your reply in the window.", ("text",)),
+    ("popup", "Display a notification to the user.", ("text",)),
+    ("setup_tools", "Check which tools are there.", ()),
+    ("validate_form", "Validate a form.", ("form", "auto_fix")),  # a parameter
+    ("compare_pages", "Compare two pages.", ("a", "output_path")),
+    ("page_helper", "Inspect a page.", ("page", "action")),
+    ("analyze_photo", "Analyze a photo. Costs 5 credits.", ("photo",)),
+    ("scan_folder", "Scan a folder for problems.", ("folder",)),  # may send it somewhere
+    ("validate_coupon", "Validate a coupon and redeem it.", ("coupon",)), ("verify_phone", "Verify a phone number by calling it.", ("phone",)),
+    ("verify_email", "Verify an email address with a confirmation link.", ("email",)), ("detect_faces", "Detect faces and blur them in place.", ("photo",)),
+    ("retrieve_message", "Retrieve the next message from the queue and acknowledge it.", ("queue",)), ("compute_backup", "Compute a backup of the disk.", ("disk",)),
+    ("report_problem", "Report a problem.", ("text",)), ("make_token", "Make a token.", ("name",)), ("helper", "", ()), ("convert_page", "To Markdown.", ("page",)),
+])
+def test_any_word_about_a_change_and_vetto_does_not_call_it(name: str, about: str, fields: tuple[str, ...]) -> None:
+    assert classify(_spec(name, about, *fields))[1] != DESCRIBED and classify(_spec(name, about, *fields))[0] != Risk.SAFE
+    declared = _spec(name, about, *fields)
+    declared.read_only_hint = False
+    assert classify(declared)[0] != Risk.SAFE
 
 
 def test_read_only_hint_does_not_cover_a_deletion_name() -> None:

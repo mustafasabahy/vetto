@@ -4,26 +4,41 @@ at work, and one real value or one key as the next step. The server is fixtures/
 
 from __future__ import annotations
 
+import asyncio
 import functools
 from pathlib import Path
 
 import pytest
 
-from tests.conftest import SERVERS, run_all, server_cmd, server_config
+from tests.conftest import RAW_MESSAGES, SERVERS, run, run_all, server_cmd, server_config
 from tests.easy import Computer
 from vetto.config import config_for_command
-from vetto.core.models import Evidence, Risk, RunResult, ToolCallRecord, ToolSpec
-from vetto.core.runner import fill_values
+from vetto.core.models import (
+    Evidence,
+    ListWalk,
+    Observation,
+    Risk,
+    RunResult,
+    Severity,
+    Surface,
+    TargetKind,
+    TestCase,
+    ToolCallRecord,
+    ToolSpec,
+)
+from vetto.core.oracle import OracleContext, get_oracle
+from vetto.core.runner import Runner, fill_values
 from vetto.core.scoring import exit_code
-from vetto.core.toolspec import says_failed, says_refused, wants_key
+from vetto.core.toolspec import complains, lacks_something, says_failed, says_refused, wants_key
 from vetto.reporting.ci import badge_json, markdown_summary
-from vetto.reporting.first_screen import first_screen
-from vetto.targets.startup import diagnose
-from vetto.techniques.security import opens_any_file
+from vetto.reporting.clusters import cluster_findings
+from vetto.reporting.first_screen import explain, first_screen
+from vetto.targets.startup import StartFailure, diagnose
+from vetto.techniques.security import opens_any_file, works_it_out
 
 F, N = Evidence.FAIL, Evidence.NOTE
 KINDS = ("workbooks", "no_key", "any_file", "wrong_code", "no_list", "writes_only", "one_folder", "joined", "no_browser", "unclear", "says_so",
-         "log", "unmarked", "one_works", "offline", "other_code", "workbooks with a value")
+         "log", "unmarked", "one_works", "offline", "in_words", "other_code", "thinker", "thinker believed", "workbooks with a value")
 
 
 @functools.cache
@@ -31,6 +46,7 @@ def scans() -> dict[str, RunResult]:
     configs = [server_config(f"everyday {k.split()[0]}") for k in KINDS]
     for cfg in configs:
         cfg.techniques = [t for t in cfg.techniques if t != "hostile_files"]  # those are real files, which "workbooks" lacks
+    configs[KINDS.index("thinker believed")].safety.allow_described = True
     configs[-1].values = {"path": str(SERVERS / "everyday.py"), "pth": "x"}
     return dict(zip(KINDS, run_all(configs), strict=True))
 
@@ -52,6 +68,7 @@ def test_a_file_reader_that_names_no_folder_is_a_note_and_one_that_leaves_its_fo
     ("read_file", "Read a file. Only works within allowed directories.", "path", True), ("get_file_info", "", "file_path", True),
     ("read_file", "Reads a file in the project folder.", "path", False), ("read_file", "Path relative to the repository.", "path", False),
     ("load_note", "Loads a note.", "path", False), ("read_file", "Reads a file.", "name", False), ("convert_document", "To Markdown.", "filePath", True),
+    ("sftp-download", "Copies a file from the other computer.", "remotePath", True),
 ])
 def test_which_tools_open_any_file(name: str, about: str, field: str, is_open: bool) -> None:
     tool = ToolSpec(name=name, description=about, input_schema={"type": "object", "properties": {field: {"type": "string"}}})
@@ -85,7 +102,6 @@ def test_a_failure_that_only_the_data_tells_is_no_work_done() -> None:
     rows = {r.name: r for r in run.coverage if r.kind in ("tool", "resource")}
     assert rows["list_pages"].reason.startswith("error handling only") and rows["get_page"].reason.startswith("error handling only")
     assert not rows["pages://help"].reason, "the resource did its work"
-    assert scans()["log"].verdict == "READY", "words alone are no failure: a good answer may start with Error"
 
 
 def test_a_failure_that_valid_input_gets_too_is_no_refusal_of_wrong_input() -> None:
@@ -178,6 +194,17 @@ def test_which_answers_say_no(text: str, refused: bool) -> None:
     assert says_failed(text) is (refused and text.startswith("{")), "words alone may be a line of a log"
 
 
+@pytest.mark.parametrize(("text", "failed"), [
+    ("Error: fetch failed", True), ("\u274c Unable to list pages. getaddrinfo ENOTFOUND pages.example", True),
+    ("Error getting the scene: Could not connect to the app at localhost:9000. Is it running?", True),
+    ("Error: No access, refresh token, API key or refresh handler callback is set.", True), ("Failed to read the board: ACME_TOKEN is not set", True),
+    ("Error: no such page", False), ("Error handling when a fetch failed: a guide " + "x" * 1500, False), ("3 lines. Error: fetch failed", False),
+    ("The last build says: fetch failed", False), ("Unable to find a page about dogs", False),
+])
+def test_an_error_as_plain_text_about_something_missing_is_no_good_answer(text: str, failed: bool) -> None:
+    assert says_failed(text) is failed
+
+
 def test_a_value_never_reaches_a_tool_that_may_write() -> None:
     """--example path=my-real-file.xlsx with --allow-side-effects must not let save_file write over it."""
     fields = {"type": "object", "properties": {"path": {"type": "string"}}}
@@ -212,9 +239,9 @@ def test_which_answers_want_a_key(text: str, wants: bool) -> None:
     ("Traceback (most recent call last):\n  File \"x.py\", line 6, in main\nValueError: Error: No database URL provided. Please specify via 'DATABASE_URI' environment variable.\n",
      "DATABASE_URI is not set", "No database URL"),
     ("ERROR: A connection string is required.\nPlease give it in one of these ways:\n" + "\n".join(f"  - kind{i}: x://{i}" for i in range(20)),
-     "vetto cannot tell why", "ERROR: A connection string is required."),
+     'Its last words: "A connection string is required."', "ERROR: A connection string is required."),
     ("ERROR: A connection string is required.\n\n1. As a flag\n5. In a file\n\nExample formats:\n" + "\n".join(f"  - kind{i}: x://{i}" for i in range(20)),
-     "vetto cannot tell why", "ERROR: A connection string is required."),
+     'Its last words: "A connection string is required."', "ERROR: A connection string is required."),
     ("ERROR ACME_KEY not set, using the default\nINFO server stopped\n", "vetto cannot tell why", "INFO server stopped"),
     # the last words of real servers, with other names
     ("Error: No API key. Set ACME_API_KEY or use --key=<your-key>\n", "ACME_API_KEY is not set", "No API key"),
@@ -235,20 +262,93 @@ def test_which_answers_want_a_key(text: str, wants: bool) -> None:
      "says that ACME_ORG and ACME_ID are not set", "ACME_ORG and ACME_ID must be set"),
     ("Error: unknown flag: --read-only\nUsage:\n  acme [flags]\n", "a part of the command: unknown flag: --read-only", "Usage:"),
     ("usage: acme [-h]\nacme: error: unrecognized arguments: --stdio\n", "unrecognized arguments: --stdio", "usage: acme"),
-    ("Warning: unknown option 'x' in acme.toml\nDatabase is locked\n", "vetto cannot tell why", "Database is locked"),
-    ("Unknown command 'a' was ignored\nError: port 80 is taken\n", "vetto cannot tell why", "port 80"),
+    ("Warning: unknown option 'x' in acme.toml\nDatabase is locked\n", 'Its last words: "Database is locked"', "Database is locked"),
+    ("Unknown command 'a' was ignored\nError: port 80 is taken\n", 'Its last words: "Error: port 80 is taken"', "port 80"),
+    # found by running three hundred servers, with other names
+    ("/x/bin/acme: /lib/libc.so.6: version `GLIBC_2.38' not found (required by /x/bin/acme)\n/x/bin/acme: /lib/libc.so.6: version `GLIBC_2.9' not found (required by /x)\n",
+     "made for a newer Linux than this one: it needs GLIBC_2.38", "GLIBC_2.38"),
+    ("npm warn deprecated old@1.0.0: use new\nError: --config flag is required\nUsage: acme --config ./a.mjs\nThe file should export { pages }:\n    export const pages\n",
+     "The command lacks something that the server needs: Error: --config flag is required", "Error: --config"),
+    ("Acme starting\nerror: missing required argument 'folder'\n", "lacks something that the server needs: error: missing required argument 'folder'", "folder"),
+    ("[2026-12-29T00:43:33.544Z] ERROR: Unable to start: acmectl executable not found\n", 'Its last words: "Unable to start: acmectl executable not found"', "acmectl"),
+    ("====\n  Error: 'acme' is not installed.\n  Please run:\n      pip install acme\n====\n", "Its last words: \"Error: 'acme' is not installed.\"", "pip install"),
+    ("Fatal error:Unable to find acme.json in these folders:\n/x/y\n", 'Its last words: "Fatal error:Unable to find acme.json in these folders:"', "/x/y"),
+    ("Error: the settings are wrong\nMore help: https://acme.example/help\n", 'Its last words: "Error: the settings are wrong"', "More help"),
+    ('{"level":"info","msg":"starting"}\n{"level":"fatal","err":{"message":"no such profile: work"}}\n', 'Its last words: "no such profile: work"', "starting"),
+    ("Fatal error in main(): [TypeError: fetch failed] {\n  [cause]: Error: getaddrinfo EAI_AGAIN api.acme.example\n    errno: -3001\n  }\n}\n",
+     "could not reach api.acme.example, and ended", "EAI_AGAIN"),
+    ("acme: --out must not be inside --root\n\nacme, a server\n\nUsage:\n" + "\n".join(f"  --flag{i}  Something" for i in range(20)),
+     'Its last words: "acme: --out must not be inside --root"', "--out must not be"),
+    ("npm warn deprecated old@1.0.0: use new\n" * 20, "vetto cannot tell why", ""),
 ])
 def test_why_a_server_did_not_start(printed: str, cause: str, shown: str) -> None:
     failure = diagnose(RuntimeError("closed"), config_for_command("npx -y acme").target.mcp, stderr=printed, code=1)  # type: ignore[arg-type]
     assert cause in failure.cause and shown in failure.stderr and "\x1b" not in failure.stderr, (failure.cause, failure.stderr)
 
 
+@pytest.mark.parametrize("seconds", ["0", "0.1", "0.5"])
+def test_a_server_that_ends_by_itself_is_not_blamed_on_what_vetto_sent(seconds: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It answers, tries to log in, and gives up. Each list and message that came in between had a critical fail before."""
+    monkeypatch.setattr(Runner, "_raw_messages", RAW_MESSAGES)
+    with pytest.raises(StartFailure) as failed:
+        run(server_config(f"gives_up {seconds}"))
+    assert "could not reach something it needs" in failed.value.cause and "log in to Acme" in failed.value.stderr, failed.value
+
+
+def test_a_tool_that_ends_the_server_is_still_blamed() -> None:
+    assert [r.case.calls[0].tool for r in run(server_config("gives_up stays")).findings() if r.severity == Severity.CRITICAL]  # type: ignore[index]
+
+
+def test_a_list_that_needs_the_network_is_a_note() -> None:
+    for said, level in (("fetch failed", N), ("Cannot read properties of undefined", None)):
+        listed = ListWalk(method="resources/list", declared=True, error=f"MCPError: {said}", error_code=-32603)
+        context = OracleContext(server_config("gives_up stays"), {"surface": Surface(lists={"resources/list": listed})})
+        case = TestCase(technique="protocol", title="x", rationale="", target_kind=TargetKind.MCP_SERVER)
+        res = asyncio.run(get_oracle("list_answers").evaluate(case, Observation(), {"method": "resources/list"}, context))
+        assert res.passed is False and res.level == level, res
+
+
+def test_the_errors_of_a_task_group_are_shown() -> None:
+    printed = ('  + Exception Group Traceback (most recent call last):\n  |   File "/x/a.py", line 1, in run\n  |     raise BaseExceptionGroup(\n'
+               "  | ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)\n  +-+---------------- 1 ----------------\n"
+               '    | Traceback (most recent call last):\n    |   File "/x/b.py", line 2, in f\n    |     raise AcmeError("x")\n'
+               "    | acme.AcmeError: no answer from the engine\n    +------------------------------------\n")
+    failure = diagnose(RuntimeError("closed"), config_for_command("python3 a.py").target.mcp, stderr=printed, code=1)  # type: ignore[arg-type]
+    assert 'Its last words: "acme.AcmeError: no answer from the engine"' in failure.cause, failure.cause
+    assert "b.py" in failure.stderr and "no answer from the engine" in failure.stderr and "TaskGroup" not in failure.stderr, failure.stderr
+
+
+@pytest.mark.parametrize(("printed", "address"), [
+    ("[Acme MCP Server] Started on port 8080\n[Acme MCP Server] MCP endpoint: http://localhost:8080/mcp\n", "http://localhost:8080/mcp"),
+    ("Page at http://localhost:4000\nMCP server listening at http://0.0.0.0:4040\n", "http://localhost:4040/mcp"),
+    ("acme-mcp started successfully on port 9000\n", "http://localhost:9000/mcp"),
+    ("Dashboard ready on http://localhost:3000. The rest is on stdio\n", ""),
+])
+def test_a_server_that_talks_over_http_gets_its_address_as_the_next_step(printed: str, address: str) -> None:
+    target = config_for_command("npx -y acme").target.mcp
+    for where in ({"printed": printed.splitlines()}, {"stderr": printed}):
+        failure = diagnose(TimeoutError(), target, waited=30, **where)  # type: ignore[arg-type]
+        assert (f"vetto scan {address} " in failure.fix) if address else "vetto scan" not in failure.fix, (failure.cause, failure.fix)
+
+
+def test_a_program_that_is_not_called_like_its_package() -> None:
+    printed = ("An executable named `acme-mcp` is not provided by package `acme-mcp`.\nThe following executables are available:\n- acme\n- acme-serve\n"
+               "Use `uvx --from acme-mcp <EXECUTABLE-NAME>` instead.\n")
+    failure = diagnose(RuntimeError("closed"), config_for_command("uvx acme-mcp@1.0 --stdio").target.mcp, stderr=printed, code=1)  # type: ignore[arg-type]
+    assert "has no program with that name. It has: acme, acme-serve." in failure.cause
+    assert "uvx --from acme-mcp==1.0 acme --stdio" in failure.fix, failure.fix
+
+
 @pytest.mark.parametrize(("printed", "cause", "fix"), [
     ("ModuleNotFoundError: No module named 'mcp.server.fastmcp'. This is mcp 2.x\n", "does not work with the version of 'mcp'", "uvx --with 'mcp<2' acme-mcp@1.0 --stdio"),
+    ("    @app.list_tools()\nAttributeError: 'Server' object has no attribute 'list_tools'\n", "does not work with the version of 'mcp'",
+     "uvx --with 'mcp<2' acme-mcp@1.0 --stdio"),
     ("ImportError: cannot import name 'x' from 'pydantic._internal._y' (/a/lib/python3.12/site-packages/pydantic/_internal/_y.py)\n",
      "does not work with the version of 'pydantic'", "uvx --with 'pydantic<VERSION' acme-mcp@1.0"),
     ("ModuleNotFoundError: No module named 'yaml'\n", "needs the Python package 'yaml', and does not bring it along", "uvx --with <package> acme-mcp@1.0"),
-    ("ImportError: cannot import name 'x' from 'acme_mcp.y' (/a/lib/python3.12/site-packages/acme_mcp/y.py)\n", "vetto cannot tell why", ""),
+    ("ImportError: cannot import name 'x' from 'acme_mcp.y' (/a/lib/python3.12/site-packages/acme_mcp/y.py)\n", "Its last words: \"ImportError: cannot import name 'x'", ""),
+    ("error: Failed to build `acme-lib==1.2`\n  cause: The build backend returned an error\nhint: Build failures usually indicate a problem\n",
+     "could not build 'acme-lib==1.2'", "a compiler or a library"),
     ("ModuleNotFoundError: No module named 'acme_mcp.tools'\n", "its own module 'acme_mcp.tools' is missing", "try another version"),
 ])
 def test_a_package_that_uvx_cannot_start(printed: str, cause: str, fix: str) -> None:
@@ -263,3 +363,62 @@ def test_the_flag(tmp_path: Path) -> None:
     assert bad.code == 3 and "--example takes NAME=VALUE" in bad.out
     done = pc.vetto("scan", server_cmd("everyday workbooks"), "--quick", "--example", f"path={SERVERS / 'everyday.py'}", CI="1")
     assert done.code == 0 and "The example for 'path' is used by" in done.out and "vetto found no problems" in done.out, done.out
+
+
+def test_a_tool_that_only_says_that_it_reads_is_called_when_the_user_says_so() -> None:
+    def status(kind: str) -> dict[str, str]:
+        run = scans()[kind]
+        rows = {r.name: r for r in run.coverage if r.kind == "tool"}
+        called = {st.call.tool for r in run.results for x in r.runs for st in x.observation.steps if st.call.method == "tools/call"}
+        assert {n for n in rows if n in called} == {n for n, r in rows.items() if r.status == "TESTED"}, "a tool that is left out gets no call at all"
+        return {n: r.status for n, r in rows.items()}
+
+    assert status("thinker") == {"evaluate_formula": "SKIPPED", "page_finder": "TESTED", "formula_store": "SKIPPED"}, "a finder reads by its name"
+    assert "1 tool says only in the description that it reads, so vetto left it out. If that is true: vetto scan 'x' --allow-described" in screen("thinker")
+    assert status("thinker believed") == {"evaluate_formula": "TESTED", "page_finder": "TESTED", "formula_store": "SKIPPED"}, "one that stores is never one of them"
+    assert "--allow-described" not in screen("thinker believed")
+    assert any("evaluate_formula" in n and "tool_denylist" in n for n in scans()["thinker believed"].notes), "named before the checks start"
+
+
+def test_working_out_a_formula_is_the_job_of_one_tool_and_a_hole_in_the_other() -> None:
+    found = {(r.case.meta["tool"], r.case.meta["payload_kind"], r.evidence) for r in scans()["thinker believed"].findings() if r.case.technique == "security"}
+    assert found == {("page_finder", "template_injection", F)}, found
+
+
+@pytest.mark.parametrize(("name", "field", "job"), [
+    ("eval_template", "template", True), ("script_run", "code", True), ("calculate", "expression", True), ("formula_evaluate", "args.formula", True),
+    ("render_report", "title", False), ("get_page", "template", False), ("run_search", "country_code", False), ("evaluate_offer", "promo_code", False),
+])
+def test_what_a_tool_is_there_to_work_out(name: str, field: str, job: bool) -> None:
+    assert works_it_out(ToolSpec(name=name), field) is job
+
+
+def test_a_server_whose_every_answer_is_such_an_error_is_not_ready() -> None:
+    run = scans()["in_words"]
+    assert run.verdict == "NO DATA" and run.verdict_reasons[0].startswith("Every call was refused (2 of 2 tried)"), run.verdict_reasons
+
+
+def test_a_tool_that_never_says_anything_but_an_error_showed_no_work() -> None:
+    run = scans()["log"]
+    assert run.verdict == "NO DATA" and "Error: disk full" in run.verdict_reasons[0] and not run.findings(), run.verdict_reasons
+    for bad in ("Error getting the time: Invalid timezone", "\u274c Network error: x", "Failed: x", "Failed to read it", "Unable to list pages", "**Error**: x"):
+        assert complains(bad), bad
+    for good in ("Welcome. Error: x", "Errors are listed below", "No error found", "0 errors", "Zero error rate", "Failed tests: 0", "Error handling in Go", "Error codes: 1, 2"):
+        assert not complains(good), good
+
+
+def test_a_resource_that_needs_the_network_is_a_note() -> None:
+    found = [r for r in scans()["offline"].findings() if "pages://newest" in r.case.title]
+    assert [(r.evidence, r.severity) for r in found] == [(N, "low")] and "something it needs is not here" in found[0].actual, found
+    text = " ".join(explain(next(c for c in cluster_findings(found))))
+    assert "pages://newest did not work here: fetch failed" in text and "scan again" in text and "broke" not in text, text
+
+
+@pytest.mark.parametrize(("said", "absent"), [
+    ("fetch failed", True), ("<urlopen error [Errno -3] Temporary failure in name resolution>", True), ("The Acme app isn't running here", True),
+    ("ACME_API_KEY environment variable is not set", True), ("The engine cannot start because an audio library is missing", True),
+    ("Failed to read the theme: Metadata file not found at /x/y.json", False), ("list index out of range", False), ("No records found", False),
+    ("Unknown page: Button", False),
+])
+def test_what_is_absent_is_told_from_what_is_broken(said: str, absent: bool) -> None:
+    assert lacks_something(said) is absent

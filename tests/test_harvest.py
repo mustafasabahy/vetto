@@ -7,7 +7,18 @@ from typing import Any
 import anyio
 
 from vetto.config import Config, Redactor
-from vetto.core.models import ToolCallRecord, ToolSpec
+from vetto.core.models import (
+    CaseResult,
+    CoverageRow,
+    RunResult,
+    Severity,
+    TargetKind,
+    TestCase,
+    ToolCallRecord,
+    ToolSpec,
+    Verdict,
+)
+from vetto.core.runner import Runner
 from vetto.harvest import Harvest, collect, harvest, noun_of
 from vetto.safety import classify
 
@@ -93,6 +104,21 @@ def test_redactor_masks_long_values_only() -> None:
     r.add_literal("n-123456", "<harvested:id>")
     r.add_literal("7", "<harvested:id>")
     assert r.text("get n-123456 page 7") == "get <harvested:id> page 7"
+
+
+def test_a_value_that_is_also_a_word_of_the_report_does_not_break_the_report() -> None:
+    """A server offered today's date as a completion. It was hidden in started_at too, and the scan ended without a report."""
+    run = RunResult(vetto_version="1", target={"command": "x"}, target_kind=TargetKind.MCP_SERVER, seed=1, verdict="NOT READY",
+                    tools=[spec("export_board_list", {}, [])], notes=["read board and n-123456 at medium on 2030-01-02"],
+                    coverage=[CoverageRow(kind="tool", name="export_board_list", status="SKIPPED")])
+    run.results = [CaseResult(case=TestCase(technique="boundary", title="medium", rationale="", target_kind=TargetKind.MCP_SERVER), verdict=Verdict.SKIPPED)]
+    runner = Runner(cfg())
+    for value in (run.started_at.date().isoformat(), "medium", "SKIPPED", "NOT READY", "boundary", "mcp_server", "board_", "n-123456"):
+        runner.redactor.add_literal(value, "<harvested:value>")
+    out = runner._redact(run)
+    assert (out.started_at, out.verdict, out.coverage[0].status, out.results[0].severity) == (run.started_at, "NOT READY", "SKIPPED", Severity.MEDIUM)
+    assert out.results[0].case.technique == "boundary" and out.tools[0].name == "export_board_list"
+    assert out.notes == ["read board and <harvested:value> at <harvested:value> on 2030-01-02"]
 
 
 def test_scans_that_run_at_the_same_time_keep_their_own_examples() -> None:

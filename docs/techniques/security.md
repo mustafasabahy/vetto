@@ -12,6 +12,8 @@
 
 **File tools that are meant to read everything.** Some tools, like `read_file` of a desktop assistant, open every file by design. If a tool with such a name and a path parameter says nothing of a folder, a workspace or a project, vetto first asks for `/etc/passwd` by its plain path. When that works, the tool has no limit that `../` could break, and the finding is a note: say in the description which files it may read. When the plain path is refused and `../` still gets there, the limit is broken, and it is a fail. A tool that does name a folder gets a fail in both cases.
 
+**Tools that are meant to work something out.** `evaluate_formula(formula)` and `render_template(template)` get no template payload in that field: `{{A*B}}` coming back worked out is what the caller asked for. The same field in a tool with another job, such as `get_page(template)`, gets it. Command injection is tried in both.
+
 A and B are five-digit numbers drawn from the run's seed, so their 9 or 10 digit product changes between runs and cannot come from a page number, a price or an id the tool returns anyway. A hit is not a guess.
 
 The traversal goes up 24 levels so it reaches `/` from any install location; extra `../` at the root are harmless. SQL cases first call the tool with the harmless value `x` in the same field: a database error that appears for `x` too is the tool's normal output (a documentation search about sqlite, say), not an injection.
