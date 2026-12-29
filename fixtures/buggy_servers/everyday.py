@@ -7,6 +7,7 @@ does not say whether it only reads), ``says_so`` (goes on without a field it doe
 answer of it starts with "Error:"), ``other_code`` (an unknown tool is -32601), ``one_works`` (one tool works, four want a login, and two that say they only read send or accept something). With a bug: ``one_folder`` and ``joined`` leave the folder they are made for, ``unmarked`` says no without isError,
 ``thinker`` works out what it is given (its job in ``evaluate_formula``, and a BUG in ``page_finder``), changes nothing and does not declare it,
 and ``offline`` cannot reach the site behind it, and says so to every call without isError. One resource of it works, and one needs the site.
+``in_words`` cannot reach it either, and only the words of its answers tell.
 """
 
 import os
@@ -36,6 +37,7 @@ TOOLS = {
     "no_browser": [tool("list_pages", LIMIT, description="Lists open pages."), tool("get_page", PATH, description="Gets a page.")],
     "unclear": [{**tool("convert_to_markdown", PATH, description="To Markdown."), "annotations": {}}],
     "log": [tool("last_lines", LIMIT, description="Reads the last lines of the log.")],
+    "in_words": [tool("list_pages", LIMIT, description="Lists pages."), tool("get_page", PATH, description="Gets a page.")],
     "unmarked": [tool("list_pages", LIMIT, description="Lists pages.")],
     "says_so": [tool("list_pages", {**LIMIT}, description="Lists pages.")],
     "one_works": [tool("list_pages", LIMIT, description="Lists pages."),
@@ -67,6 +69,8 @@ def call(params):
         raise RpcError({"wrong_code": -32603, "other_code": -32601}.get(KIND, -32602), f"Tool not found: {name}")
     if KIND == "offline":  # BUG: a failure that only the data tells
         return text('{"success": false, "error": "Network error: could not resolve host: pages.invalid"}')
+    if KIND == "in_words":  # BUG: a failure that only the words tell
+        return text("Error: fetch failed" if name == "list_pages" else "Unable to get the page. Could not connect to pages.invalid")
     if KIND == "no_browser":
         return refuse("Could not find a browser at /opt/browser. Install one with: npx install-browser")
     if KIND == "says_so" and (odd := set(args) - {"limit"}):

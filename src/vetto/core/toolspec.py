@@ -199,7 +199,7 @@ def _spellings(v: Any) -> set[str]:
 
 
 # a short answer that is about nothing but a missing key: servers in front of a web API often pass its error on as a result
-_KEY = r"(unauthori[sz]ed|not authenticated|authentication (required|failed|error)|(invalid|missing|no|expired) ([\w-]+ )?(api[ _-]?key|" \
+_KEY = r"(unauthori[sz]ed|not authenticated|no access, refresh token, api key|authentication (required|failed|error)|(invalid|missing|no|expired) ([\w-]+ )?(api[ _-]?key|" \
        r"(access |auth\w* |bearer )?token|credentials)|(api[ _-]?key|token|credentials) (is |are )?(required|missing|invalid|not (set|provided|configured)))"
 _WANTS_KEY = re.compile(rf"(?is)\W*(\{{.{{0,300}}(\"(status|code|statusCode|status_code)\"\s*:\s*\"?401\b|{_KEY})|"
                         rf"(error|failed|http|request|you|please|api|{_KEY})\b.{{0,150}}(\b401\b|{_KEY})|{_KEY})")
@@ -233,10 +233,17 @@ def says_refused(text: str) -> bool:
     return bool(_REFUSED.match(text.split("[server stderr]")[0].strip())) or says_failed(text)
 
 
+# "Error: ...", "Failed to read the board: ...", "Unable to list components. ...", at the very start
+_COMPLAINT = re.compile(r"(?i)[\W_]*((\w+ )?error|failed|failure|exception|unable to|could not|couldn't|cannot|can't)\b")
+
+
 def says_failed(text: str) -> bool:
-    """A JSON object that says that the call failed, such as {"success": false}. A server that sends this without isError did no
-    work, so vetto never counts it as a good answer. Only the words "Error: ..." are not enough for that."""
+    """A JSON object that says that the call failed, such as {"success": false}, or a short text that starts as a complaint and
+    names what is missing around the server: "Error: fetch failed". A server that sends this without isError did no work, so vetto
+    never counts it as a good answer. Only the words "Error: ..." are not enough for that."""
     body = text.split("[server stderr]")[0].strip()
+    if len(body) < 1500 and _COMPLAINT.match(body) and lacks_something(body):
+        return True
     try:
         data = json.loads(body) if body.startswith("{") else None
     except (ValueError, RecursionError):

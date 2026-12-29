@@ -38,7 +38,7 @@ from vetto.techniques.security import opens_any_file, works_it_out
 
 F, N = Evidence.FAIL, Evidence.NOTE
 KINDS = ("workbooks", "no_key", "any_file", "wrong_code", "no_list", "writes_only", "one_folder", "joined", "no_browser", "unclear", "says_so",
-         "log", "unmarked", "one_works", "offline", "other_code", "thinker", "workbooks with a value")
+         "log", "unmarked", "one_works", "offline", "in_words", "other_code", "thinker", "workbooks with a value")
 
 
 @functools.cache
@@ -192,6 +192,17 @@ def test_a_refusal_that_only_words_tell_is_a_note_of_its_own() -> None:
 def test_which_answers_say_no(text: str, refused: bool) -> None:
     assert says_refused(text) is refused
     assert says_failed(text) is (refused and text.startswith("{")), "words alone may be a line of a log"
+
+
+@pytest.mark.parametrize(("text", "failed"), [
+    ("Error: fetch failed", True), ("\u274c Unable to list pages. getaddrinfo ENOTFOUND pages.example", True),
+    ("Error getting the scene: Could not connect to the app at localhost:9000. Is it running?", True),
+    ("Error: No access, refresh token, API key or refresh handler callback is set.", True), ("Failed to read the board: ACME_TOKEN is not set", True),
+    ("Error: no such page", False), ("Error handling when a fetch failed: a guide " + "x" * 1500, False), ("3 lines. Error: fetch failed", False),
+    ("The last build says: fetch failed", False), ("Unable to find a page about dogs", False),
+])
+def test_an_error_as_plain_text_about_something_missing_is_no_good_answer(text: str, failed: bool) -> None:
+    assert says_failed(text) is failed
 
 
 def test_a_value_never_reaches_a_tool_that_may_write() -> None:
@@ -368,6 +379,11 @@ def test_working_out_a_formula_is_the_job_of_one_tool_and_a_hole_in_the_other() 
 ])
 def test_what_a_tool_is_there_to_work_out(name: str, field: str, job: bool) -> None:
     assert works_it_out(ToolSpec(name=name), field) is job
+
+
+def test_a_server_whose_every_answer_is_such_an_error_is_not_ready() -> None:
+    run = scans()["in_words"]
+    assert run.verdict == "NO DATA" and run.verdict_reasons[0].startswith("Every call was refused (2 of 2 tried)"), run.verdict_reasons
 
 
 def test_a_resource_that_needs_the_network_is_a_note() -> None:
