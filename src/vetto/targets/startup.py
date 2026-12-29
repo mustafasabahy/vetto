@@ -55,6 +55,8 @@ _LOGIN = re.compile(r"(?i)\b(not (logged|signed) in|(please|must|need to) (log|s
 _BAD_WORD = re.compile(r"(?im)^[^\w\n]{0,12}(?:[\w.-]{1,60}: )?(?:error: ?)?((?:unknown|unrecogni[sz]ed|unexpected|no such) (?:flag|option|argument|command)s?\b.{0,80})$"
                        r"(?=\s*(?:\Z|(?:usage|options|commands|flags|try|run|see|for|did you)\b))")
 _MISFIT = re.compile(r"cannot import name '\w+' from '(\w+)[\w.]*' \([^)\n]*[/\\]site-packages[/\\]")
+# mcp 2.x: the decorators of the low-level Server are gone
+_OLD_MCP = re.compile(r"'Server' object has no attribute '(?:list|call|get|read|complet|set|subscribe|unsubscribe)\w*'")
 _LACKS = re.compile(r"(?i)\bmissing (required )?(argument|option|flag|parameter)s?\b|\bfollowing (required )?arguments (are required|were not provided)\b|"
                     r"(?<![\w-])--?[a-z][\w-]* ((flag|option|argument) )?(is|are) required\b|\brequired (option|argument|flag)s? .{1,80}\bnot (specified|provided|given|set)\b")
 _GLIBC = re.compile(r"version [`'\"](GLIBC(?:XX)?_[\d.]+)[`'\"] not found")
@@ -307,8 +309,9 @@ def _uvx(argv: list[str], said: str, stderr: str) -> StartFailure | None:
     if built := _BUILD.search(stderr):
         return StartFailure(f"uvx could not build '{built.group(1)}', a package that the server needs.",
                             "its last lines below may name what is missing on this computer, such as a compiler or a library.", stderr)
-    if misfit or (inner and top.lower() not in own):
-        name = misfit.group(1) if misfit else top
+    old = _OLD_MCP.search(said)
+    if misfit or old or (inner and top.lower() not in own):
+        name = misfit.group(1) if misfit else "mcp" if old else top
         older = f"{name}<2" if name == "mcp" else f"{name}<VERSION"
         return StartFailure(f"This package does not work with the version of '{name}' that uvx installed with it.",
                             f"try an older one: {shlex.join(['uvx', '--with', older, *argv[1:]])}  The author can limit the version in the package.", stderr)

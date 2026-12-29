@@ -341,6 +341,8 @@ def test_a_program_that_is_not_called_like_its_package() -> None:
 
 @pytest.mark.parametrize(("printed", "cause", "fix"), [
     ("ModuleNotFoundError: No module named 'mcp.server.fastmcp'. This is mcp 2.x\n", "does not work with the version of 'mcp'", "uvx --with 'mcp<2' acme-mcp@1.0 --stdio"),
+    ("    @app.list_tools()\nAttributeError: 'Server' object has no attribute 'list_tools'\n", "does not work with the version of 'mcp'",
+     "uvx --with 'mcp<2' acme-mcp@1.0 --stdio"),
     ("ImportError: cannot import name 'x' from 'pydantic._internal._y' (/a/lib/python3.12/site-packages/pydantic/_internal/_y.py)\n",
      "does not work with the version of 'pydantic'", "uvx --with 'pydantic<VERSION' acme-mcp@1.0"),
     ("ModuleNotFoundError: No module named 'yaml'\n", "needs the Python package 'yaml', and does not bring it along", "uvx --with <package> acme-mcp@1.0"),
