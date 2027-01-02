@@ -23,7 +23,8 @@ vetto tests your MCP server and tells you what is broken, why it matters, and ho
 <a href="https://vetto.testbot.online">Website</a> ·
 <a href="https://vetto.testbot.online/#watch">Video with captions</a> ·
 <a href="https://github.com/mustafasabahy/vetto/blob/main/docs/first-steps.md">First steps</a> ·
-<a href="https://github.com/mustafasabahy/vetto/blob/main/CHANGELOG.md">What is new</a>
+<a href="https://github.com/mustafasabahy/vetto/blob/main/CHANGELOG.md">What is new</a> ·
+<a href="https://medium.com/@mustafaelsabahy/i-reported-bugs-in-30-mcp-servers-with-vetto-google-meta-microsoft-and-sap-were-on-my-list-ad8607b7a201">The story on Medium</a>
 </p>
 
 - **You write no tests.** vetto reads what each tool says it accepts, and calls it with good and bad input.
@@ -97,12 +98,15 @@ A **fail** is something vetto saw happen twice, the second time in a fresh start
 
 ## It happens to big teams too
 
-Bugs that vetto helped find in public MCP servers. Every report is open:
+Bugs that vetto helped find in public MCP servers. Every report is public:
 
 | Server | What went wrong | The report |
 |---|---|---|
+| Meta, memlab MCP | A folder or an empty file path shut the whole server down | [Fixed by the Meta team in under five hours](https://github.com/meta/memlab/issues/197) |
+| Octane MCP | Started with `npx`, it stopped at once and said nothing | [Fixed the same day](https://github.com/octanejs/octane/issues/3984) |
+| Vuetify MCP | On a new computer, its list of files failed | [Fixed by the founder of Vuetify](https://github.com/vuetifyjs/mcp/issues/55) |
 | Microsoft, Azure MCP | One app was drawn as two in the diagram, with no warning | [Fix sent, waiting for review](https://github.com/microsoft/mcp/issues/4461) |
-| Google, Firebase MCP | It offered three screens, and none of them opened | [Fix from the Firebase team, not merged yet](https://github.com/firebase/firebase-tools/issues/11870) |
+| Google, Firebase MCP | It offered three screens, and none of them opened | [Fix from the Firebase team, approved, not merged yet](https://github.com/firebase/firebase-tools/issues/11870) |
 | SAP, UI5 MCP | Valid files were called invalid, for 14 of 42 versions | [Confirmed by the UI5 team](https://github.com/UI5/mcp-server/issues/489) |
 | Google, Angular CLI MCP | With no project, an answer broke the format it had promised | [Fix from a volunteer, waiting for review](https://github.com/angular/angular-cli/issues/34983) |
 | SAP, CAP MCP | Download messages got mixed into the answers | [Reported](https://github.com/cap-js/mcp-server/issues/250) |
@@ -110,10 +114,11 @@ Bugs that vetto helped find in public MCP servers. Every report is open:
 | Nx, Nx MCP | A search with no match came back as a server error | [Draft fix from the Nx team](https://github.com/nrwl/nx-console/issues/3432) |
 | Ant Design MCP | A forgotten name got an error that did not say what was missing | [Reported](https://github.com/ant-design/ant-design-cli/issues/302) |
 | AG Grid MCP | Suggestions failed for four of its own fields | [Reported](https://github.com/ag-grid/ag-mcp/issues/6) |
-| Vuetify MCP | On a new computer, its list of files failed | [Reported](https://github.com/vuetifyjs/mcp/issues/55) |
 | Flightradar24 MCP | Without a key it stopped, and did not say why | [Reported](https://github.com/Flightradar24/fr24api-mcp/issues/8) |
 
-<sub>Found in December 2026, and the last column is as of 29 December. The Microsoft, Nx, SAP UI5 and SAP MDK bugs came from an early version. Two of those four checks are not in today's version, because on other servers they raised too many false alarms. A third is back in a narrower form. These companies do not endorse vetto.</sub>
+The whole story, and what the teams wrote back: [read it on Medium](https://medium.com/@mustafaelsabahy/i-reported-bugs-in-30-mcp-servers-with-vetto-google-meta-microsoft-and-sap-were-on-my-list-ad8607b7a201).
+
+<sub>Found in December 2026, and the last column is as of 2 January 2027. The Microsoft, Nx, SAP UI5 and SAP MDK bugs came from an early version. Two of those four checks are not in today's version, because on other servers they raised too many false alarms. A third is back in a narrower form.</sub>
 
 ## On every change, in GitHub
 
